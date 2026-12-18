@@ -87,6 +87,11 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Sistema di partenza: dopo "Gioca" e a ogni nuovo ciclo la mappa si apre in pausa (`Hud.begin_start_choice`,
   `GalaxyMap.choosing_start`) e il giocatore sceglie da dove cominciare; `_home_system()` resta il consigliato.
   `Hud.ask_start` è falso finché una persona non preme Gioca, così test e catture non si fermano.
+- Distanze vere: un'unità di mappa = 500 anni luce (`Astro.LIGHT_YEARS_PER_MAP_UNIT`; il disco ha raggio 48.000 anni
+  luce). Le specie non si spostano all'istante: partono navi (`GalaxySim.ships`, segnali `ship_launched`/`ship_lost`)
+  che viaggiano a 0,0003-0,003 c secondo la tecnologia (`Astro.ship_speed_c`) e arrivano dopo distanza / velocità
+  (milioni di anni); se all'arrivo la stella è collassata o il mondo è occupato il viaggio è perso. Mai più veloci
+  della luce. Il giocatore è un osservatore: il suo cambio di sistema resta immediato.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

@@ -36,6 +36,7 @@ const TESTS: Array[String] = [
 	"test_ecosystem",
 	"test_empty_systems",
 	"test_galaxy_features",
+	"test_light_years",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -889,4 +890,48 @@ func test_galaxy_features() -> bool:
 	check(clusters_wrong == 0 and cores_wrong == 0, "corpi celesti: un ammasso aperto dove è caduta tanta materia, un solo buco nero centrale")
 	check(belts_with_planets > 5, "corpi celesti: fasce di asteroidi dentro l'orbita del primo gigante gassoso (%d)" % belts_with_planets)
 	check(same, "corpi celesti: stesso seme, stessi corpi")
+	return true
+
+
+func test_light_years() -> bool:
+	# Le distanze sono in anni luce e le navi ci mettono distanza / velocità: niente arriva prima della luce.
+	check(is_equal_approx(Astro.light_years(96.0), 48000.0), "anni luce: il disco della galassia ha un raggio di 48.000 anni luce")
+	check(absf(Astro.travel_years(4.2, 0.003) - 1400.0) < 1.0, "anni luce: a 900 km/s la stella più vicina al Sole dista 1.400 anni di viaggio")
+	var too_fast: int = 0
+	for k: int in 21:
+		var v: float = Astro.ship_speed_c(k / 20.0)
+		too_fast += 1 if v >= 1.0 or v <= 0.0 else 0
+	check(too_fast == 0 and Astro.ship_speed_c(1.0) > Astro.ship_speed_c(0.5), "anni luce: le navi restano sempre sotto la velocità della luce, e la tecnologia le fa più veloci")
+	# Le funzioni anonime copiano i numeri: i contatori stanno in un dizionario, che è condiviso.
+	var n: Dictionary[String, int] = {"launched": 0, "landed": 0, "lost": 0, "wrong_time": 0, "early": 0}
+	var nearest_min: float = 1.0e9
+	var nearest_max: float = 0.0
+	for seed_value: int in 6:
+		var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+		for s: StarSystemState in g.systems:
+			var near: float = 1.0e9
+			for t: StarSystemState in g.systems:
+				if t != s:
+					near = minf(near, Astro.light_years(s.position.distance_to(t.position)))
+			nearest_min = minf(nearest_min, near)
+			nearest_max = maxf(nearest_max, near)
+		var due: Dictionary[int, int] = {}
+		g.ship_launched.connect(func(from_system: int, to_system: int, _species: int, arrive_step: int) -> void:
+			n["launched"] += 1
+			due[to_system] = arrive_step
+			var ly: float = Astro.light_years(g.systems[from_system].position.distance_to(g.systems[to_system].position))
+			var steps: int = arrive_step - g.steps_done
+			var light_steps: float = ly / (SimClock.STEP_YEARS * SimClock.REAL_YEARS_PER_YEAR)
+			if steps < 1 or float(steps) < light_steps or absf(steps - ly / Astro.ship_speed_c(g.systems[from_system].tech) / 1.0e6) > 1.0:
+				n["wrong_time"] += 1)
+		g.colonized.connect(func(system: int, _species: int, _from: int) -> void:
+			n["landed"] += 1
+			if not due.has(system) or g.steps_done < due[system]:
+				n["early"] += 1)
+		g.ship_lost.connect(func(_system: int, _species: int) -> void: n["lost"] += 1)
+		while not g.ended:
+			g.step()
+	check(nearest_min > 2000.0 and nearest_max < 40000.0, "anni luce: tra un sistema e il più vicino ci sono da %d a %d anni luce" % [roundi(nearest_min), roundi(nearest_max)])
+	check(n["launched"] > 10 and n["wrong_time"] == 0, "anni luce: %d navi partite, ognuna con il tempo di viaggio giusto" % n["launched"])
+	check(n["landed"] > 5 and n["early"] == 0, "anni luce: %d navi arrivate, nessuna prima del tempo (%d viaggi inutili)" % [n["landed"], n["lost"]])
 	return true

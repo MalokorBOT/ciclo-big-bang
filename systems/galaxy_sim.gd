@@ -12,6 +12,9 @@ signal life_extinct(system: int, species: int)
 signal star_collapsed(system: int)
 signal star_reborn(system: int)
 signal colonized(system: int, species: int, from_system: int)
+## Una nave di coloni è partita: arriverà dopo anni di viaggio (vedi Astro.travel_years).
+signal ship_launched(from_system: int, to_system: int, species: int, arrive_step: int)
+signal ship_lost(to_system: int, species: int)
 ## kind: Approach scelto o risultante. a e b sono id di specie.
 signal contact_made(a: int, b: int, relation: float)
 ## Il giocatore deve decidere come la sua specie si presenta a un'altra.
@@ -59,6 +62,10 @@ var focus: int = -1
 ## Vero se il giocatore è vincolato al sistema `bound_system` da una specie nata sotto i suoi occhi.
 ## Nebulose, ammassi, buco nero centrale e stelle di fondo (vedi GalaxyFeatures).
 var features: GalaxyFeatures
+## Navi di coloni in viaggio: {"from", "to", "species", "depart", "arrive", "tech"} (passi della galassia).
+var ships: Array[Dictionary] = []
+var ships_launched: int = 0
+var ships_lost: int = 0
 var bound: bool = false
 var bound_system: int = -1
 ## Contatto in attesa di decisione: x = specie del giocatore, y = l'altra. (-1, -1) = nessuno.
@@ -256,6 +263,7 @@ func step() -> void:
 	_collapse_stars()
 	_spark_life()
 	_grow()
+	_land_ships()
 	if steps_done % 10 == 0:
 		_expand()
 		_contacts()
@@ -361,7 +369,7 @@ func _expand() -> void:
 		var best_distance: float = reach
 		for t: StarSystemState in systems:
 			# Dove non ci sono pianeti non c'è dove posarsi.
-			if t.collapsed or t.species_id >= 0 or t.planet_count == 0:
+			if t.collapsed or t.species_id >= 0 or t.planet_count == 0 or _ship_heading_to(t.index, s.species_id):
 				continue
 			var d: float = s.position.distance_to(t.position)
 			if d < best_distance:
@@ -369,11 +377,39 @@ func _expand() -> void:
 				best = t
 		if best == null:
 			continue
+		# La nave parte adesso e arriva dopo anni luce di viaggio: nel frattempo può succedere di tutto.
 		s.population -= 0.15
-		best.species_id = s.species_id
-		best.population = 0.12
-		best.tech = s.tech * 0.6
-		colonized.emit(best.index, s.species_id, s.index)
+		var years: float = Astro.travel_years(Astro.light_years(best_distance), Astro.ship_speed_c(s.tech))
+		var arrive: int = steps_done + maxi(1, ceili(years / (SimClock.STEP_YEARS * SimClock.REAL_YEARS_PER_YEAR)))
+		ships.append({"from": s.index, "to": best.index, "species": s.species_id, "depart": steps_done, "arrive": arrive, "tech": s.tech})
+		ships_launched += 1
+		ship_launched.emit(s.index, best.index, s.species_id, arrive)
+
+
+func _ship_heading_to(system: int, species_id: int) -> bool:
+	for ship: Dictionary in ships:
+		if ship["to"] == system and ship["species"] == species_id:
+			return true
+	return false
+
+
+## Le navi arrivate si posano, se trovano ancora una stella viva e un mondo libero; altrimenti il viaggio è stato inutile.
+func _land_ships() -> void:
+	for i: int in range(ships.size() - 1, -1, -1):
+		var ship: Dictionary = ships[i]
+		if steps_done < (ship["arrive"] as int):
+			continue
+		ships.remove_at(i)
+		var t: StarSystemState = systems[ship["to"]]
+		var species_id: int = ship["species"]
+		if t.collapsed or t.species_id >= 0 or t.planet_count == 0:
+			ships_lost += 1
+			ship_lost.emit(t.index, species_id)
+			continue
+		t.species_id = species_id
+		t.population = 0.12
+		t.tech = (ship["tech"] as float) * 0.6
+		colonized.emit(t.index, species_id, ship["from"])
 
 
 func _contacts() -> void:

@@ -212,3 +212,27 @@ static func tidal_heat_wm2(planet_mass_earth: float, moon_radius_earth: float, d
 ## Temperatura (K) che un flusso di calore interno manterrebbe da solo in superficie (corpo nero).
 static func heat_flux_temperature_k(flux_wm2: float) -> float:
 	return pow(maxf(flux_wm2, 0.0) / 5.670e-8, 0.25)
+
+
+# ---------------- Distanze tra le stelle ----------------
+
+## Un'unità della mappa galattica in anni luce. Il disco ha raggio 96 unità: 48.000 anni luce, come la Via Lattea.
+const LIGHT_YEARS_PER_MAP_UNIT: float = 500.0
+## Velocità delle navi, in frazioni della velocità della luce: da 90 km/s (una specie che ha appena imparato a
+## partire) a 900 km/s (tecnologia piena). Niente va più veloce della luce, e una nave con dentro esseri vivi molto meno.
+const SHIP_SPEED_MIN_C: float = 0.0003
+const SHIP_SPEED_MAX_C: float = 0.003
+
+
+static func light_years(map_distance: float) -> float:
+	return map_distance * LIGHT_YEARS_PER_MAP_UNIT
+
+
+## Velocità di una nave (frazione di c) per una specie con tecnologia da 0 a 1.
+static func ship_speed_c(tech: float) -> float:
+	return lerpf(SHIP_SPEED_MIN_C, SHIP_SPEED_MAX_C, clampf((tech - 0.5) / 0.5, 0.0, 1.0))
+
+
+## Anni veri di viaggio: distanza in anni luce diviso velocità in frazioni di c.
+static func travel_years(light_years_distance: float, speed_c: float) -> float:
+	return light_years_distance / maxf(speed_c, 0.000001)

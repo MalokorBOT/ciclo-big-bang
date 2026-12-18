@@ -204,6 +204,15 @@ func _draw() -> void:
 		var alpha: float = clampf(float(f["left"]) / 2.5, 0.0, 1.0)
 		draw_line(_to_screen(g.systems[f["from"]].position), _to_screen(g.systems[f["to"]].position), Color(c.r, c.g, c.b, alpha), 1.5)
 		draw_arc(_to_screen(g.systems[f["to"]].position), 14.0 * (1.2 - alpha) + 6.0, 0.0, TAU, 24, Color(c.r, c.g, c.b, alpha), 2.0)
+	# Navi di coloni in viaggio: un punto che avanza lungo la rotta, alla velocità che la specie sa raggiungere.
+	for ship: Dictionary in g.ships:
+		var from: Vector2 = _to_screen(g.systems[ship["from"]].position)
+		var to: Vector2 = _to_screen(g.systems[ship["to"]].position)
+		var c: Color = g.species[ship["species"]].color
+		var done: float = clampf(float(g.steps_done - (ship["depart"] as int)) / maxf(float((ship["arrive"] as int) - (ship["depart"] as int)), 1.0), 0.0, 1.0)
+		draw_dashed_line(from, to, Color(c, 0.35), 1.0, 4.0)
+		draw_circle(from.lerp(to, done), 3.0, c)
+		draw_arc(from.lerp(to, done), 5.5, 0.0, TAU, 12, Color(c, 0.6), 1.0)
 	# Sistemi.
 	var font: Font = get_theme_default_font()
 	for s: StarSystemState in g.systems:
@@ -413,9 +422,24 @@ func _draw_star(p: Vector2, kind: int, size: float) -> void:
 		draw_circle(p, radius, StarCatalog.color(kind))
 
 
+static func _thousands(value: float) -> String:
+	var n: int = roundi(value / 100.0) * 100
+	return "%d.%03d" % [n / 1000, n % 1000] if n >= 1000 else str(n)
+
+
 func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	if s.collapsed:
 		return "La stella è collassata. Qui non resta nulla."
+	var away: String = ""
+	if s.index != Cosmos.view_index:
+		var ly: float = Astro.light_years(s.position.distance_to(g.systems[Cosmos.view_index].position))
+		away = "A %s anni luce da te: una nave ci mette da %s a %s.\n" % [_thousands(ly),
+			SimClock.format_years(Astro.travel_years(ly, Astro.SHIP_SPEED_MAX_C) / SimClock.REAL_YEARS_PER_YEAR),
+			SimClock.format_years(Astro.travel_years(ly, Astro.SHIP_SPEED_MIN_C) / SimClock.REAL_YEARS_PER_YEAR)]
+	for ship: Dictionary in g.ships:
+		if ship["to"] == s.index:
+			away += "Una nave dei %s è in viaggio verso qui: arriva tra %s.\n" % [g.species[ship["species"]].display_name,
+				SimClock.format_years(maxi((ship["arrive"] as int) - g.steps_done, 0) * SimClock.STEP_YEARS)]
 	var left: float = (s.collapse_step - g.steps_done) * SimClock.STEP_YEARS
 	var text: String = "%s di %.1f masse solari · " % [StarCatalog.kind_name(s.star_kind), s.star_mass]
 	if StarCatalog.is_remnant(s.star_kind):
@@ -424,7 +448,7 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 		text += "vivrà più dell'universo.\n"
 	else:
 		text += "muore tra %s.\n" % TimeControls.format_years(left)
-	text += BigBangSim.describe_matter(s.matter) + "\n"
+	text += BigBangSim.describe_matter(s.matter) + "\n" + away
 	if s.planet_count == 0:
 		text += "Nessun pianeta: qui la materia non si è mai unita. "
 	else:
