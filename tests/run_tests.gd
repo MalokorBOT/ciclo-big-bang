@@ -37,6 +37,9 @@ const TESTS: Array[String] = [
 	"test_empty_systems",
 	"test_galaxy_features",
 	"test_light_years",
+	"test_new_chemistry",
+	"test_hazards",
+	"test_orbit_conservation",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -938,4 +941,179 @@ func test_light_years() -> bool:
 	check(nearest_min > 2000.0 and nearest_max < 40000.0, "anni luce: tra un sistema e il più vicino ci sono da %d a %d anni luce" % [roundi(nearest_min), roundi(nearest_max)])
 	check(n["launched"] > 10 and n["wrong_time"] == 0, "anni luce: %d navi partite, ognuna con il tempo di viaggio giusto" % n["launched"])
 	check(n["landed"] > 5 and n["early"] == 0, "anni luce: %d navi arrivate, nessuna prima del tempo (%d viaggi inutili)" % [n["landed"], n["lost"]])
+	return true
+
+
+func _bare_world(kelvin: float, air: float) -> PlanetState:
+	var data: SystemData = load(SYSTEM_PATH)
+	var source: PlanetData = data.planets[1].duplicate()
+	source.hydrocarbons = 0.0
+	source.minerals = 0.0
+	source.ammonia = 0.0
+	source.sulfur = 0.0
+	var world := PlanetState.new(source)
+	world.integrity.fill(1.0)
+	world.temperature_k.fill(kelvin)
+	world.mean_temperature_k = kelvin
+	world.mean_flux = 0.3
+	world.atmosphere = air
+	world.water = 0.0
+	return world
+
+
+func test_new_chemistry() -> bool:
+	var rng: RandomNumberGenerator = SimRandom.make(21, "solventi")
+	# Ammoniaca: liquida solo tra 195 e 240 K.
+	var cold: PlanetState = _bare_world(215.0, 0.6)
+	cold.data.ammonia = 0.8
+	check(LifeChemistry.best_medium(cold, 0) == LifeChemistry.Medium.AMMONIA and AbiogenesisSystem.suitability_of(cold, 0) > AbiogenesisSystem.WINDOW_THRESHOLD,
+		"solventi: a 215 K la vita può nascere nell'ammoniaca liquida")
+	cold.temperature_k.fill(270.0)
+	check(LifeChemistry.medium_available(cold, 0, LifeChemistry.Medium.AMMONIA) < 0.01, "solventi: a 270 K l'ammoniaca è evaporata, lì non nasce niente")
+	# Acido solforico: serve caldo e aria spessa.
+	var hot: PlanetState = _bare_world(400.0, 0.8)
+	hot.data.sulfur = 0.9
+	var g: Genome = Genome.random(rng)
+	LifeChemistry.adapt(g, hot, 0, rng)
+	check(LifeChemistry.medium_of(g) == LifeChemistry.Medium.ACID and absf(g.preferred_temperature_k() - 400.0) < 40.0,
+		"solventi: a 400 K con vulcani e aria spessa la vita nasce nell'acido solforico (%d K)" % roundi(g.preferred_temperature_k()))
+	hot.atmosphere = 0.05
+	check(LifeChemistry.medium_available(hot, 0, LifeChemistry.Medium.ACID) < 0.01, "solventi: senza aria spessa l'acido non resta liquido")
+	check(LifeChemistry.Matter.size() == 5 and LifeChemistry.MATERIAL_NAMES[LifeChemistry.Matter.BORON] == "boro"
+		and LifeChemistry.MEDIUM_TEMP.size() == LifeChemistry.Medium.size() and LifeChemistry.MATERIAL_DAMAGE.size() == LifeChemistry.Matter.size(),
+		"solventi: il boro è una materia possibile, e ogni mezzo ha i suoi numeri")
+	# Indicatori: la vita terrestre non è strana; quella di diamante nella lava sì, ed è caldissima.
+	var earth: Genome = Genome.random(rng)
+	earth.genes.fill(0.0)
+	var first: int = Genome.SENSOR_COUNT * Genome.RESPONSE_COUNT + Genome.RESPONSE_COUNT
+	var alien: Genome = Genome.random(rng)
+	alien.genes.fill(0.0)
+	alien.genes[first + Genome.Trait.MEDIUM] = 0.95
+	alien.genes[first + Genome.Trait.MATERIAL] = 0.95
+	alien.genes[first + Genome.Trait.ENERGY] = -0.95
+	var home: PackedFloat32Array = LifeChemistry.indicators(earth)
+	var far: PackedFloat32Array = LifeChemistry.indicators(alien)
+	var in_range: bool = true
+	for v: float in home + far:
+		in_range = in_range and v >= 0.0 and v <= 1.0
+	check(in_range and home[3] < 0.01 and far[3] > 0.9 and far[0] > home[0] + 0.3 and far[2] < home[2],
+		"indicatori: vita terrestre stranezza %d%%, vita di diamante nella lava stranezza %d%%, più calda e meno fragile" % [roundi(home[3] * 100.0), roundi(far[3] * 100.0)])
+	return true
+
+
+func test_hazards() -> bool:
+	var g := GalaxySim.new(load(GALAXY_PATH), 0, 0, RaiderMemory.new())
+	var pick: int = -1
+	for s: StarSystemState in g.systems:
+		var d: SystemData = g.build_system_data_for(s)
+		if s.planet_count >= 2 and not d.planets[0].is_giant() and s.collapse_step > g.total_steps and pick < 0:
+			pick = s.index
+	var data: SystemData = g.build_system_data(pick)
+	var red: StarData = StarCatalog.make_star(StarCatalog.Kind.RED_DWARF, 0.3, "Rossa")
+	var sun: StarData = StarCatalog.make_star(StarCatalog.Kind.YELLOW_DWARF, 1.0, "Gialla")
+	var hole: StarData = StarCatalog.make_star(StarCatalog.Kind.BLACK_HOLE, 10.0, "Nera")
+	check(HazardSystem.flare_factor(red) > HazardSystem.flare_factor(sun) and HazardSystem.flare_factor(hole) == 0.0,
+		"pericoli: le nane rosse hanno più brillamenti del Sole, i buchi neri nessuno")
+	# Con una fascia di detriti arrivano più sassi.
+	var counts := PackedInt32Array([0, 0])
+	for k: int in 2:
+		var d2: SystemData = data.duplicate()
+		d2.debris_belt_au = 2.0 if k == 1 else 0.0
+		var quiet := SolarSystemSim.new(d2, 7, 0, RaiderMemory.new())
+		var rng: RandomNumberGenerator = SimRandom.make(3, "sassi")
+		for step: int in 40000:
+			for event: Dictionary in HazardSystem.schedule(quiet, rng):
+				counts[k] += 1 if event["kind"] == HazardSystem.Kind.IMPACT else 0
+	check(counts[1] > counts[0] * 2 and counts[0] > 10, "pericoli: con una fascia di detriti gli impatti sono molti di più (%d contro %d)" % [counts[1], counts[0]])
+	# Un impatto uccide dove cade; deviato, non succede niente.
+	var sim := SolarSystemSim.new(data, 7, 0, RaiderMemory.new())
+	sim.hazards_enabled = false
+	for step: int in 400:
+		sim.step()
+	var world: PlanetState = sim.planets[0]
+	var rng2: RandomNumberGenerator = SimRandom.make(4, "colpi")
+	var plain: Genome = Genome.random(rng2)
+	plain.genes.fill(0.0)
+	world.colonies[3] = Colony.new(plain, 2.0, 1.0)
+	world.liquid[3] = 0.5
+	var rock: Dictionary = {"kind": HazardSystem.Kind.IMPACT, "planet": 0, "plate": 3, "at": sim.steps_done + 5, "power": 0.8, "icy": true, "averted": false}
+	var water_before: float = world.water
+	var lost: float = HazardSystem.strike(sim, rock, rng2)
+	check(lost > 1.5 and world.colonies[3].biomass < 0.5 and world.lava[3] > 0.5 and world.water > water_before,
+		"pericoli: una cometa enorme cancella la vita dove cade, apre un lago di lava e porta acqua (persa %.1f)" % lost)
+	# Radiazione: chi vive sotto il ghiaccio è al riparo, e lo scudo ferma tutto.
+	var surface: float = HazardSystem.exposure(world, 3, plain)
+	world.liquid[3] = 0.0
+	world.subsurface = 0.6
+	var hidden: float = HazardSystem.exposure(world, 3, plain)
+	check(hidden < surface * 0.5, "pericoli: sotto il ghiaccio arriva molto meno danno (%.2f contro %.2f)" % [hidden, surface])
+	world.colonies[3].biomass = 2.0
+	world.radiation = 1.0
+	world.atmosphere = 0.1
+	world.shield_steps = 100
+	var flare: Dictionary = {"kind": HazardSystem.Kind.FLARE, "planet": -1, "plate": -1, "at": 0, "power": 1.0, "icy": false, "averted": false}
+	for p: PlanetState in sim.planets:
+		p.shield_steps = 100
+	var shielded: float = HazardSystem.strike(sim, flare, rng2)
+	for p: PlanetState in sim.planets:
+		p.shield_steps = 0
+	var open: float = HazardSystem.strike(sim, flare, rng2)
+	check(shielded == 0.0 and open > 0.05, "pericoli: un brillamento non passa lo scudo; senza scudo fa danni (%.2f)" % open)
+	# Verbi del giocatore: deviare e mandare una cometa costano un intervento.
+	sim.hazards_enabled = true
+	sim.hazards.append({"kind": HazardSystem.Kind.IMPACT, "planet": 0, "plate": 5, "at": sim.steps_done + 3, "power": 0.9, "icy": false, "averted": false})
+	var energy: float = sim.gardener_energy
+	var did: bool = sim.deflect()
+	var again: bool = sim.deflect()
+	for step: int in 5:
+		sim.step()
+	check(did and not again and sim.hazards_averted == 1 and is_equal_approx(sim.gardener_energy, energy - 1.0 + 5.0 / SolarSystemSim.GARDENER_RECHARGE_STEPS),
+		"pericoli: l'asteroide deviato non cade, e deviarlo costa un intervento")
+	var dry: float = world.water
+	var sent: bool = sim.send_comet(0)
+	var giant: int = -1
+	for pi: int in sim.planets.size():
+		if sim.planets[pi].data.is_giant():
+			giant = pi
+	check(sent and is_equal_approx(world.water, minf(1.0, dry + SolarSystemSim.COMET_WATER)) and (giant < 0 or not sim.send_comet(giant)),
+		"pericoli: la cometa guidata porta acqua su un mondo di roccia, non su un gigante")
+	check(sim.log.size() >= 2 and (sim.log[sim.log.size() - 1]["text"] as String).contains("cometa"), "registro: gli interventi restano scritti (%d voci)" % sim.log.size())
+	# Un ciclo intero con i pericoli accesi: qualcosa succede, e lo stesso seme dà la stessa storia.
+	var a := SolarSystemSim.new(data, 9, 0, RaiderMemory.new())
+	var b := SolarSystemSim.new(data, 9, 0, RaiderMemory.new())
+	for step: int in 3000:
+		a.step()
+		b.step()
+	check(a.hazards_struck > 3 and a.hazards_struck == b.hazards_struck and is_equal_approx(a.total_biomass(), b.total_biomass()),
+		"pericoli: in 3 miliardi di anni ne arrivano %d, e lo stesso seme dà la stessa storia" % a.hazards_struck)
+	return true
+
+
+func test_orbit_conservation() -> bool:
+	# Lungo un'orbita molto schiacciata energia e momento angolare non cambiano (unità: UA, anni, masse solari).
+	var a: float = 1.7
+	var e: float = 0.6
+	var mass: float = 0.8
+	var period: float = OrbitMath.period_years(a, mass)
+	var gm: float = 4.0 * PI * PI * mass
+	var e_min: float = 1.0e9
+	var e_max: float = -1.0e9
+	var l_min: float = 1.0e9
+	var l_max: float = -1.0e9
+	# I vettori sono a 32 bit: il passo per misurare la velocità non può essere troppo piccolo.
+	var h: float = 0.003
+	for k: int in 360:
+		var m: float = TAU * k / 360.0
+		var r: Vector2 = OrbitMath.position_au(a, e, m)
+		var v: Vector2 = (OrbitMath.position_au(a, e, m + h) - OrbitMath.position_au(a, e, m - h)) / (2.0 * h) * (TAU / period)
+		var energy: float = 0.5 * v.length_squared() - gm / r.length()
+		var spin: float = r.cross(v)
+		e_min = minf(e_min, energy)
+		e_max = maxf(e_max, energy)
+		l_min = minf(l_min, spin)
+		l_max = maxf(l_max, spin)
+	var de: float = absf((e_max - e_min) / e_min)
+	var dl: float = absf((l_max - l_min) / l_min)
+	check(de < 0.002 and dl < 0.002, "orbite: lungo un'orbita energia e momento angolare si conservano (ΔE/E %.5f, ΔL/L %.5f)" % [de, dl])
+	_near(e_min, -gm / (2.0 * a), absf(gm / (2.0 * a)) * 0.002, "orbite: l'energia è quella della formula, -GM/2a")
 	return true

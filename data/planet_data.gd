@@ -54,6 +54,10 @@ enum Kind { ROCKY, GAS_GIANT, ICE_GIANT }
 @export_range(0.0, 1.0, 0.01) var hydrocarbons: float = 0.1
 ## Minerali e cristalli nella crosta. 0..1.
 @export_range(0.0, 1.0, 0.01) var minerals: float = 0.3
+## Ammoniaca (mondi freddi oltre la linea della neve) e composti dello zolfo (mondi vulcanici), 0..1:
+## sono i solventi di una vita che non usa l'acqua.
+@export_range(0.0, 1.0, 0.01) var ammonia: float = 0.0
+@export_range(0.0, 1.0, 0.01) var sulfur: float = 0.0
 
 @export_group("Interno e aria")
 ## Calore di marea in superficie (W/m²): Io circa 2, Europa circa 0,2.

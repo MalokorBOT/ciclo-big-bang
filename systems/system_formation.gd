@@ -180,6 +180,9 @@ static func _finish(p: PlanetData, star: StarData, matter: PackedFloat32Array, s
 		+ 0.6 * smoothstep(0.05, 2.0, p.tidal_heat_wm2), 0.02, 1.0)
 	p.minerals = clampf(matter[BigBangSim.Element.SILICON] * rng.randf_range(0.1, 0.9), 0.0, 1.0)
 	p.hydrocarbons = clampf(carbon * (rng.randf_range(0.3, 1.0) if beyond else rng.randf_range(0.0, 0.25)), 0.0, 1.0)
+	# L'ammoniaca condensa solo al freddo, insieme ai ghiacci; lo zolfo esce dai vulcani.
+	p.ammonia = clampf(matter[BigBangSim.Element.ICE] * (0.6 if beyond else 0.06), 0.0, 1.0)
+	p.sulfur = clampf(p.volcanism * 1.2 * lerpf(0.6, 1.4, clampf(matter[BigBangSim.Element.METAL] - 0.5, 0.0, 1.0)), 0.0, 1.0)
 	# Quanto di ogni gas il corpo ha ricevuto e quanto ne trattiene (Jeans + vento della stella).
 	var t_bare: float = Astro.equilibrium_temperature_k(lum, a, 0.2)
 	var exo: float = maxf(t_bare * 1.8, 60.0)
@@ -320,5 +323,7 @@ static func habitability(data: SystemData) -> float:
 			score = maxf(score, 0.7 * p.subsurface_ocean)
 			score = maxf(score, 0.8 * p.hydrocarbons * exp(-pow((t - 105.0) / 25.0, 2.0)) * smoothstep(0.02, 0.2, p.atmosphere_start))
 			score = maxf(score, 0.5 * p.minerals * exp(-pow((t - 230.0) / 130.0, 2.0)))
+			score = maxf(score, 0.7 * p.ammonia * exp(-pow((t - 215.0) / 22.0, 2.0)) * smoothstep(0.02, 0.2, p.atmosphere_start))
+			score = maxf(score, 0.6 * p.sulfur * exp(-pow((t - 400.0) / 90.0, 2.0)) * smoothstep(0.2, 0.5, p.atmosphere_start))
 		best = maxf(best, score)
 	return best

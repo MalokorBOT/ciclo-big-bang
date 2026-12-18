@@ -12,6 +12,11 @@ signal orbit_nudged(planet: int)
 signal planet_purified(planet: int)
 signal erupted(planet: int, plate: int)
 signal mind_awakened(planet: int)
+## Pericoli dallo spazio (vedi HazardSystem): annunciato, arrivato (con la biomassa persa), evitato dal giocatore.
+signal hazard_warned(event: Dictionary)
+signal hazard_struck(event: Dictionary, lost: float)
+signal hazard_averted(event: Dictionary)
+signal comet_sent(planet: int)
 signal cycle_ended(summary: Dictionary)
 
 enum Phase { FORMATION, STABLE, COLLAPSE, ENDED }
@@ -57,10 +62,21 @@ const SCORE_PER_BIOMASS_KYR: float = 1.0
 const SCORE_SURVIVOR_BONUS: float = 150.0
 ## Purificare lascia questa frazione di corruzione sulle placche del pianeta.
 const PURIFY_KEEP: float = 0.0
-## Durata della protezione (600 passi = 60.000 anni = 60 s a x1).
-const SHIELD_STEPS: int = 600
+## Durata della protezione (240 passi = 240 milioni di anni = 24 s a x1): copre brillamenti, supernove e campo spento.
+const SHIELD_STEPS: int = 240
+
+## Pericoli annunciati e non ancora arrivati.
+var hazards: Array[Dictionary] = []
+var hazards_struck: int = 0
+var hazards_averted: int = 0
+## Registro delle cause: cosa è successo e quando ({"step", "text"}), le ultime LOG_SIZE voci.
+var log: Array[Dictionary] = []
+const LOG_SIZE: int = 40
+## Falso nei test che vogliono un sistema tranquillo.
+var hazards_enabled: bool = true
 
 var _rng_life: RandomNumberGenerator
+var _rng_hazard: RandomNumberGenerator
 var _rng_eco: RandomNumberGenerator
 var _rng_surface: RandomNumberGenerator
 var _ended: bool = false
@@ -73,6 +89,7 @@ func _init(p_data: SystemData, universe_seed: int, p_cycle_index: int, memory: R
 	_rng_life = SimRandom.make(universe_seed, "vita/%d" % cycle_index)
 	_rng_eco = SimRandom.make(universe_seed, "ecosistema/%d" % cycle_index)
 	_rng_surface = SimRandom.make(universe_seed, "superficie/%d" % cycle_index)
+	_rng_hazard = SimRandom.make(universe_seed, "pericoli/%d" % cycle_index)
 	for pd: PlanetData in data.planets:
 		planets.append(PlanetState.new(pd))
 	_update_star()
@@ -124,6 +141,7 @@ func step() -> void:
 	for pi: int in planets.size():
 		var p: PlanetState = planets[pi]
 		p.shield_steps = maxi(0, p.shield_steps - 1)
+		HazardSystem.field_tick(p)
 		ClimateSystem.update(p, time_years(), luminosity, formation_left, parent_of(p), data.star.mass_solar)
 		p.radiation = clampf(data.star.radiation / (p.semi_major_axis_au * p.semi_major_axis_au), 0.0, 1.0)
 		# Energia di marea per la vita: 1 con il calore di Io (2 W/m²).
@@ -145,6 +163,7 @@ func step() -> void:
 					p.life_alive = true
 					p.life_ever_born = true
 					species_born += 1
+					note("Nasce la vita su %s: %s." % [p.data.display_name, LifeChemistry.describe(p.colonies[born].genome)])
 					life_born.emit(pi, born)
 			GenomeSystem.update(p, _rng_life)
 			EcosystemSystem.update(p, _rng_eco)
@@ -156,7 +175,11 @@ func step() -> void:
 			if p.life_alive and p.colonized_plates() == 0:
 				p.life_alive = false
 				extinctions += 1
+				note("La vita su %s si estingue%s." % [p.data.display_name, _last_cause(pi)])
 				life_extinct.emit(pi)
+
+	if hazards_enabled and not forming and phase != Phase.ENDED:
+		_step_hazards()
 
 	if phase == Phase.STABLE or phase == Phase.COLLAPSE:
 		for hit: Vector2i in raider.step(planets):
@@ -173,6 +196,104 @@ func step() -> void:
 	if phase == Phase.ENDED:
 		_ended = true
 		cycle_ended.emit(summary())
+
+
+func _step_hazards() -> void:
+	for event: Dictionary in HazardSystem.schedule(self, _rng_hazard):
+		hazards.append(event)
+		hazard_warned.emit(event)
+	for i: int in range(hazards.size() - 1, -1, -1):
+		var event: Dictionary = hazards[i]
+		if steps_done < (event["at"] as int):
+			continue
+		hazards.remove_at(i)
+		if event["averted"]:
+			continue
+		var lost: float = HazardSystem.strike(self, event, _rng_hazard)
+		hazards_struck += 1
+		_recent_hazard = event
+		_recent_hazard_step = steps_done
+		if lost > 0.05 or (event["kind"] as int) == HazardSystem.Kind.FIELD_COLLAPSE:
+			note("%s: persa biomassa %.1f." % [HazardSystem.describe(self, event), lost])
+		hazard_struck.emit(event, lost)
+
+
+var _recent_hazard: Dictionary = {}
+var _recent_hazard_step: int = -100000
+
+
+## Se un pericolo ha colpito da poco, è la causa più probabile di un'estinzione.
+func _last_cause(planet: int) -> String:
+	if _recent_hazard.is_empty() or steps_done - _recent_hazard_step > 60:
+		return ""
+	var target: int = _recent_hazard["planet"]
+	if target >= 0 and target != planet:
+		return ""
+	return " dopo: %s" % HazardSystem.describe_inline(self, _recent_hazard)
+
+
+## Scrive una riga nel registro delle cause.
+func note(text: String) -> void:
+	log.append({"step": steps_done, "text": text})
+	if log.size() > LOG_SIZE:
+		log.remove_at(0)
+
+
+## Il prossimo pericolo annunciato che riguarda questo pianeta (o tutto il sistema), o un dizionario vuoto.
+func next_hazard(planet: int = -1) -> Dictionary:
+	var best: Dictionary = {}
+	for event: Dictionary in hazards:
+		if event["averted"] or ((event["planet"] as int) >= 0 and planet >= 0 and event["planet"] != planet):
+			continue
+		if best.is_empty() or (event["at"] as int) < (best["at"] as int):
+			best = event
+	return best
+
+
+## Verbo del giocatore: devia l'asteroide o la cometa in arrivo (il più vicino nel tempo).
+func deflect() -> bool:
+	if _ended or gardener_energy < 1.0:
+		return false
+	var target: Dictionary = {}
+	for event: Dictionary in hazards:
+		if (event["kind"] as int) == HazardSystem.Kind.IMPACT and not event["averted"]:
+			if target.is_empty() or (event["at"] as int) < (target["at"] as int):
+				target = event
+	if target.is_empty():
+		return false
+	target["averted"] = true
+	gardener_energy -= 1.0
+	hazards_averted += 1
+	note("Deviato: %s." % HazardSystem.describe_inline(self, target))
+	hazard_averted.emit(target)
+	return true
+
+
+## Verbo del giocatore: spinge una cometa di ghiaccio verso un pianeta roccioso. Porta acqua; il colpo è piccolo.
+const COMET_WATER: float = 0.08
+
+
+func send_comet(planet: int) -> bool:
+	if _ended or gardener_energy < 1.0 or planet < 0 or planet >= planets.size() or planets[planet].data.is_giant():
+		return false
+	var p: PlanetState = planets[planet]
+	if p.water >= 1.0:
+		return false
+	p.water = minf(1.0, p.water + COMET_WATER)
+	# Cade dove c'è meno vita.
+	var plate: int = 0
+	var least: float = 1.0e9
+	for i: int in PlanetState.PLATES:
+		var here: float = p.colonies[i].biomass if p.colonies[i] != null else 0.0
+		if p.detached[i] == 0 and here < least:
+			least = here
+			plate = i
+	if p.colonies[plate] != null:
+		p.colonies[plate].biomass *= 0.85
+	gardener_energy -= 1.0
+	note("Una cometa guidata porta acqua su %s." % p.data.display_name)
+	comet_sent.emit(planet)
+	return true
 
 
 ## Verbo del giocatore: sposta leggermente l'orbita. direction: +1 allontana, -1 avvicina.
@@ -203,6 +324,7 @@ func purify(planet: int) -> bool:
 	if clean and (not p.life_alive or p.shield_steps > SHIELD_STEPS / 2):
 		return false
 	p.shield_steps = SHIELD_STEPS
+	note("%s protetto." % p.data.display_name)
 	for i: int in PlanetState.PLATES:
 		p.corruption[i] *= PURIFY_KEEP
 	gardener_energy -= 1.0

@@ -46,6 +46,8 @@ var rain: float = 0.0
 var atmosphere: float = 0.5
 ## Passi di protezione rimasti: finché è > 0 i colpi del Razziatore vengono respinti.
 var shield_steps: int = 0
+## Passi in cui il campo magnetico resta spento (vedi HazardSystem).
+var field_weak_steps: int = 0
 var life_ever_born: bool = false
 ## Come è nata la vita qui: anni, mezzo, energia, materia (vuoto finché non nasce).
 var origin: Dictionary = {}
@@ -53,7 +55,7 @@ var origin: Dictionary = {}
 var radiation: float = 0.0
 var tide: float = 0.0
 ## Mezzo più adatto alla vita sulla placca migliore (LifeChemistry.Medium).
-var window_medium: int = 2
+var window_medium: int = LifeChemistry.Medium.WATER
 ## Mente collettiva: placche collegate in rete e se la rete ha superato la soglia.
 var linked: PackedByteArray = PackedByteArray()
 var mind_links: int = 0

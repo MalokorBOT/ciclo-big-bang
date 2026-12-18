@@ -64,6 +64,19 @@ func _act() -> void:
 		if best >= 0 and Cosmos.travel_to(best):
 			_travels += 1
 		return
+	# Un sasso grosso in arrivo su un mondo vivo: lo devia. Un brillamento o una supernova: protegge il mondo più vivo.
+	for event: Dictionary in sim.hazards:
+		if event["averted"] or (event["power"] as float) < 0.4:
+			continue
+		if (event["kind"] as int) == HazardSystem.Kind.IMPACT and sim.planets[event["planet"]].life_alive and sim.deflect():
+			return
+		if (event["kind"] as int) != HazardSystem.Kind.IMPACT and (event["at"] as int) - sim.steps_done < 10:
+			var richest: int = -1
+			for pi: int in sim.planets.size():
+				if sim.planets[pi].life_alive and sim.planets[pi].shield_steps == 0 and (richest < 0 or sim.planets[pi].total_biomass() > sim.planets[richest].total_biomass()):
+					richest = pi
+			if richest >= 0 and sim.purify(richest):
+				return
 	if sim.phase != SolarSystemSim.Phase.STABLE:
 		return
 	for pi: int in sim.planets.size():

@@ -66,6 +66,9 @@ var features: GalaxyFeatures
 var ships: Array[Dictionary] = []
 var ships_launched: int = 0
 var ships_lost: int = 0
+## Disastri dallo spazio nei sistemi non osservati (brillamenti, impatti, supernove vicine).
+var disasters: int = 0
+var _rng_disaster: RandomNumberGenerator
 var bound: bool = false
 var bound_system: int = -1
 ## Contatto in attesa di decisione: x = specie del giocatore, y = l'altra. (-1, -1) = nessuno.
@@ -266,6 +269,7 @@ func step() -> void:
 	_land_ships()
 	if steps_done % 10 == 0:
 		_expand()
+		_disasters()
 		_contacts()
 	_trade_and_war()
 	if steps_done % 50 == 0:
@@ -355,6 +359,23 @@ func _grow() -> void:
 			if s.corruption > 0.1:
 				raider_extinctions += 1
 			_remove_life(s)
+
+
+## Nei sistemi che il giocatore non guarda i pericoli dallo spazio si riassumono in un colpo alla popolazione.
+## Stesse frequenze della simulazione di dettaglio (vedi HazardSystem); le nane rosse sono le più irrequiete.
+func _disasters() -> void:
+	if _rng_disaster == null:
+		_rng_disaster = RandomNumberGenerator.new()
+		_rng_disaster.seed = systems[0].seed_value ^ 0x2545f491
+	for s: StarSystemState in systems:
+		if not s.has_life() or s.index == focus:
+			continue
+		var restless: float = 3.0 if s.star_kind == StarCatalog.Kind.RED_DWARF else (0.0 if StarCatalog.is_remnant(s.star_kind) else 1.0)
+		var chance: float = 10.0 * (HazardSystem.FLARE_RATE * restless * 0.3 + HazardSystem.IMPACT_RATE * 0.3 + HazardSystem.SUPERNOVA_RATE)
+		if _rng_disaster.randf() < chance:
+			# Chi sa già viaggiare tra le stelle sa anche difendersi meglio.
+			s.population *= lerpf(_rng_disaster.randf_range(0.55, 0.9), 1.0, 0.6 * s.tech)
+			disasters += 1
 
 
 ## Viaggio interstellare: una specie abbastanza sviluppata popola un sistema sterile vicino.

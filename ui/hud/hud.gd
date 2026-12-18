@@ -10,6 +10,8 @@ signal focus_requested(planet: int)
 signal nudge_requested(direction: float)
 ## Il giocatore vuole ripulire il pianeta selezionato dalla corruzione.
 signal purify_requested
+signal deflect_requested
+signal comet_requested
 signal surface_requested
 signal region_requested(step: int)
 signal reset_requested
@@ -68,6 +70,12 @@ var _top_box: VBoxContainer
 var _map_button: Button
 var _intro: ColorRect
 var _speed_before_intro: float = 1.0
+var _traits_label: Label
+var _hazard_label: Label
+var _log_label: Label
+var _comet_button: Button
+var _deflect_button: Button
+var _action_row: HBoxContainer
 var _speed_before_choice: float = 1.0
 var _choice_pending: bool = false
 ## Vero dopo che una persona ha premuto Gioca: solo allora a inizio ciclo si chiede da dove cominciare.
@@ -176,6 +184,12 @@ func _build_bottom() -> void:
 	_window_bar = _bar(col, Color("3ad6b0"))
 	_planet_life = _label(col, 16)
 	_planet_life.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_traits_label = _label(col, 15)
+	_traits_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_traits_label.modulate = Color("b8f0ff")
+	_hazard_label = _label(col, 16)
+	_hazard_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hazard_label.modulate = Color("ffb38a")
 	_origin_label = _label(col, 15)
 	_origin_label.modulate = Color("ffd9a0")
 	_origin_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -185,7 +199,19 @@ func _build_bottom() -> void:
 	_closer_button = _button(row, "Avvicina", func() -> void: nudge_requested.emit(-1.0))
 	_farther_button = _button(row, "Allontana", func() -> void: nudge_requested.emit(1.0))
 	_purify_button = _button(row, "Proteggi", func() -> void: purify_requested.emit())
-	_purify_button.visible = RaiderAISystem.enabled
+	# Seconda riga: gli interventi sui pericoli che arrivano dallo spazio, e il registro delle cause.
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
+	col.add_child(row2)
+	_action_row = row2
+	_comet_button = _button(row2, "Cometa", func() -> void: comet_requested.emit())
+	_deflect_button = _button(row2, "Devia", func() -> void: deflect_requested.emit())
+	_button(row2, "Registro", func() -> void:
+		_log_label.visible = not _log_label.visible)
+	_log_label = _label(col, 14)
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_label.modulate = Color("c8d4ff")
+	_log_label.visible = false
 	_region_buttons.append(_button(row, "< Regione", func() -> void: region_requested.emit(-1)))
 	_region_buttons.append(_button(row, "Regione >", func() -> void: region_requested.emit(1)))
 	for b: Button in _region_buttons:
@@ -194,6 +220,9 @@ func _build_bottom() -> void:
 	_energy_label = _label(row, 16)
 	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	# Sulla prima riga non c'è più posto su un telefono: il contatore sta con gli interventi nuovi.
+	row.remove_child(_energy_label)
+	_action_row.add_child(_energy_label)
 	_planet_panel.visible = false
 
 	box.add_child(_map.info_panel)
@@ -439,6 +468,25 @@ func refresh() -> void:
 		_planet_life.text = "Vita: estinta"
 	else:
 		_planet_life.text = "Vita: nessuna, sistema sterile"
+	_traits_label.visible = p.life_alive
+	if p.life_alive:
+		var marks: PackedFloat32Array = LifeChemistry.indicators(p.dominant_genome())
+		var shown: PackedStringArray = []
+		for k: int in marks.size():
+			shown.append("%s %d%%" % [LifeChemistry.INDICATOR_NAMES[k], roundi(marks[k] * 100.0)])
+		_traits_label.text = " · ".join(shown)
+	var danger: Dictionary = sim.next_hazard(selected_planet)
+	_hazard_label.visible = not danger.is_empty() or p.field_weak_steps > 0
+	if not danger.is_empty():
+		_hazard_label.text = "Pericolo: %s, tra %s." % [HazardSystem.describe_inline(sim, danger),
+			SimClock.format_years(maxi((danger["at"] as int) - sim.steps_done, 0) * SimClock.STEP_YEARS)]
+	elif p.field_weak_steps > 0:
+		_hazard_label.text = "Campo magnetico spento: il vento della stella porta via l'aria."
+	if _log_label.visible:
+		var lines: PackedStringArray = []
+		for k: int in range(maxi(sim.log.size() - 4, 0), sim.log.size()):
+			lines.append("%s: %s" % [SimClock.format_years((sim.log[k]["step"] as int) * SimClock.STEP_YEARS), sim.log[k]["text"]])
+		_log_label.text = "\n".join(lines) if not lines.is_empty() else "Registro: ancora niente da ricordare."
 	_origin_label.text = _origin_text(p)
 	_origin_label.visible = _origin_label.text != ""
 	var charges: int = floori(sim.gardener_energy)
@@ -450,6 +498,12 @@ func refresh() -> void:
 	_purify_button.disabled = (charges < 1 or (not dirty and not p.life_alive)
 		or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2))
 	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
+	_comet_button.disabled = charges < 1 or d.is_giant() or p.water >= 1.0
+	var incoming: bool = false
+	for event: Dictionary in sim.hazards:
+		incoming = incoming or ((event["kind"] as int) == HazardSystem.Kind.IMPACT and not event["averted"])
+	_deflect_button.disabled = charges < 1 or not incoming
+	_deflect_button.modulate = Color("ffb38a") if incoming else Color.WHITE
 
 
 ## I gas principali dell'atmosfera, a parole.
@@ -650,6 +704,7 @@ func _build_intro() -> void:
 		"   All'inizio scegli tu dalla Galassia da dove guardare. Nella mappa: trascina, allarga con due dita, tocca nebulose e ammassi.",
 		"   La vita non è solo acqua: può nascere nel metano, nella lava, nei cristalli, tra le nubi.",
 		"   Tocca un pianeta e sposta la sua orbita per cambiare le condizioni; poi decide il caso.",
+		"   Dallo spazio arrivano pericoli: brillamenti, asteroidi, supernove. Devia l'asteroide, Proteggi il pianeta, o manda una Cometa che porta acqua.",
 		"   Con Superficie scendi su una regione: terreno, mari, e chi ci vive (produttori, pascolatori, predatori).",
 		"2. Se nasce una specie resti vincolato al suo sistema finché vive.",
 		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",

@@ -433,7 +433,7 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	var away: String = ""
 	if s.index != Cosmos.view_index:
 		var ly: float = Astro.light_years(s.position.distance_to(g.systems[Cosmos.view_index].position))
-		away = "A %s anni luce da te: una nave ci mette da %s a %s.\n" % [_thousands(ly),
+		away = "A %s anni luce da te: lo vedi com'era %s anni fa. Una nave ci mette da %s a %s.\n" % [_thousands(ly), _thousands(ly),
 			SimClock.format_years(Astro.travel_years(ly, Astro.SHIP_SPEED_MAX_C) / SimClock.REAL_YEARS_PER_YEAR),
 			SimClock.format_years(Astro.travel_years(ly, Astro.SHIP_SPEED_MIN_C) / SimClock.REAL_YEARS_PER_YEAR)]
 	for ship: Dictionary in g.ships:

@@ -92,6 +92,15 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   che viaggiano a 0,0003-0,003 c secondo la tecnologia (`Astro.ship_speed_c`) e arrivano dopo distanza / velocità
   (milioni di anni); se all'arrivo la stella è collassata o il mondo è occupato il viaggio è perso. Mai più veloci
   della luce. Il giocatore è un osservatore: il suo cambio di sistema resta immediato.
+- Pericoli dallo spazio: `systems/hazard_system.gd` (brillamenti, impatti, supernove vicine, crollo del campo
+  magnetico) con un suo flusso di numeri casuali (`_rng_hazard`); ogni pericolo è annunciato in anticipo
+  (`SolarSystemSim.hazards`, segnali `hazard_warned/struck/averted`). Interventi del giocatore, un intervento l'uno:
+  `nudge_orbit`, `purify` (Proteggi: scudo di 240 passi), `deflect` (Devia l'impatto), `send_comet` (porta acqua).
+  Nei sistemi non osservati `GalaxySim._disasters` riassume tutto in un colpo alla popolazione.
+  `SolarSystemSim.log` è il registro delle cause (`note()`), mostrato con il pulsante Registro.
+- Chimiche: i mezzi sono metano, ammoniaca, cristallo, acqua, aria, acido solforico, lava (in ordine di temperatura);
+  le materie silicio, metallo, carbonio, boro, diamante. `PlanetData.ammonia` e `.sulfur` dicono quanto ce n'è.
+  `LifeChemistry.indicators(genome)` dà Termica, Reattività, Fragilità, Stranezza (0..1), mostrati sul pannello.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

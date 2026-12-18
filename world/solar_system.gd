@@ -64,6 +64,14 @@ func _ready() -> void:
 	_hud.focus_requested.connect(_focus)
 	_hud.nudge_requested.connect(_on_nudge_requested)
 	_hud.purify_requested.connect(_on_purify_requested)
+	_hud.deflect_requested.connect(func() -> void:
+		if Cosmos.sim.deflect():
+			_sfx.play(&"travel")
+			_hud.toast("Deviato: non colpirà nessuno.", 3.0))
+	_hud.comet_requested.connect(func() -> void:
+		if _selected >= 0 and Cosmos.sim.send_comet(_selected):
+			_sfx.play(&"plate_break")
+			_hud.toast("Una cometa porta acqua su %s." % Cosmos.sim.planets[_selected].data.display_name, 3.0))
 	_hud.surface_requested.connect(_on_surface_requested)
 	_hud.region_requested.connect(_on_region_requested)
 	_surface = SurfaceView.new()
@@ -178,6 +186,19 @@ func _on_system_entered(_system: int) -> void:
 		belt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_orbits_root.add_child(belt)
 		_orbit_meshes.append(belt)
+	sim.hazard_warned.connect(func(event: Dictionary) -> void:
+		# Si avvisa solo quando c'è qualcosa da perdere, o quando arriva un sasso grosso.
+		if Cosmos.is_quiet() or (sim.total_biomass() <= 0.0 and (event["power"] as float) < 0.7):
+			return
+		if (event["kind"] as int) != HazardSystem.Kind.FIELD_COLLAPSE:
+			_hud.toast("%s: tra %s." % [HazardSystem.describe(sim, event),
+				SimClock.format_years(HazardSystem.LEAD[event["kind"]] * SimClock.STEP_YEARS)], 5.0))
+	sim.hazard_struck.connect(func(event: Dictionary, lost: float) -> void:
+		if Cosmos.is_quiet() or (lost <= 0.05 and (event["kind"] as int) != HazardSystem.Kind.IMPACT):
+			return
+		_sfx.play(&"plate_break")
+		_hud.toast("%s. %s" % [HazardSystem.describe(sim, event),
+			"Persa molta vita." if lost > 1.0 else ("Qualche danno." if lost > 0.05 else "Nessuna vittima.")], 4.0))
 	_hud.set_planets(names, parents)
 	_focus(-1)
 	_update_positions()

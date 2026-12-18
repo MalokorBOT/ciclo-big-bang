@@ -5,26 +5,28 @@ extends RefCounted
 ## - l'energia di cui si nutre;
 ## - la materia del suo corpo.
 ## Nessuna combinazione è pre-scritta: nasce solo quella che il pianeta, in quel momento, può sostenere.
-## (L'indice 2 di ogni elenco è la vita "terrestre": acqua, luce, carbonio.)
+## (Al centro di ogni elenco c'è la vita "terrestre": acqua, luce, carbonio. I mezzi sono in ordine di temperatura,
+## così una mutazione porta al mezzo vicino.)
 
-enum Medium { METHANE, CRYSTAL, WATER, AIR, LAVA }
+enum Medium { METHANE, AMMONIA, CRYSTAL, WATER, AIR, ACID, LAVA }
 enum Energy { TIDE, HEAT, LIGHT, STORM, RADIATION }
-enum Matter { SILICON, METAL, CARBON, DIAMOND }
+enum Matter { SILICON, METAL, CARBON, BORON, DIAMOND }
 
-const MEDIUM_NAMES: Array[String] = ["metano liquido", "cristallo solido", "acqua", "aria densa", "lava"]
-const MEDIUM_PLACES: Array[String] = ["nei laghi di metano", "dentro la roccia cristallina", "nell'acqua", "tra le nubi", "nei fiumi di lava"]
+const MEDIUM_NAMES: Array[String] = ["metano liquido", "ammoniaca liquida", "cristallo solido", "acqua", "aria densa", "acido solforico", "lava"]
+const MEDIUM_PLACES: Array[String] = ["nei laghi di metano", "nei mari di ammoniaca", "dentro la roccia cristallina", "nell'acqua", "tra le nubi", "nelle pozze di acido solforico", "nei fiumi di lava"]
 const ENERGY_NAMES: Array[String] = ["maree", "calore del sottosuolo", "luce della stella", "fulmini", "radiazioni"]
-const MATERIAL_NAMES: Array[String] = ["silicio", "metallo", "carbonio", "diamante"]
+const MATERIAL_NAMES: Array[String] = ["silicio", "metallo", "carbonio", "boro", "diamante"]
 
 ## Temperatura ideale (K) del mezzo, quanto il gene la sposta, e larghezza della finestra di nascita.
-const MEDIUM_TEMP: Array[float] = [105.0, 230.0, 288.0, 310.0, 1400.0]
-const MEDIUM_SPAN: Array[float] = [18.0, 110.0, 40.0, 50.0, 120.0]
-const MEDIUM_WIDTH: Array[float] = [20.0, 130.0, 22.0, 45.0, 200.0]
-const MEDIUM_TOLERANCE: Array[float] = [0.8, 3.0, 1.0, 1.3, 4.0]
+## L'ammoniaca è liquida tra 195 e 240 K (a un'atmosfera), l'acido solforico tra 283 e 610 K.
+const MEDIUM_TEMP: Array[float] = [105.0, 215.0, 230.0, 288.0, 310.0, 400.0, 1400.0]
+const MEDIUM_SPAN: Array[float] = [18.0, 18.0, 110.0, 40.0, 50.0, 80.0, 120.0]
+const MEDIUM_WIDTH: Array[float] = [20.0, 22.0, 130.0, 22.0, 45.0, 90.0, 200.0]
+const MEDIUM_TOLERANCE: Array[float] = [0.8, 0.9, 3.0, 1.0, 1.3, 1.8, 4.0]
 ## La materia decide quanto il corpo sopporta, quanto in fretta cresce e quanto resiste ai danni.
-const MATERIAL_TOLERANCE: Array[float] = [1.4, 1.2, 1.0, 1.8]
-const MATERIAL_GROWTH: Array[float] = [0.7, 0.8, 1.0, 0.45]
-const MATERIAL_DAMAGE: Array[float] = [0.7, 0.6, 1.0, 0.35]
+const MATERIAL_TOLERANCE: Array[float] = [1.4, 1.2, 1.0, 1.5, 1.8]
+const MATERIAL_GROWTH: Array[float] = [0.7, 0.8, 1.0, 0.6, 0.45]
+const MATERIAL_DAMAGE: Array[float] = [0.7, 0.6, 1.0, 0.8, 0.35]
 
 
 static func _bucket(value: float, count: int) -> int:
@@ -81,6 +83,13 @@ static func medium_available(planet: PlanetState, plate: int, medium: int) -> fl
 		Medium.METHANE:
 			return (planet.data.hydrocarbons * smoothstep(70.0, 88.0, t) * (1.0 - smoothstep(125.0, 150.0, t))
 				* smoothstep(0.05, 0.2, planet.atmosphere))
+		Medium.AMMONIA:
+			return (planet.data.ammonia * smoothstep(190.0, 200.0, t) * (1.0 - smoothstep(235.0, 245.0, t))
+				* smoothstep(0.05, 0.2, planet.atmosphere))
+		Medium.ACID:
+			# Serve aria spessa che tenga l'acido liquido e lo faccia piovere, come nelle nubi di Venere.
+			return (planet.data.sulfur * smoothstep(290.0, 330.0, t) * (1.0 - smoothstep(560.0, 610.0, t))
+				* smoothstep(0.2, 0.5, planet.atmosphere))
 		Medium.LAVA:
 			# Serve un lago di lava che duri, non una colata: la roccia fusa è un posto instabile dove nascere.
 			return 0.7 * smoothstep(0.3, 0.75, planet.lava[plate])
@@ -169,3 +178,22 @@ static func _weighted(weights: PackedFloat32Array, rng: RandomNumberGenerator, f
 static func describe(g: Genome) -> String:
 	return "di %s, vive %s, si nutre di %s" % [
 		MATERIAL_NAMES[material_of(g)], MEDIUM_PLACES[medium_of(g)], ENERGY_NAMES[energy_of(g)]]
+
+
+## Quattro numeri da 0 a 1 per capire a colpo d'occhio una forma di vita:
+## Termica (a che temperatura vive), Reattività (quanto in fretta va la sua chimica), Fragilità (quanto poco
+## sopporta i cambiamenti e i colpi), Stranezza (quanto è lontana dalla vita ad acqua, luce e carbonio).
+const INDICATOR_NAMES: Array[String] = ["Termica", "Reattività", "Fragilità", "Stranezza"]
+
+
+static func indicators(g: Genome) -> PackedFloat32Array:
+	var medium: int = medium_of(g)
+	var material: int = material_of(g)
+	var heat: float = clampf(log(maxf(g.preferred_temperature_k(), 60.0) / 60.0) / log(1500.0 / 60.0), 0.0, 1.0)
+	# La chimica va più in fretta al caldo; la materia del corpo la frena o la lascia correre.
+	var reactivity: float = clampf(0.5 * MATERIAL_GROWTH[material] + 0.5 * heat, 0.0, 1.0)
+	var narrow: float = 1.0 - clampf(log(maxf(g.tolerance_k(), 10.0) / 10.0) / log(25.0), 0.0, 1.0)
+	var fragility: float = clampf(0.6 * narrow + 0.4 * MATERIAL_DAMAGE[material], 0.0, 1.0)
+	var strange: float = (0.4 * clampf(absf(medium - Medium.WATER) / 3.0, 0.0, 1.0)
+		+ (0.3 if energy_of(g) != Energy.LIGHT else 0.0) + (0.3 if material != Matter.CARBON else 0.0))
+	return PackedFloat32Array([heat, reactivity, fragility, strange])
