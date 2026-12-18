@@ -140,6 +140,11 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   direttive e navi non si danno più a mano. L'eredità della partita si salva in `legacy["match"]`.
   `tests/match_shot.tscn -- cartella` gioca una partita dall'interfaccia e fa le catture.
   Non ancora carte: gli interventi dentro il sistema (orbita, Devia, Proteggi, Cometa) e la risposta ai contatti.
+- Carte disegnate: `ui/match_bar/card_view.gd` (`CardView`) disegna il fronte (fascia con Atto e ramo, illustrazione,
+  nome, effetto breve da `CardCatalog.SHORT`, tondi dei costi, rumore per l'IA) e il retro (sigillo, Atto in cui si
+  rivela). `MatchBar` la usa per la mano e, ingrandita sopra la plancia, per la carta toccata. Illustrazioni in
+  `assets/cards/card_<ramo>_<id>_front.webp` (Ludo, origine in `assets/cards/ORIGINE.md`); senza file la carta mostra
+  una sfumatura del colore del ramo. Dopo ogni Epoca `Cosmos.epoch_report` dice che cosa è cambiato.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

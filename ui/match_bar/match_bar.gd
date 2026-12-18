@@ -31,7 +31,9 @@ var _purge: Button
 var _pass: Button
 var _mode: Button
 var _selected: int = -1
-var _card_buttons: Array[Button] = []
+var _card_buttons: Array[CardView] = []
+## La carta scelta, ingrandita sopra la plancia: lì si legge tutto il testo.
+var _preview: CardView
 
 
 func _ready() -> void:
@@ -143,7 +145,7 @@ func _choosing_loot() -> bool:
 func _rebuild() -> void:
 	if not is_node_ready():
 		return
-	for button: Button in _card_buttons:
+	for button: CardView in _card_buttons:
 		button.queue_free()
 	_card_buttons.clear()
 	var m: MatchSim = Cosmos.card_match
@@ -181,40 +183,20 @@ func _rebuild() -> void:
 	_refresh_selection()
 
 
-func _card_button(id: StringName, index: int) -> Button:
+func _card_button(id: StringName, index: int) -> CardView:
 	var m: MatchSim = Cosmos.card_match
 	var card: CardData = CardCatalog.card(id)
-	var button := Button.new()
-	button.focus_mode = Control.FOCUS_NONE
-	button.toggle_mode = true
-	button.custom_minimum_size = Vector2(0, 108)
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	button.add_theme_font_size_override("font_size", 14)
-	var hidden: bool = not _choosing_loot() and card.tier > m.act() + 1
-	var second: String = "coperta fino all'Atto %s" % ROMAN[card.tier - 1] if hidden else _cost_line(card)
-	button.text = "%s\n%s\n%s" % [card.title.to_upper(), "" if hidden else CardCatalog.short(id), second]
-	# Una striscia in alto del colore del ramo: Espansione, Biologia, Tecnologia, Anomalia.
-	var style: StyleBoxFlat = UiTheme.box(UiTheme.BUTTON, 10, BRANCH_COLORS[card.branch], 6.0, 6.0)
-	style.border_width_top = 5
-	button.add_theme_stylebox_override("normal", style)
-	var playable: bool = _choosing_loot() or m.refusal(0, index) == ""
-	button.modulate = Color.WHITE if playable else Color(1, 1, 1, 0.5)
-	button.pressed.connect(func() -> void:
-		_selected = index
+	var loot: bool = _choosing_loot()
+	var view := CardView.new()
+	view.custom_minimum_size = Vector2(0, 196)
+	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cards.add_child(view)
+	view.setup(card, card.cost if loot else m.cost_of(0, card), not loot and card.tier > m.act() + 1)
+	view.dimmed = not loot and m.refusal(0, index) != ""
+	view.pressed.connect(func() -> void:
+		_selected = -1 if _selected == index else index
 		_refresh_selection())
-	_cards.add_child(button)
-	return button
-
-
-func _cost_line(card: CardData) -> String:
-	var cost: PackedInt32Array = card.cost if _choosing_loot() else Cosmos.card_match.cost_of(0, card)
-	var parts: PackedStringArray = []
-	for r: int in 4:
-		if cost[r] > 0:
-			parts.append("%d %s" % [cost[r], CardData.RES_NAMES[r]])
-	var line: String = ", ".join(parts) if not parts.is_empty() else "gratis"
-	return line
+	return view
 
 
 func _refresh_selection() -> void:
@@ -222,7 +204,8 @@ func _refresh_selection() -> void:
 	if m == null or m.epoch < 0:
 		return
 	for index: int in _card_buttons.size():
-		_card_buttons[index].set_pressed_no_signal(index == _selected)
+		_card_buttons[index].selected = index == _selected
+	_show_preview()
 	var options: Array[StringName] = _options()
 	var loot: bool = _choosing_loot()
 	_play.text = "Prendi" if loot else "Gioca"
@@ -258,7 +241,8 @@ func _refresh_selection() -> void:
 			notice = " L'IA ti nota di più (+%d)." % card.signature_delta
 		elif card.signature_delta < 0:
 			notice = " L'IA ti nota di meno (%d)." % card.signature_delta
-		_status.text = "%s. %s%s%s" % [card.title, card.text, notice, ("\n" + why) if why != "" else ""]
+		# Il testo intero è sulla carta ingrandita: qui resta solo quello che la carta non dice.
+		_status.text = why if why != "" else ("Tocca la carta grande per richiuderla.%s" % notice)
 
 
 ## Che cosa hanno giocato i rivali in quest'Epoca (si vede solo dopo la risoluzione: la scelta è simultanea).
@@ -270,6 +254,39 @@ func _rivals_line() -> String:
 		if seat.gardener != 0:
 			parts.append("%s %s" % [m.galaxy.gardeners[seat.gardener].display_name, title])
 	return "I rivali: " + ", ".join(parts) + "."
+
+
+## La carta scelta compare grande sopra la plancia; toccarla la richiude.
+func _show_preview() -> void:
+	if _preview != null:
+		_preview.queue_free()
+		_preview = null
+	var options: Array[StringName] = _options()
+	var m: MatchSim = Cosmos.card_match
+	if m == null or locked or Cosmos.epoch_running or _selected < 0 or _selected >= options.size():
+		return
+	var card: CardData = CardCatalog.card(options[_selected])
+	var loot: bool = _choosing_loot()
+	if not loot and card.tier > m.act() + 1:
+		return
+	_preview = CardView.new()
+	_preview.top_level = true
+	_preview.z_index = 20
+	add_child(_preview)
+	_preview.setup(card, card.cost if loot else m.cost_of(0, card), false, true)
+	_preview.pressed.connect(func() -> void:
+		_selected = -1
+		_refresh_selection())
+	_place_preview()
+
+
+func _place_preview() -> void:
+	if _preview == null:
+		return
+	var view: Vector2 = get_viewport_rect().size
+	var wide: float = minf(view.x - 60.0, 300.0)
+	_preview.size = Vector2(wide, wide * 1.42)
+	_preview.position = Vector2((view.x - wide) * 0.5, maxf(global_position.y - wide * 1.42 - 14.0, 70.0))
 
 
 func _on_play() -> void:
@@ -289,5 +306,6 @@ func _on_purge() -> void:
 
 
 func _process(_delta: float) -> void:
+	_place_preview()
 	if Cosmos.epoch_running and Cosmos.card_match != null and not locked:
 		_status.text = "%s dal Big Bang.\n%s" % [SimClock.format_years(Cosmos.galaxy.time_years()), _rivals_line()]
