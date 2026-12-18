@@ -13,6 +13,10 @@ var signature: float = 0.0
 ## Carta scelta per quest'Epoca: indice nella mano, -1 non ancora scelta, -2 passa.
 var chosen: int = -1
 var purged: bool = false
+## Mossa fissa o speciale scelta per quest'Epoca (vale quando chosen == MatchSim.MOVE).
+var move: StringName = &""
+## Mosse speciali vinte a fine Atto: ognuna si usa una volta.
+var specials: Array[StringName] = []
 ## Dove va la nave della carta scelta (-1 = decide la carta: il sistema più vicino).
 var target: int = -1
 ## Quanto ha prodotto all'inizio di quest'Epoca, per risorsa.

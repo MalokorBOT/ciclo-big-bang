@@ -44,6 +44,7 @@ const TESTS: Array[String] = [
 	"test_match",
 	"test_hex",
 	"test_board_rules",
+	"test_moves",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1429,4 +1430,45 @@ func test_board_rules() -> bool:
 				check(seat.resources[r] >= 0 and seat.resources[r] <= MatchSim.MAX_RESOURCE, "plancia: risorse entro i limiti")
 	check(far == 0, "plancia: nessuna rotta oltre due caselle")
 	print("  navi partite in tre partite: %d" % ships)
+	return true
+
+
+func test_moves() -> bool:
+	# Le mosse fisse si giocano per nome, senza averle in mano, e si pagano come le carte.
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	g.add_gardener("Tu", true, Color.WHITE)
+	for name: String in ["A", "B", "C"]:
+		g.add_gardener(name, true, Color.GRAY)
+	var m := MatchSim.new(g)
+	m.begin_epoch()
+	var seat: MatchSeat = m.seats[0]
+	seat.resources = PackedInt32Array([3, 0, 0, 0])
+	check(m.move_refusal(0, &"seme") == "", "mosse: Accendi si può fare con 1 Materia")
+	check(m.move_refusal(0, &"studio") != "", "mosse: Studia senza Dati è rifiutata")
+	check(m.move_refusal(0, &"arca") != "", "mosse: una carta che non è una mossa è rifiutata")
+	var hand_before: int = seat.hand.size()
+	check(m.choose_move(0, &"seme") == "" and seat.chosen == MatchSim.MOVE, "mosse: la scelta è registrata")
+	m.resolve()
+	check(seat.resources[CardData.Res.MATTER] == 2 and seat.last_played == &"seme", "mosse: la mossa si paga e viene giocata")
+	check(seat.hand.size() == hand_before, "mosse: la mano non viene toccata")
+	# Una mossa speciale vale una volta sola.
+	while g.steps_done < m.epoch_end_step() and not g.ended:
+		g.step()
+	m.close_epoch()
+	while m.loot_pending():
+		for other: MatchSeat in m.seats:
+			if not other.loot.is_empty():
+				m.take_loot(other.gardener, 0)
+	m.begin_epoch()
+	seat.specials = [&"fornace"]
+	check(m.choose_move(0, &"fornace") == "", "mosse: una speciale posseduta si può giocare")
+	m.resolve()
+	check(seat.specials.is_empty() and seat.last_played == &"fornace", "mosse: la speciale si consuma")
+	var total: int = 0
+	for t: Vector3i in m.tile_yields(0):
+		total += t.z
+	var sum: int = 0
+	for r: int in 4:
+		sum += m.yield_of(0)[r]
+	check(total == sum, "mosse: la resa per casella somma alla resa totale")
 	return true

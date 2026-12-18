@@ -185,6 +185,17 @@ func play_card(hand_index: int, target: int = -1) -> String:
 	return why
 
 
+## Il giocatore fa una mossa (fissa o speciale). "" se accettata. target: per Espandi, il sistema scelto.
+func play_move(id: StringName, target: int = -1) -> String:
+	if card_match == null or epoch_running:
+		return "Non è il momento."
+	var why: String = card_match.choose_move(0, id, target)
+	if why == "":
+		_try_resolve()
+		match_changed.emit()
+	return why
+
+
 func pass_epoch() -> void:
 	if card_match == null or epoch_running or card_match.loot_pending():
 		return
@@ -252,7 +263,6 @@ func _make_report() -> PackedStringArray:
 	var now: Dictionary = _snapshot()
 	var seat: MatchSeat = card_match.seats[0]
 	var lines: PackedStringArray = []
-	lines.append("Hai giocato %s." % CardCatalog.card(seat.last_played).title if seat.last_played != &"" else "Hai passato.")
 	var had: String = _before.get("species", "")
 	var has: String = now["species"]
 	if had == "" and has != "":

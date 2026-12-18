@@ -36,6 +36,10 @@ const HAND_SIZE: int = 3
 const HAND_SIZE_LATE: int = 4
 const MAX_RESOURCE: int = 9
 const PASS: int = -2
+## seat.chosen quando si gioca una mossa (seat.move) invece di una carta della mano.
+const MOVE: int = -3
+## Le mosse che ogni giardiniere ha sempre, senza pescarle: sono carte del catalogo giocate per nome.
+const MOVES: Array[StringName] = [&"seme", &"nicchia", &"studio", &"rotta", &"silenzio", &"raccolto"]
 ## Una nave arriva al massimo a tante caselle da un sistema della propria stirpe.
 const ROUTE_RANGE: int = 2
 ## Un sistema sviluppato rende il doppio, come una città di Catan.
@@ -139,6 +143,7 @@ func begin_epoch() -> void:
 	for seat: MatchSeat in seats:
 		_rehome(seat.gardener)
 		seat.chosen = -1
+		seat.move = &""
 		seat.target = -1
 		seat.purged = false
 		seat.shield = false
@@ -263,15 +268,23 @@ func _produce(seat: MatchSeat) -> void:
 ## abitato dalla sua stirpe (2 se è sviluppato). In quarantena le caselle non rendono: è il brigante di Catan.
 func yield_of(gardener: int) -> PackedInt32Array:
 	var out := PackedInt32Array([0, 0, 0, 0])
+	for t: Vector3i in tile_yields(gardener):
+		out[t.y] += t.z
+	return out
+
+
+## La stessa resa, casella per casella: x = sistema, y = risorsa, z = quanto.
+func tile_yields(gardener: int) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
 	if seats[gardener].quarantined:
 		return out
 	var home: int = galaxy.gardeners[gardener].home
 	# Il sistema curato rende anche prima che ci nasca la vita; quando è abitato conta come gli altri, una volta sola.
 	var lineage: SpeciesState = galaxy.lineage_of(gardener)
 	if home >= 0 and not galaxy.systems[home].collapsed and (lineage == null or galaxy.systems[home].species_id != lineage.id):
-		out[board.resource_of[home]] += 1
+		out.append(Vector3i(home, board.resource_of[home], 1))
 	for s: StarSystemState in worlds_of(gardener):
-		out[board.resource_of[s.index]] += 2 if s.tech > CITY_TECH else 1
+		out.append(Vector3i(s.index, board.resource_of[s.index], 2 if s.tech > CITY_TECH else 1))
 	return out
 
 
@@ -335,6 +348,12 @@ func refusal(gardener: int, hand_index: int) -> String:
 	var card: CardData = CardCatalog.card(seat.hand[hand_index])
 	if card.tier > act() + 1:
 		return "Carta coperta: si rivela nell'Atto %s." % ["I", "II", "III", "IV"][card.tier - 1]
+	return _card_refusal(gardener, card)
+
+
+## Perché questa carta, a parte il momento e l'Atto, non si può giocare; stringa vuota se si può.
+func _card_refusal(gardener: int, card: CardData) -> String:
+	var seat: MatchSeat = seats[gardener]
 	if not seat.can_pay(cost_of(gardener, card)):
 		return "Non hai abbastanza risorse (%s)." % card.cost_text()
 	match card.id:
@@ -362,6 +381,27 @@ func choose(gardener: int, hand_index: int, target: int = -1) -> String:
 		why = "Lì la nave non può arrivare."
 	if why == "":
 		seats[gardener].chosen = hand_index
+		seats[gardener].target = target
+	return why
+
+
+## Perché questa mossa (fissa o speciale) non si può fare adesso; stringa vuota se si può.
+func move_refusal(gardener: int, id: StringName) -> String:
+	if ended or epoch < 0 or resolved:
+		return "Non è il momento."
+	if not MOVES.has(id) and not seats[gardener].specials.has(id):
+		return "Mossa sconosciuta."
+	return _card_refusal(gardener, CardCatalog.card(id))
+
+
+## Sceglie una mossa per quest'Epoca. target: per Espandi, il sistema dove mandare la nave.
+func choose_move(gardener: int, id: StringName, target: int = -1) -> String:
+	var why: String = move_refusal(gardener, id)
+	if why == "" and target >= 0 and not route_targets(gardener).has(target):
+		why = "Lì la nave non può arrivare."
+	if why == "":
+		seats[gardener].chosen = MOVE
+		seats[gardener].move = id
 		seats[gardener].target = target
 	return why
 
@@ -436,7 +476,18 @@ func resolve() -> void:
 	var plays: Array[CardData] = []
 	for seat: MatchSeat in seats:
 		var card: CardData = null
-		if seat.chosen >= 0 and refusal_ignoring_phase(seat.gardener, seat.chosen) == "":
+		if seat.chosen == MOVE and (MOVES.has(seat.move) or seat.specials.has(seat.move)) and _card_refusal(seat.gardener, CardCatalog.card(seat.move)) == "":
+			card = CardCatalog.card(seat.move)
+			seat.pay(cost_of(seat.gardener, card))
+			if not MOVES.has(seat.move):
+				seat.specials.erase(seat.move)
+			seat.last_played = card.id
+			seat.played_by_branch[card.branch] += 1
+			var noise: float = card.signature_delta
+			if noise > 0.0 and seat.has_imprint(&"mimetismo"):
+				noise *= 0.8
+			seat.signature = maxf(seat.signature + noise, 0.0)
+		elif seat.chosen >= 0 and refusal_ignoring_phase(seat.gardener, seat.chosen) == "":
 			card = CardCatalog.card(seat.hand[seat.chosen])
 			seat.pay(cost_of(seat.gardener, card))
 			seat.discard.append(seat.hand[seat.chosen])
@@ -661,6 +712,7 @@ func take_loot(gardener: int, index: int) -> String:
 	if index < 0 or index >= seat.loot.size():
 		return "Scelta sconosciuta."
 	seat.discard.append(seat.loot[index])
+	seat.specials.append(seat.loot[index])
 	seat.loot = []
 	return ""
 

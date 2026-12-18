@@ -90,6 +90,10 @@ var _window_box: VBoxContainer
 var _hazard_panel: PanelContainer
 var _details_open: bool = false
 var _match_bar: MatchBar
+var _board: BoardView
+## Vero mentre il giocatore guarda il sistema solare invece della plancia.
+var _peek: bool = false
+var _back_button: Button
 var _details_button: Button
 var _pip_box: HBoxContainer
 var _pips: Array[Panel] = []
@@ -111,6 +115,7 @@ func _ready() -> void:
 	add_child(_big_bang)
 	_build_top()
 	_build_bottom()
+	_build_board()
 	_build_summary()
 	_build_intro()
 	# Un CanvasLayer non passa il tema ai figli: lo riceve ogni pannello di primo livello, e da lì scende.
@@ -330,6 +335,33 @@ func _build_bottom() -> void:
 	_match_bar.route_pick_requested.connect(func() -> void:
 		if not _map.visible:
 			set_map_open(true))
+
+
+## La plancia: è lo schermo della partita quando gioca una persona. Il sistema solare resta dietro ("Sistema").
+func _build_board() -> void:
+	_board = BoardView.new()
+	_board.visible = false
+	add_child(_board)
+	_board.start_chosen.connect(_on_start_chosen)
+	_board.menu_requested.connect(open_intro)
+	_board.peek_requested.connect(func() -> void:
+		_peek = true
+		set_map_open(false))
+	_back_button = Button.new()
+	_back_button.text = "Torna alla plancia"
+	_back_button.theme_type_variation = UiTheme.SELECTED_BUTTON
+	_back_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_back_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_back_button.offset_top = 10.0
+	_back_button.offset_right = -10.0
+	_back_button.visible = false
+	_back_button.pressed.connect(func() -> void: _peek = false)
+	add_child(_back_button)
+
+
+## Vero quando la partita la gioca una persona: allora lo schermo è la plancia.
+func board_mode() -> bool:
+	return not Cosmos.autoplay and not Cosmos.is_universal() and Cosmos.card_match != null
 
 
 func _build_summary() -> void:
@@ -910,7 +942,7 @@ func open_intro() -> void:
 
 ## A inizio ciclo il giocatore sceglie dalla mappa da quale sistema guardare l'universo. Il tempo aspetta.
 func begin_start_choice() -> void:
-	if not ask_start or Cosmos.is_universal() or Cosmos.galaxy == null or _map.choosing_start or _choice_pending:
+	if not ask_start or Cosmos.is_universal() or Cosmos.galaxy == null or _map.choosing_start or _choice_pending or _board.picking_start:
 		return
 	_speed_before_choice = maxf(Sim.clock.speed, 1.0)
 	Sim.set_speed(0.0)
@@ -938,13 +970,25 @@ func close_intro() -> void:
 
 
 func _process(delta: float) -> void:
-	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _big_bang.is_playing()
+	var playing: bool = board_mode()
+	if not playing:
+		_peek = false
+	_board.visible = playing and not _peek and not _intro.visible and not _big_bang.is_playing()
+	_top_box.get_parent().visible = not _board.visible
+	_match_bar.get_parent().get_parent().visible = not _board.visible
+	_match_bar.visible = not playing
+	_back_button.visible = playing and _peek and not _intro.visible
+	get_viewport().disable_3d = _board.visible
+	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _board.picking_start or _big_bang.is_playing()
 	_match_bar.route_pick = _map.selected if _map.visible else -1
 	_map.picking_route = _match_bar.is_picking_route()
 	if _choice_pending and not _big_bang.is_playing() and not _intro.visible:
 		_choice_pending = false
-		_map.choosing_start = true
-		set_map_open(true)
+		if board_mode():
+			_board.begin_start_pick(Cosmos.view_index)
+		else:
+			_map.choosing_start = true
+			set_map_open(true)
 	if _map.visible:
 		_map.inset_top = _top_box.get_global_rect().end.y
 		_map.inset_bottom = _map.size.y - _map.info_panel.get_global_rect().position.y

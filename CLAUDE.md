@@ -138,7 +138,7 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   giocatore lo gioca un bot, così test e catture scorrono da soli. A schermo `ui/match_bar/match_bar.gd` (`MatchBar`)
   ha preso il posto dei pulsanti Pausa/x1/x4/x16: Epoca e Atto, evento, risorse, firma, mano, bottino. Sulla mappa
   direttive e navi non si danno più a mano. L'eredità della partita si salva in `legacy["match"]`.
-  `tests/match_shot.tscn -- cartella` gioca una partita dall'interfaccia e fa le catture.
+  `MatchBar` resta solo quando nessuno gioca (prove automatiche, universo condiviso): vedi "Plancia come schermo".
   Non ancora carte: gli interventi dentro il sistema (orbita, Devia, Proteggi, Cometa) e la risposta ai contatti.
 - Carte disegnate: `ui/match_bar/card_view.gd` (`CardView`) disegna il fronte (fascia con Atto e ramo, illustrazione,
   nome, effetto breve da `CardCatalog.SHORT`, tondi dei costi, rumore per l'IA) e il retro (sigillo, Atto in cui si
@@ -163,6 +163,16 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   (`choose(g, carta, bersaglio)`, `Cosmos.play_card(i, bersaglio)`, `MatchBar.route_pick`, `GalaxyMap.picking_route`),
   bot e scelta mancata vanno al più vicino. Non ancora: scambi tra vicini e con la banca. Divisione decisa: Catan dentro
   la partita, Dead Cells tra un ciclo e l'altro (sblocco carte con gli Echi, difficoltà a gradini: da fare).
+- Plancia come schermo di gioco (deciso il 18 dic 2026 dopo tre prove "non si capisce nulla"): quando gioca una persona
+  (`Hud.board_mode()`: non `autoplay`, non universo condiviso) lo schermo è `ui/board/board_view.gd` (`BoardView`): plancia
+  a esagoni a tutto schermo, quattro risorse con forma e colore, occhio dell'IA, cinque mosse grandi (Accendi/Cresci,
+  Studia, Espandi, Nasconditi, Raccogli: `MatchSim.MOVES`, carte del catalogo giocate per nome con `choose_move` /
+  `Cosmos.play_move`, senza mano). Un tocco arma la mossa, il secondo conferma; Espandi accende le caselle e si tocca la
+  destinazione. La mossa consigliata lampeggia (`suggested_move`). I premi di fine Atto diventano mosse speciali da usare
+  una volta (`MatchSeat.specials`). Si vedono: risorse che volano dalle caselle (`tile_yields`), vita che riempie la
+  casella, navi in viaggio, onde su nascite ed estinzioni. "Sistema" mostra il sistema solare (`Hud._peek`), con il 3D
+  spento mentre la plancia è aperta (`Viewport.disable_3d`). La casella di partenza si sceglie sulla plancia.
+  `tests/board_shot.tscn -- cartella` gioca una partita dalla plancia e fa le catture. I bot usano ancora la mano di carte.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
