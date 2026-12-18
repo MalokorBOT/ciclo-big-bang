@@ -70,7 +70,6 @@ var _top_box: VBoxContainer
 var _map_button: Button
 var _intro: ColorRect
 var _speed_before_intro: float = 1.0
-var _traits_label: Label
 var _hazard_label: Label
 var _log_label: Label
 var _comet_button: Button
@@ -78,6 +77,22 @@ var _deflect_button: Button
 var _action_row: HBoxContainer
 var _speed_before_choice: float = 1.0
 var _choice_pending: bool = false
+var _star_label: Label
+var _type_label: Label
+var _facts_label: Label
+var _stats_grid: GridContainer
+var _stat_values: Array[Label] = []
+var _stat_bars: Array[ProgressBar] = []
+var _traits_grid: GridContainer
+var _trait_labels: Array[Label] = []
+var _trait_bars: Array[ProgressBar] = []
+var _window_box: VBoxContainer
+var _hazard_panel: PanelContainer
+var _details_open: bool = false
+var _details_button: Button
+var _pip_box: HBoxContainer
+var _pips: Array[Panel] = []
+var _focus_buttons: Dictionary = {}
 ## Vero dopo che una persona ha premuto Gioca: solo allora a inizio ciclo si chiede da dove cominciare.
 var ask_start: bool = false
 
@@ -96,6 +111,11 @@ func _ready() -> void:
 	_build_bottom()
 	_build_summary()
 	_build_intro()
+	# Un CanvasLayer non passa il tema ai figli: lo riceve ogni pannello di primo livello, e da lì scende.
+	var look: Theme = UiTheme.make()
+	for child: Node in get_children():
+		if child is Control:
+			(child as Control).theme = look
 
 
 # ---------------- Costruzione ----------------
@@ -109,24 +129,30 @@ func _build_top() -> void:
 	add_child(margin)
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 3)
 	margin.add_child(box)
 	_top_box = box
 
-	_cycle_label = _label(box, 22)
-	_cycle_bar = _bar(box, Color("e8c46a"))
-	_score_label = _label(box, 19)
+	_cycle_label = _label(box, 24, true)
+	_cycle_label.theme_type_variation = UiTheme.TITLE
+	_star_label = _label(box, 15, true)
+	_star_label.modulate = Color("c9d3ea")
+	_cycle_bar = _bar(box, UiTheme.GOLD)
+	_cycle_bar.custom_minimum_size.y = 5.0
+	_score_label = _label(box, 17, true)
 	_score_label.modulate = Color("9dffc7")
-	_galaxy_label = _label(box, 17)
+	_galaxy_label = _label(box, 15, true)
 	_galaxy_label.modulate = Color("a8d4ff")
 	_galaxy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_raider_label = _label(box, 17)
+	_raider_label = _label(box, 15, true)
 	_raider_label.modulate = Color("d9a3ff")
 	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_raider_bar = _bar(box, Color("a64dff"))
 	_raider_label.visible = RaiderAISystem.enabled
 	_raider_bar.visible = RaiderAISystem.enabled
-	_toast = _label(box, 22)
+	# L'avviso sta in una targhetta sua, così si legge sopra qualunque sfondo.
+	_toast = _label(box, 19)
+	_toast.add_theme_stylebox_override("normal", UiTheme.box(Color(0.1, 0.08, 0.02, 0.88), 12, UiTheme.GOLD, 14.0, 8.0))
 	_toast.modulate = Color("fff2b0")
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -166,63 +192,132 @@ func _build_bottom() -> void:
 	box.add_child(_planet_panel)
 	var pad := MarginContainer.new()
 	for side: String in ["left", "top", "right", "bottom"]:
-		pad.add_theme_constant_override("margin_" + side, 10)
+		pad.add_theme_constant_override("margin_" + side, 14)
 	_planet_panel.add_child(pad)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 4)
+	col.add_theme_constant_override("separation", 7)
 	pad.add_child(col)
-	_planet_title = _label(col, 20)
+
+	# Intestazione: nome grande, tipo di mondo a destra, una riga di numeri sotto.
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	col.add_child(head)
+	_planet_title = _label(head, 23)
+	_planet_title.theme_type_variation = UiTheme.TITLE
 	_planet_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_planet_climate = _label(col, 16)
-	_air_label = _label(col, 16)
-	_surface_label = _label(col, 16)
-	_surface_label.modulate = Color("9fd8ff")
-	_surface_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_planet_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_type_label = _label(head, 15)
+	_type_label.modulate = UiTheme.GOLD
+	_type_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_facts_label = _label(col, 15)
+	_facts_label.theme_type_variation = UiTheme.DIM_LABEL
+	_facts_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	# Lo stato del mondo in quattro barre: si legge con un'occhiata.
+	_stats_grid = GridContainer.new()
+	_stats_grid.columns = 2
+	_stats_grid.add_theme_constant_override("h_separation", 16)
+	_stats_grid.add_theme_constant_override("v_separation", 6)
+	col.add_child(_stats_grid)
+	var stat_colors: Array[Color] = [Color("ffb072"), Color("4aa8ff"), Color("cfe9ff"), Color("b9c4d6")]
+	for k: int in 4:
+		_gauge(_stats_grid, ["Temperatura", "Mari", "Ghiacci", "Aria"][k], stat_colors[k], _stat_values, _stat_bars)
+
 	_hint_label = _label(col, 16)
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_window_label = _label(col, 16)
-	_window_bar = _bar(col, Color("3ad6b0"))
-	_planet_life = _label(col, 16)
+
+	_window_box = VBoxContainer.new()
+	_window_box.add_theme_constant_override("separation", 3)
+	col.add_child(_window_box)
+	var window_row := HBoxContainer.new()
+	_window_box.add_child(window_row)
+	var window_name: Label = _label(window_row, 14)
+	window_name.theme_type_variation = UiTheme.DIM_LABEL
+	window_name.text = "Può nascere la vita?"
+	window_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_window_label = _label(window_row, 14)
+	_window_bar = _bar(_window_box, Color("3ad6b0"))
+
+	_planet_life = _label(col, 17)
 	_planet_life.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_traits_label = _label(col, 15)
-	_traits_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_traits_label.modulate = Color("b8f0ff")
-	_hazard_label = _label(col, 16)
+	_planet_life.modulate = Color("b6ffd8")
+	_traits_grid = GridContainer.new()
+	_traits_grid.columns = 4
+	_traits_grid.add_theme_constant_override("h_separation", 10)
+	col.add_child(_traits_grid)
+	var trait_colors: Array[Color] = [Color("ff8a5c"), Color("ffd166"), Color("ff6b9a"), Color("b88cff")]
+	for k: int in 4:
+		_gauge(_traits_grid, LifeChemistry.INDICATOR_NAMES[k], trait_colors[k], _trait_labels, _trait_bars, true)
+
+	_hazard_panel = PanelContainer.new()
+	_hazard_panel.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.DANGER, 10, Color(1.0, 0.55, 0.3, 0.6), 10.0, 6.0))
+	col.add_child(_hazard_panel)
+	_hazard_label = _label(_hazard_panel, 16)
 	_hazard_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hazard_label.modulate = Color("ffb38a")
+	_hazard_label.modulate = Color("ffd2b8")
+
+	# Dettagli: i numeri per chi li vuole, chiusi finché non si chiedono.
+	_planet_climate = _label(col, 15)
+	_planet_climate.theme_type_variation = UiTheme.DIM_LABEL
+	_planet_climate.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_air_label = _label(col, 15)
+	_air_label.theme_type_variation = UiTheme.DIM_LABEL
+	_air_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_surface_label = _label(col, 15)
+	_surface_label.modulate = Color("9fd8ff")
+	_surface_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_origin_label = _label(col, 15)
 	_origin_label.modulate = Color("ffd9a0")
 	_origin_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	col.add_child(row)
-	_closer_button = _button(row, "Avvicina", func() -> void: nudge_requested.emit(-1.0))
-	_farther_button = _button(row, "Allontana", func() -> void: nudge_requested.emit(1.0))
-	_purify_button = _button(row, "Proteggi", func() -> void: purify_requested.emit())
-	# Seconda riga: gli interventi sui pericoli che arrivano dallo spazio, e il registro delle cause.
-	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 8)
-	col.add_child(row2)
-	_action_row = row2
-	_comet_button = _button(row2, "Cometa", func() -> void: comet_requested.emit())
-	_deflect_button = _button(row2, "Devia", func() -> void: deflect_requested.emit())
-	_button(row2, "Registro", func() -> void:
-		_log_label.visible = not _log_label.visible)
 	_log_label = _label(col, 14)
 	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_log_label.modulate = Color("c8d4ff")
 	_log_label.visible = false
+
+	# Prima riga: cosa guardare. Seconda riga: gli interventi (quanti ne restano lo dicono i pallini).
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	col.add_child(row)
 	_region_buttons.append(_button(row, "< Regione", func() -> void: region_requested.emit(-1)))
 	_region_buttons.append(_button(row, "Regione >", func() -> void: region_requested.emit(1)))
 	for b: Button in _region_buttons:
 		b.visible = false
 	_surface_button = _button(row, "Superficie", func() -> void: surface_requested.emit())
-	_energy_label = _label(row, 16)
-	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	# Sulla prima riga non c'è più posto su un telefono: il contatore sta con gli interventi nuovi.
-	row.remove_child(_energy_label)
-	_action_row.add_child(_energy_label)
+	_details_button = _button(row, "Dettagli", func() -> void:
+		_details_open = not _details_open
+		_details_button.text = "Meno" if _details_open else "Dettagli"
+		refresh())
+	_button(row, "Registro", func() -> void:
+		_log_label.visible = not _log_label.visible
+		refresh())
+	_pip_box = HBoxContainer.new()
+	_pip_box.alignment = BoxContainer.ALIGNMENT_END
+	_pip_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pip_box.add_theme_constant_override("separation", 5)
+	row.add_child(_pip_box)
+	_energy_label = _label(_pip_box, 14)
+	_energy_label.theme_type_variation = UiTheme.DIM_LABEL
+	_energy_label.text = "Interventi"
+	for k: int in int(SolarSystemSim.GARDENER_ENERGY_MAX):
+		var pip := Panel.new()
+		pip.custom_minimum_size = Vector2(13, 13)
+		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pip_box.add_child(pip)
+		_pips.append(pip)
+
+	_action_row = HBoxContainer.new()
+	_action_row.add_theme_constant_override("separation", 6)
+	col.add_child(_action_row)
+	_closer_button = _button(_action_row, "Avvicina", func() -> void: nudge_requested.emit(-1.0))
+	_farther_button = _button(_action_row, "Allontana", func() -> void: nudge_requested.emit(1.0))
+	_purify_button = _button(_action_row, "Proteggi", func() -> void: purify_requested.emit())
+	_deflect_button = _button(_action_row, "Devia", func() -> void: deflect_requested.emit())
+	_comet_button = _button(_action_row, "Cometa", func() -> void: comet_requested.emit())
+	for b: Button in [_closer_button, _farther_button, _purify_button, _deflect_button, _comet_button]:
+		b.theme_type_variation = UiTheme.ACTION_BUTTON
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 15)
 	_planet_panel.visible = false
 
 	box.add_child(_map.info_panel)
@@ -257,11 +352,13 @@ func _build_flash() -> void:
 	add_child(_flash)
 
 
-func _label(parent: Node, font_size: int) -> Label:
+func _label(parent: Node, font_size: int, outlined: bool = false) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 5)
+	if outlined:
+		# Scritte libere sopra la scena 3D: serve il contorno per leggerle.
+		label.add_theme_color_override("font_outline_color", Color.BLACK)
+		label.add_theme_constant_override("outline_size", 5)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(label)
 	return label
@@ -272,22 +369,36 @@ func _bar(parent: Node, color: Color) -> ProgressBar:
 	bar.min_value = 0.0
 	bar.max_value = 1.0
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(0, 8)
+	bar.custom_minimum_size = Vector2(0, 7)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = color
-	bar.add_theme_stylebox_override("fill", fill)
-	var back := StyleBoxFlat.new()
-	back.bg_color = Color(1, 1, 1, 0.12)
-	bar.add_theme_stylebox_override("background", back)
+	bar.add_theme_stylebox_override("fill", UiTheme.box(color, 4))
 	parent.add_child(bar)
 	return bar
+
+
+## Una voce con nome, valore e barra. In versione stretta (indicatori) le scritte sono più piccole.
+func _gauge(parent: Node, caption: String, color: Color, values: Array[Label], bars: Array[ProgressBar], narrow: bool = false) -> void:
+	var cell := VBoxContainer.new()
+	cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cell.add_theme_constant_override("separation", 3)
+	parent.add_child(cell)
+	var line := HBoxContainer.new()
+	cell.add_child(line)
+	var name_label: Label = _label(line, 13 if narrow else 14)
+	name_label.theme_type_variation = UiTheme.DIM_LABEL
+	name_label.text = caption
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if narrow:
+		name_label.clip_text = true
+	var value: Label = _label(line, 13 if narrow else 15)
+	values.append(value)
+	bars.append(_bar(cell, color))
 
 
 func _button(parent: Node, text: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(0, 48)
+	button.custom_minimum_size = Vector2(0, 46)
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(action)
 	parent.add_child(button)
@@ -305,6 +416,7 @@ func set_planets(names: PackedStringArray, parents: PackedInt32Array = PackedInt
 		_parents.fill(-1)
 	for child: Node in _focus_row.get_children():
 		child.queue_free()
+	_focus_buttons.clear()
 	_map_button = _button(_focus_row, "Galassia", func() -> void: set_map_open(true))
 	_button(_focus_row, "Sistema", func() -> void: focus_requested.emit(-1))
 	# Con tanti pianeti i pulsanti mostrano solo il numero romano (l'ultima parola del nome). Le lune hanno una riga loro.
@@ -313,9 +425,11 @@ func set_planets(names: PackedStringArray, parents: PackedInt32Array = PackedInt
 			continue
 		var short: String = names[i].get_slice(" ", names[i].get_slice_count(" ") - 1) if names.size() > 2 else names[i]
 		var b: Button = _button(_focus_row, short, focus_requested.emit.bind(i))
-		b.custom_minimum_size.x = 38.0
+		b.custom_minimum_size.x = 42.0
+		_focus_buttons[i] = b
 	_button(_focus_row, " ? ", open_intro)
 	_build_moon_row()
+	_mark_focus()
 
 
 ## Riga delle lune del pianeta scelto (o del pianeta attorno a cui gira la luna scelta).
@@ -361,13 +475,16 @@ func set_surface_info(title: String, text: String) -> void:
 	if changed:
 		for b: Button in _region_buttons:
 			b.visible = on
-		for node: Control in [_planet_climate, _air_label, _hint_label, _window_label, _window_bar, _planet_life, _origin_label,
-				_closer_button, _farther_button, _energy_label, _focus_row, _moon_row]:
+		for node: Control in [_type_label, _facts_label, _stats_grid, _hint_label, _window_box, _planet_life,
+				_closer_button, _farther_button, _pip_box, _details_button, _focus_row, _moon_row]:
 			node.visible = not on
 		if not on:
 			_build_moon_row()
 			refresh()
 	if on:
+		for node: Control in [_traits_grid, _hazard_panel, _planet_climate, _air_label, _origin_label]:
+			node.visible = false
+		_surface_label.visible = true
 		_planet_title.text = title
 		_surface_label.text = text
 
@@ -379,8 +496,17 @@ func set_surface_view(low: bool) -> void:
 		_surface_button.text = text
 
 
+## Il pulsante del corpo inquadrato resta acceso.
+func _mark_focus() -> void:
+	for index: int in _focus_buttons:
+		var b: Button = _focus_buttons[index]
+		if is_instance_valid(b):
+			b.theme_type_variation = UiTheme.SELECTED_BUTTON if index == selected_planet else &""
+
+
 func select(planet: int) -> void:
 	selected_planet = planet
+	_mark_focus()
 	_build_moon_row()
 	_planet_panel.visible = planet >= 0 and not _map.visible
 
@@ -389,10 +515,9 @@ func refresh() -> void:
 	var sim: SolarSystemSim = Cosmos.sim
 	var g: GalaxySim = Cosmos.galaxy
 	var here: StarSystemState = Cosmos.current_system()
-	_cycle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_cycle_label.text = "Ciclo %d · %s (%s) · %s · luce %s × Sole" % [
-		Cosmos.cycle_index + 1, here.display_name, StarCatalog.kind_name(here.star_kind).to_lower(),
-		SolarSystemSim.PHASE_NAMES[sim.phase], ("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
+	_cycle_label.text = "%s · ciclo %d" % [here.display_name, Cosmos.cycle_index + 1]
+	_star_label.text = "%s · %s · luce %s × Sole" % [StarCatalog.kind_name(here.star_kind), SolarSystemSim.PHASE_NAMES[sim.phase],
+		("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
 	_cycle_bar.value = g.progress()
 	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
 	var state: String = "libero di viaggiare"
@@ -426,15 +551,29 @@ func refresh() -> void:
 		_surface_label.text = _surface_text
 		return
 	if d.parent >= 0 and d.parent < sim.planets.size():
-		_planet_title.text = "%s · %s · luna di %s, a %s km" % [
-			d.display_name, SurfaceSystem.world_type(p), sim.planets[d.parent].data.display_name, _thousands(roundi(d.moon_distance_km))]
+		_facts_label.text = "Luna di %s, a %s km" % [sim.planets[d.parent].data.display_name, _thousands(roundi(d.moon_distance_km))]
 	else:
-		_planet_title.text = "%s · %s · %s UA · ecc. %.2f%s" % [
-			d.display_name, SurfaceSystem.world_type(p), _au_text(p.semi_major_axis_au), p.eccentricity, " · anelli" if d.rings else ""]
+		_facts_label.text = "A %s UA dalla stella · orbita %s%s" % [_au_text(p.semi_major_axis_au),
+			"quasi tonda" if p.eccentricity < 0.08 else ("allungata" if p.eccentricity < 0.3 else "molto allungata"), " · anelli" if d.rings else ""]
+	_planet_title.text = d.display_name
+	_type_label.text = SurfaceSystem.world_type(p)
+	_facts_label.text += " · %s Terre · gravità %s g" % [_short(d.mass_earth), _short(Astro.gravity(d.mass_earth, d.radius_earth))]
+	# Le quattro barre: temperatura (da 50 a 600 K), mari, ghiacci, aria.
+	var celsius: int = roundi(p.mean_temperature_k - 273.15)
+	_stat_values[0].text = "%d °C" % celsius
+	_stat_bars[0].value = clampf((p.mean_temperature_k - 50.0) / 550.0, 0.02, 1.0)
+	var heat: float = clampf((p.mean_temperature_k - 200.0) / 250.0, 0.0, 1.0)
+	(_stat_bars[0].get_theme_stylebox("fill") as StyleBoxFlat).bg_color = Color("6fb7ff").lerp(Color("ff7a4a"), heat)
+	_stat_values[1].text = "—" if d.is_giant() else "%d%%" % roundi(p.ocean * 100.0)
+	_stat_bars[1].value = 0.0 if d.is_giant() else p.ocean
+	_stat_values[2].text = "—" if d.is_giant() else "%d%%" % roundi(p.ice_cover * 100.0)
+	_stat_bars[2].value = 0.0 if d.is_giant() else p.ice_cover
+	_stat_values[3].text = "solo gas" if d.is_giant() else _air_name(p.atmosphere)
+	_stat_bars[3].value = 1.0 if d.is_giant() else clampf(p.atmosphere, 0.0, 1.0)
 	var body: String = ("Massa %s Terre · raggio %s · gravità %s g" % [_short(d.mass_earth), _short(d.radius_earth), _short(Astro.gravity(d.mass_earth, d.radius_earth))])
 	if d.is_giant():
 		_surface_label.text = "Nessuna superficie solida: nubi di %s, tempeste e fulmini." % _gas_text(d)
-		_planet_climate.text = "%s\nTemperatura alle nubi %d K (%d °C)" % [body, roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15)]
+		_planet_climate.text = "%s · alle nubi %d K" % [body, roundi(p.mean_temperature_k)]
 		_air_label.text = "Più giù la pressione sale e fa più caldo: c'è uno strato tiepido."
 	var parts: PackedStringArray = []
 	if d.is_giant():
@@ -452,31 +591,31 @@ func refresh() -> void:
 		if p.tidal_flux > 0.05:
 			parts.append("scaldato dalle maree")
 		_surface_label.text = " · ".join(parts)
-		_planet_climate.text = "%s\nTemperatura media %d K (%d °C) · regioni integre %d/20" % [
-			body, roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
+		_planet_climate.text = "%s · %d K · regioni integre %d/20" % [body, roundi(p.mean_temperature_k), p.attached_plates()]
 		var gases: String = _gas_text(d)
 		_air_label.text = "Atmosfera: %s%s · effetto serra +%d K" % [
 			_air_name(p.atmosphere), " di %s" % gases if gases != "" and p.atmosphere >= 0.006 else "", roundi(p.greenhouse_now_k())]
 	_hint_label.text = _climate_hint(sim, selected_planet)
+	# Con la vita presente la riga verde dice già dove cresce: niente doppione.
+	_hint_label.visible = not (p.life_alive and _hint_label.text.begins_with("La vita cresce"))
 	var open: bool = p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD
-	_window_label.text = "Finestra di vita: %s" % ("APERTA" if open else "chiusa")
+	_window_label.text = "sì, ora" if open else ("quasi" if p.window_strength > 0.25 else "no")
 	_window_label.modulate = Color("7dffd9") if open else Color(1, 1, 1, 0.75)
+	_window_box.visible = not p.life_alive
 	_window_bar.value = p.window_strength
 	if p.life_alive:
 		_planet_life.text = "Vita %s · %d regioni su 20" % [LifeChemistry.describe(p.dominant_genome()), p.colonized_plates()]
 	elif p.life_ever_born:
-		_planet_life.text = "Vita: estinta"
-	else:
-		_planet_life.text = "Vita: nessuna, sistema sterile"
-	_traits_label.visible = p.life_alive
+		_planet_life.text = "La vita qui si è estinta."
+	_planet_life.visible = p.life_alive or p.life_ever_born
+	_traits_grid.visible = p.life_alive
 	if p.life_alive:
 		var marks: PackedFloat32Array = LifeChemistry.indicators(p.dominant_genome())
-		var shown: PackedStringArray = []
-		for k: int in marks.size():
-			shown.append("%s %d%%" % [LifeChemistry.INDICATOR_NAMES[k], roundi(marks[k] * 100.0)])
-		_traits_label.text = " · ".join(shown)
+		for k: int in mini(marks.size(), _trait_bars.size()):
+			_trait_labels[k].text = "%d%%" % roundi(marks[k] * 100.0)
+			_trait_bars[k].value = marks[k]
 	var danger: Dictionary = sim.next_hazard(selected_planet)
-	_hazard_label.visible = not danger.is_empty() or p.field_weak_steps > 0
+	_hazard_panel.visible = not danger.is_empty() or p.field_weak_steps > 0
 	if not danger.is_empty():
 		_hazard_label.text = "Pericolo: %s, tra %s." % [HazardSystem.describe_inline(sim, danger),
 			SimClock.format_years(maxi((danger["at"] as int) - sim.steps_done, 0) * SimClock.STEP_YEARS)]
@@ -488,9 +627,12 @@ func refresh() -> void:
 			lines.append("%s: %s" % [SimClock.format_years((sim.log[k]["step"] as int) * SimClock.STEP_YEARS), sim.log[k]["text"]])
 		_log_label.text = "\n".join(lines) if not lines.is_empty() else "Registro: ancora niente da ricordare."
 	_origin_label.text = _origin_text(p)
-	_origin_label.visible = _origin_label.text != ""
+	_origin_label.visible = _details_open and _origin_label.text != ""
+	for node: Control in [_planet_climate, _air_label, _surface_label]:
+		node.visible = _details_open
 	var charges: int = floori(sim.gardener_energy)
-	_energy_label.text = "Interventi: %d/%d" % [charges, int(SolarSystemSim.GARDENER_ENERGY_MAX)]
+	for k: int in _pips.size():
+		_pips[k].add_theme_stylebox_override("panel", UiTheme.box(UiTheme.GOLD if k < charges else Color(1, 1, 1, 0.14), 7))
 	_closer_button.disabled = charges < 1
 	_farther_button.disabled = charges < 1
 	var dirty: bool = sim.max_corruption(selected_planet) >= 0.05
@@ -698,18 +840,12 @@ func _build_intro() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var text: Label = _label(col, 17)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	text.text = "\n".join(PackedStringArray([
-		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
-		"1. Decide il caos: una stella può avere 6 pianeti con le loro lune, uno solo, o nessuno.",
-		"   All'inizio scegli tu dalla Galassia da dove guardare. Nella mappa: trascina, allarga con due dita, tocca nebulose e ammassi.",
-		"   La vita non è solo acqua: può nascere nel metano, nella lava, nei cristalli, tra le nubi.",
-		"   Tocca un pianeta e sposta la sua orbita per cambiare le condizioni; poi decide il caso.",
-		"   Dallo spazio arrivano pericoli: brillamenti, asteroidi, supernove. Devia l'asteroide, Proteggi il pianeta, o manda una Cometa che porta acqua.",
-		"   Con Superficie scendi su una regione: terreno, mari, e chi ci vive (produttori, pascolatori, predatori).",
-		"2. Se nasce una specie resti vincolato al suo sistema finché vive.",
-		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",
-		"4. Finché un sistema è sterile sei libero: dalla Galassia puoi viaggiare altrove.",
-		"Il ciclo finisce quando tutte le stelle sono collassate. Poi: nuovo Big Bang.",
+	text.text = "\n\n".join(PackedStringArray([
+		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere: guardi, e ogni tanto dai una spinta.",
+		"Scegli una stella dalla Galassia. Può avere sei pianeti, uno solo o nessuno: decide il caos.",
+		"La vita nasce per caso, e non solo nell'acqua. Tu puoi spostare un'orbita, deviare un asteroide, proteggere un mondo o mandargli una cometa.",
+		"Se nasce una specie resti con lei finché vive. Se cresce, viaggia tra le stelle.",
+		"Quando tutte le stelle sono spente: nuovo Big Bang.",
 	]))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -719,6 +855,7 @@ func _build_intro() -> void:
 		close_intro()
 		begin_start_choice())
 	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	play.theme_type_variation = UiTheme.SELECTED_BUTTON
 	_button(row, "Azzera memoria", func() -> void:
 		reset_requested.emit()
 		toast("Eredità e memoria azzerate.", 4.0))

@@ -101,6 +101,9 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Chimiche: i mezzi sono metano, ammoniaca, cristallo, acqua, aria, acido solforico, lava (in ordine di temperatura);
   le materie silicio, metallo, carbonio, boro, diamante. `PlanetData.ammonia` e `.sulfur` dicono quanto ce n'è.
   `LifeChemistry.indicators(genome)` dà Termica, Reattività, Fragilità, Stranezza (0..1), mostrati sul pannello.
+- Aspetto dell'interfaccia: `ui/theme/ui_theme.gd` (`UiTheme.make()`) è l'unico Theme, costruito in codice; `Hud` lo dà a
+  ogni suo pannello di primo livello (un CanvasLayer non lo passa ai figli). Varianti: `Title`, `DimLabel`,
+  `ActionButton` (interventi), `SelectedButton`. Il pannello del pianeta mostra barre; i numeri stanno sotto "Dettagli".
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
