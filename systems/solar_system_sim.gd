@@ -161,7 +161,8 @@ func purify(planet: int) -> bool:
 	if _ended or gardener_energy < 1.0 or planet < 0 or planet >= planets.size():
 		return false
 	var p: PlanetState = planets[planet]
-	if p.shield_steps > SHIELD_STEPS / 2 and max_corruption(planet) < 0.05:
+	var clean: bool = max_corruption(planet) < 0.05
+	if clean and (not p.life_alive or p.shield_steps > SHIELD_STEPS / 2):
 		return false
 	p.shield_steps = SHIELD_STEPS
 	for i: int in PlanetState.PLATES:

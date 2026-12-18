@@ -76,6 +76,7 @@ func _build_top() -> void:
 	_toast = _label(box, 22)
 	_toast.modulate = Color("fff2b0")
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_toast.visible = false
 
 
@@ -241,7 +242,9 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_closer_button.disabled = charges < 1
 	_farther_button.disabled = charges < 1
 	var dirty: bool = sim.max_corruption(selected_planet) >= 0.05
-	_purify_button.disabled = charges < 1 or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2)
+	# Niente da proteggere su un pianeta senza vita e senza corruzione: evita interventi sprecati.
+	_purify_button.disabled = (charges < 1 or (not dirty and not p.life_alive)
+		or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2))
 	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
 
 
