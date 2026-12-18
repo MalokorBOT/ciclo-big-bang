@@ -64,6 +64,7 @@ func _build_top() -> void:
 	_cycle_bar = _bar(box, Color("e8c46a"))
 	_raider_label = _label(box, 17)
 	_raider_label.modulate = Color("d9a3ff")
+	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_raider_bar = _bar(box, Color("a64dff"))
 	_toast = _label(box, 22)
 	_toast.modulate = Color("fff2b0")
