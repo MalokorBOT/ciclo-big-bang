@@ -120,7 +120,7 @@ var gardeners: Array[GardenerState] = []
 ## Ogni decisione presa da un giardiniere, con il passo in cui è stata presa. Stesso seme + stesso registro = stessa
 ## galassia su ogni dispositivo: è la base per giocare in più persone (si scambiano solo i comandi, non lo stato).
 var command_log: Array[Dictionary] = []
-## Falso nella partita a carte: lì anche i bot agiscono solo giocando carte (vedi MatchSim).
+## Falso se qualcun altro guida i bot (prove): di norma i rivali agiscono da soli a ogni passo.
 var bots_enabled: bool = true
 
 

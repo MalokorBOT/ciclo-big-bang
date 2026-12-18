@@ -15,8 +15,6 @@ signal system_lost(system: int)
 signal cycle_finished(summary: Dictionary, memory_before: Dictionary, memory_after: Dictionary)
 ## Coloni o una guerra hanno raggiunto il sistema osservato.
 signal colonists_arrived(system: int, species: int)
-## La partita è cambiata (nuova Epoca, carta scelta, carte risolte, bottino da scegliere): l'interfaccia si ridisegna.
-signal match_changed
 
 const GALAXY_CONFIG: String = "res://data/galaxy/galassia_m2.tres"
 ## Passi al massimo per fotogramma durante un recupero (per non bloccare il telefono).
@@ -42,20 +40,6 @@ var galaxy_catching_up: bool = false
 ## Sistema che il giocatore sta guardando. Nell'universo condiviso la galassia non lo sa
 ## (galaxy.focus resta -1): così la sua storia è identica su ogni dispositivo.
 var view_index: int = -1
-## La partita a carte del ciclo (null nell'universo condiviso). Il tempo scorre solo mentre un'Epoca si svolge.
-var card_match: MatchSim
-## Vero finché nessuno siede al tavolo: il posto del giocatore lo gioca un bot (test, catture, schermata iniziale).
-var autoplay: bool = true
-## Vero mentre l'Epoca si svolge: la galassia avanza fino alla fine dell'Epoca.
-var epoch_running: bool = false
-## Prima partita guidata: la plancia spiega dove toccare, e Accendi riesce quasi sempre (solo qui il caso è aiutato).
-var tutorial: bool = false
-## Che cosa è successo al giocatore nell'Epoca appena chiusa, in frasi semplici (vuoto prima della prima).
-var epoch_report: PackedStringArray = []
-var _before: Dictionary = {}
-## Secondi reali che dura lo svolgersi di un'Epoca (le più lunghe; le corte durano meno, mai sotto 4 secondi).
-const EPOCH_STEPS_PER_SECOND_MAX: float = 240.0
-const EPOCH_STEPS_PER_SECOND_MIN: float = 150.0
 
 var _local_memory: RaiderMemory
 ## Punteggio dei sistemi già lasciati in questo ciclo.
@@ -100,28 +84,7 @@ func player() -> GardenerState:
 
 ## Classifica dei giardinieri: la vita lasciata dalla stirpe di ognuno, contata allo stesso modo per tutti.
 func ranking() -> Array[Dictionary]:
-	var rows: Array[Dictionary] = galaxy.ranking()
-	if card_match != null:
-		# Nella partita l'Arca vale un quinto di eredità in più.
-		for row: Dictionary in rows:
-			row["score"] = card_match.score_of(row["id"])
-		rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			return a["score"] > b["score"] if a["score"] != b["score"] else a["id"] < b["id"])
-	return rows
-
-
-## L'eredità della partita in una forma che il file di salvataggio (JSON) sa scrivere.
-func _legacy_for_save(rows: Array[Dictionary]) -> Array:
-	var out: Array = []
-	for row: Dictionary in rows:
-		var imprints: Array = []
-		for id: StringName in row["imprints"] as Array[StringName]:
-			imprints.append(String(id))
-		var scars: Array = []
-		for id: StringName in row["scars"] as Array[StringName]:
-			scars.append(String(id))
-		out.append({"imprints": imprints, "scars": scars, "echo": row["echo"], "losses": row["losses"]})
-	return out
+	return galaxy.ranking()
 
 
 func current_system() -> StarSystemState:
@@ -138,164 +101,8 @@ func is_quiet() -> bool:
 func _on_stepped(_step: int, _time_years: float) -> void:
 	if is_universal() or galaxy == null:
 		return
-	if card_match != null and not epoch_running:
-		return
 	galaxy.step()
 	_step_focus_live()
-	if card_match != null and (galaxy.steps_done >= card_match.epoch_end_step() or galaxy.ended):
-		_close_epoch()
-
-
-# ---------------- Partita a carte ----------------
-
-## Una persona si siede al tavolo: da qui il suo posto non lo gioca più un bot. Se la partita non è ancora
-## cominciata davvero, si ridistribuiscono le carte.
-func take_seat() -> void:
-	autoplay = false
-	if card_match != null and galaxy.steps_done == 0:
-		for g: GardenerState in galaxy.gardeners:
-			g.care = 1.0
-		epoch_running = false
-		_new_match()
-
-
-func _new_match() -> void:
-	var past: Array[Dictionary] = []
-	for row: Variant in legacy.get("match", []) as Array:
-		past.append(row as Dictionary)
-	card_match = MatchSim.new(galaxy, past)
-	_begin_epoch()
-
-
-func _begin_epoch() -> void:
-	card_match.begin_epoch()
-	if autoplay:
-		card_match._bot_turn(card_match.seats[0])
-	_try_resolve()
-	match_changed.emit()
-
-
-## Il giocatore sceglie una carta della mano. "" se accettata.
-## target: per le carte che mandano una nave, il sistema scelto sulla mappa (-1 = il più vicino).
-func play_card(hand_index: int, target: int = -1) -> String:
-	if card_match == null or epoch_running:
-		return "Non è il momento di giocare una carta."
-	var why: String = card_match.choose(0, hand_index, target)
-	if why == "":
-		_try_resolve()
-		match_changed.emit()
-	return why
-
-
-## Il giocatore fa una mossa (fissa o speciale). "" se accettata. target: per Espandi, il sistema scelto.
-func play_move(id: StringName, target: int = -1) -> String:
-	if card_match == null or epoch_running:
-		return "Non è il momento."
-	var why: String = card_match.choose_move(0, id, target)
-	if why == "":
-		_try_resolve()
-		if tutorial and id == &"seme":
-			galaxy.gardeners[0].care = 40.0
-		match_changed.emit()
-	return why
-
-
-func pass_epoch() -> void:
-	if card_match == null or epoch_running or card_match.loot_pending():
-		return
-	card_match.pass_turn(0)
-	_try_resolve()
-	match_changed.emit()
-
-
-func purge_card(hand_index: int) -> String:
-	if card_match == null or epoch_running:
-		return "Non è il momento."
-	var why: String = card_match.purge(0, hand_index)
-	match_changed.emit()
-	return why
-
-
-func take_loot(index: int) -> String:
-	if card_match == null:
-		return "Niente bottino."
-	var why: String = card_match.take_loot(0, index)
-	if why == "" and not card_match.ended and not card_match.loot_pending():
-		_begin_epoch()
-	return why
-
-
-func _try_resolve() -> void:
-	if card_match.all_chosen():
-		_before = _snapshot()
-		card_match.resolve()
-		epoch_running = true
-
-
-func _close_epoch() -> void:
-	epoch_running = false
-	card_match.close_epoch()
-	epoch_report = _make_report()
-	if card_match.ended:
-		match_changed.emit()
-		return
-	if autoplay and card_match.loot_pending():
-		card_match.take_loot(0, 0)
-	if card_match.loot_pending():
-		match_changed.emit()
-	else:
-		_begin_epoch()
-
-
-## Lo stato del giocatore in questo momento: serve a dire che cosa è cambiato dopo l'Epoca.
-func _snapshot() -> Dictionary:
-	var sp: SpeciesState = galaxy.lineage_of(0)
-	var worlds: Array[StarSystemState] = card_match.worlds_of(0)
-	var population: float = 0.0
-	for s: StarSystemState in worlds:
-		population += s.population
-	var place: int = 1
-	for row: Dictionary in ranking():
-		if row["id"] == 0:
-			break
-		place += 1
-	return {"species": sp.display_name if sp != null else "", "worlds": worlds.size(), "population": population,
-		"score": card_match.score_of(0), "place": place}
-
-
-func _make_report() -> PackedStringArray:
-	var now: Dictionary = _snapshot()
-	var seat: MatchSeat = card_match.seats[0]
-	var lines: PackedStringArray = []
-	var had: String = _before.get("species", "")
-	var has: String = now["species"]
-	if had == "" and has != "":
-		lines.append("È nata la tua stirpe: i %s." % has)
-	elif had != "" and has == "":
-		lines.append("La tua stirpe, i %s, si è estinta. Cura un altro sistema." % had)
-	elif has == "":
-		lines.append("Nel tuo sistema, %s, la vita non è ancora nata." % galaxy.systems[galaxy.gardeners[0].home].display_name if galaxy.gardeners[0].home >= 0 else "Nel tuo sistema la vita non è ancora nata.")
-	else:
-		var before_worlds: int = _before.get("worlds", 0)
-		if now["worlds"] != before_worlds:
-			lines.append("I %s vivono in %d sistemi (prima %d)." % [has, now["worlds"], before_worlds])
-		var change: int = roundi((float(now["population"]) - float(_before.get("population", 0.0))) * 100.0)
-		if change != 0:
-			lines.append("Popolazione %s%d%%." % ["+" if change > 0 else "", change])
-	lines.append("Vita lasciata: +%d. Sei %d° su %d." % [roundi(float(now["score"]) - float(_before.get("score", 0.0))), now["place"], galaxy.gardeners.size()])
-	if seat.pruned and card_match.pruned_gardener == 0 and card_match.alert == MatchSim.Alert.PRUNE:
-		lines.append("L'IA ti ha potato: crescevi troppo in fretta.")
-	elif seat.quarantined:
-		lines.append("L'IA ti tiene d'occhio: per un'Epoca niente navi.")
-	return lines
-
-
-## Quanti passi al secondo scorrono mentre un'Epoca si svolge.
-func epoch_pace() -> float:
-	if card_match == null or card_match.epoch < 0:
-		return 0.0
-	var steps: float = galaxy.total_steps * MatchSim.EPOCH_SHARE[card_match.epoch]
-	return clampf(steps / 10.0, EPOCH_STEPS_PER_SECOND_MIN, EPOCH_STEPS_PER_SECOND_MAX)
 
 
 ## Universo condiviso: lo stato dipende solo dall'ora reale e dal seme, quindi è uguale per tutti.
@@ -313,11 +120,6 @@ func _process(_delta: float) -> void:
 		for i: int in mini(missing, GALAXY_CATCH_UP_PER_FRAME):
 			galaxy.step()
 			_step_focus_live()
-	elif card_match != null and not autoplay:
-		# Con una persona al tavolo il tempo lo decide la partita: scorre mentre l'Epoca si svolge, altrimenti aspetta.
-		var wanted: float = epoch_pace() * SimClock.STEP_YEARS / SimClock.BASE_YEARS_PER_SECOND if epoch_running and not catching_up else 0.0
-		if not is_equal_approx(Sim.clock.speed, wanted):
-			Sim.set_speed(wanted)
 	_catch_up_focus()
 
 
@@ -450,13 +252,8 @@ func _start_cycle() -> void:
 	_last_system_summary = {}
 	sim = null
 	view_index = -1
-	card_match = null
-	epoch_running = false
-	epoch_report = []
 	big_bang.emit(cycle_index)
 	_enter(_home_system())
-	if not is_universal():
-		_new_match()
 
 
 func _on_mode_changed(mode: SimClock.Mode) -> void:
@@ -477,10 +274,6 @@ func _on_cycle_ended(summary: Dictionary) -> void:
 	_leave_focus()
 	summary["score"] = roundi(_banked_score + galaxy.score)
 	summary["ranking"] = ranking()
-	if card_match != null:
-		summary["match"] = card_match.summary()
-		summary["score"] = roundi(card_match.score_of(0))
-		legacy["match"] = _legacy_for_save(card_match.legacy_out())
 	if not galaxy.gardeners.is_empty() and (summary["ranking"] as Array)[0]["id"] == 0 and (summary["ranking"] as Array)[0]["score"] > 0.0:
 		legacy["cycles_won"] = int(legacy.get("cycles_won", 0)) + 1
 	# Il Razziatore impara a due scale: dalle placche dell'ultimo sistema osservato e dalla galassia.
@@ -496,12 +289,6 @@ func _on_cycle_ended(summary: Dictionary) -> void:
 		SaveManager.save(memory, legacy)
 	cycle_finished.emit(summary, before, memory.to_dict())
 	cycle_index += 1
-	_start_cycle()
-
-
-## Butta via il ciclo in corso e ne comincia uno nuovo (Nuova partita dal menu): l'eredità resta com'era.
-func restart_cycle() -> void:
-	autoplay = true
 	_start_cycle()
 
 

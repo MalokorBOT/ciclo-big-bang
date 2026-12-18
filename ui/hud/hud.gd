@@ -89,13 +89,10 @@ var _trait_bars: Array[ProgressBar] = []
 var _window_box: VBoxContainer
 var _hazard_panel: PanelContainer
 var _details_open: bool = false
-var _match_bar: MatchBar
-var _board: BoardView
 ## Il gioco da tavolo sul pianeta: è lo schermo della partita di una persona.
 var _table: TableView
-## Vero mentre il giocatore guarda il sistema solare invece della plancia.
-var _peek: bool = false
-var _back_button: Button
+## Il blocco in basso (pulsanti dei pianeti, pannello del pianeta, scheda della mappa).
+var _bottom: MarginContainer
 var _details_button: Button
 var _pip_box: HBoxContainer
 var _pips: Array[Panel] = []
@@ -117,7 +114,7 @@ func _ready() -> void:
 	add_child(_big_bang)
 	_build_top()
 	_build_bottom()
-	_build_board()
+	_build_table()
 	_build_summary()
 	_build_intro()
 	# Un CanvasLayer non passa il tema ai figli: lo riceve ogni pannello di primo livello, e da lì scende.
@@ -332,43 +329,15 @@ func _build_bottom() -> void:
 	_planet_panel.visible = false
 
 	box.add_child(_map.info_panel)
-	_match_bar = MatchBar.new()
-	box.add_child(_match_bar)
-	_match_bar.route_pick_requested.connect(func() -> void:
-		if not _map.visible:
-			set_map_open(true))
+	_bottom = margin
 
 
-## La plancia: è lo schermo della partita quando gioca una persona. Il sistema solare resta dietro ("Sistema").
-func _build_board() -> void:
-	_board = BoardView.new()
-	_board.visible = false
-	add_child(_board)
-	_board.start_chosen.connect(_on_start_chosen)
-	_board.menu_requested.connect(open_intro)
-	_board.tutorial_finished.connect(_on_tutorial_finished)
-	_board.peek_requested.connect(func() -> void:
-		_peek = true
-		set_map_open(false))
+## Il gioco da tavolo: è lo schermo della partita. Il sistema solare resta dietro, fermo.
+func _build_table() -> void:
 	_table = TableView.new()
 	_table.visible = false
 	add_child(_table)
 	_table.menu_requested.connect(open_intro)
-	_back_button = Button.new()
-	_back_button.text = "Torna alla plancia"
-	_back_button.theme_type_variation = UiTheme.SELECTED_BUTTON
-	_back_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_back_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_back_button.offset_top = 10.0
-	_back_button.offset_right = -10.0
-	_back_button.visible = false
-	_back_button.pressed.connect(func() -> void: _peek = false)
-	add_child(_back_button)
-
-
-## Vero quando la partita la gioca una persona: allora lo schermo è la plancia.
-func board_mode() -> bool:
-	return not Cosmos.autoplay and not Cosmos.is_universal() and Cosmos.card_match != null
 
 
 func _build_summary() -> void:
@@ -578,12 +547,6 @@ func refresh() -> void:
 		("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
 	_cycle_bar.value = g.progress()
 	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
-	if Cosmos.card_match != null:
-		# Nella partita conta una cosa sola: la vita lasciata dalla tua stirpe, misurata come per i rivali.
-		_score_label.text = "Vita lasciata dalla tua stirpe: %s" % _thousands(roundi(Cosmos.card_match.score_of(0)))
-	# Nella partita in alto resta solo quello che serve: dove sei, quanta vita hai lasciato, la classifica.
-	_star_label.visible = Cosmos.card_match == null
-	_galaxy_label.visible = Cosmos.card_match == null
 	var state: String = "libero di viaggiare"
 	if Cosmos.is_universal():
 		state = "universo condiviso, solo osservazione"
@@ -606,14 +569,14 @@ func refresh() -> void:
 	var places: PackedStringArray = []
 	for k: int in rows.size():
 		places.append("%d° %s %s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"]))])
-	_rank_label.text = ("Classifica: " if Cosmos.card_match != null else "Stirpi: ") + " · ".join(places)
+	_rank_label.text = "Stirpi: " + " · ".join(places)
 	if not rows.is_empty():
 		_rank_label.modulate = Color("ffe9a8") if rows[0]["id"] == 0 else Color("d6dcf0")
 	var ship_ready: bool = not g.gardeners.is_empty() and not g.ship_targets(0).is_empty()
 	if g.pending_contact.x >= 0 and not _map.visible:
 		_map_button.modulate = Color("fff2b0")
 		_map_button.text = "Galassia (!)"
-	elif ship_ready and Cosmos.card_match == null and not _map.visible and is_instance_valid(_map_button):
+	elif ship_ready and not _map.visible and is_instance_valid(_map_button):
 		_map_button.modulate = Color("9dffd9")
 		_map_button.text = "Galassia · nave pronta"
 	elif is_instance_valid(_map_button):
@@ -707,9 +670,6 @@ func refresh() -> void:
 	_origin_label.visible = _details_open and _origin_label.text != ""
 	for node: Control in [_planet_climate, _air_label, _surface_label]:
 		node.visible = _details_open
-	# Nella partita si agisce con le carte: i pulsanti d'intervento restano solo fuori dalla partita.
-	_action_row.visible = Cosmos.card_match == null
-	_pip_box.visible = Cosmos.card_match == null and _surface_title == ""
 	var charges: int = floori(sim.gardener_energy)
 	for k: int in _pips.size():
 		_pips[k].add_theme_stylebox_override("panel", UiTheme.box(UiTheme.GOLD if k < charges else Color(1, 1, 1, 0.14), 7))
@@ -878,22 +838,6 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		for k: int in rows.size():
 			lines.append("  %d° %s · %s%s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"])),
 				(" · i %s" % rows[k]["species"]) if rows[k]["species"] != "" else ""])
-	var played: Dictionary = summary.get("match", {})
-	if not played.is_empty():
-		lines.append("")
-		var pruned: int = played.get("pruned", -1)
-		if pruned >= 0:
-			lines.append("L'IA ha potato %s." % ("i tuoi mondi" if pruned == 0 else "i mondi di %s" % Cosmos.RIVALS[pruned - 1][0]))
-		else:
-			lines.append("L'IA non ha potato nessuno (picco: %s)." % MatchSim.ALERT_NAMES[played.get("peak_alert", 0)].to_lower())
-		var mine: Array = Cosmos.legacy.get("match", [])
-		if not mine.is_empty():
-			var names: PackedStringArray = []
-			for id: Variant in mine[0]["imprints"] as Array:
-				names.append(CardCatalog.imprint_title(StringName(str(id))))
-			for id: Variant in mine[0]["scars"] as Array:
-				names.append(CardCatalog.card(StringName(str(id))).title)
-			lines.append("Ti porti nel prossimo ciclo: %s." % ", ".join(names))
 	if RaiderAISystem.enabled:
 		lines.append_array(PackedStringArray([
 		"",
@@ -917,9 +861,7 @@ func _build_intro() -> void:
 	# Il menu principale copre tutto lo schermo e ferma i tocchi. Chiede, Hud esegue.
 	_intro = MainMenu.new()
 	add_child(_intro)
-	# La prima partita è sempre guidata; poi il tutorial si rifà dal suo pulsante.
-	_intro.play_requested.connect(func() -> void: _start_match(not _tutorial_done()))
-	_intro.tutorial_requested.connect(func() -> void: _start_match(true))
+	_intro.play_requested.connect(_start_match)
 	_intro.resume_requested.connect(close_intro)
 	_intro.watch_requested.connect(func() -> void:
 		_table.visible = false
@@ -932,30 +874,13 @@ func _build_intro() -> void:
 	open_intro()
 
 
-func _start_match(_guided: bool) -> void:
+func _start_match() -> void:
 	if Cosmos.is_universal():
 		Sim.set_mode(SimClock.Mode.LOCAL)
-	elif not Cosmos.autoplay:
-		# C'era già una partita: se ne comincia una nuova, da un nuovo Big Bang.
-		Cosmos.restart_cycle()
-	Cosmos.tutorial = false
 	# La partita è il gioco da tavolo sul pianeta; l'universo dietro resta fermo.
 	_table.start(randi())
 	_table.visible = true
 	close_intro()
-
-
-func _tutorial_done() -> bool:
-	var file := ConfigFile.new()
-	return file.load(MainMenu.OPTIONS_PATH) == OK and bool(file.get_value("gioco", "tutorial_fatto", false))
-
-
-func _on_tutorial_finished() -> void:
-	Cosmos.tutorial = false
-	var file := ConfigFile.new()
-	file.load(MainMenu.OPTIONS_PATH)
-	file.set_value("gioco", "tutorial_fatto", true)
-	file.save(MainMenu.OPTIONS_PATH)
 
 
 func open_intro() -> void:
@@ -971,7 +896,7 @@ func open_intro() -> void:
 
 ## A inizio ciclo il giocatore sceglie dalla mappa da quale sistema guardare l'universo. Il tempo aspetta.
 func begin_start_choice() -> void:
-	if not ask_start or Cosmos.is_universal() or Cosmos.galaxy == null or _map.choosing_start or _choice_pending or _board.picking_start:
+	if not ask_start or Cosmos.is_universal() or Cosmos.galaxy == null or _map.choosing_start or _choice_pending:
 		return
 	_speed_before_choice = maxf(Sim.clock.speed, 1.0)
 	Sim.set_speed(0.0)
@@ -999,29 +924,17 @@ func close_intro() -> void:
 
 
 func _process(delta: float) -> void:
-	var playing: bool = board_mode()
 	var at_table: bool = _table.visible and not _intro.visible
 	if at_table and Sim.clock.speed != 0.0 and not Cosmos.is_universal():
 		Sim.set_speed(0.0)
-	if not playing:
-		_peek = false
-	_board.visible = playing and not _peek and not _intro.visible and not _big_bang.is_playing()
-	# Quando gioca una persona il vecchio pannello si vede solo se guarda il sistema solare (non durante il Big Bang).
-	_top_box.get_parent().visible = (not playing or _peek) and not _table.visible
-	_match_bar.get_parent().get_parent().visible = (not playing or _peek) and not _table.visible
-	_match_bar.visible = not playing
-	_back_button.visible = playing and _peek and not _intro.visible
-	get_viewport().disable_3d = _board.visible or _table.visible
-	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _board.picking_start or _big_bang.is_playing()
-	_match_bar.route_pick = _map.selected if _map.visible else -1
-	_map.picking_route = _match_bar.is_picking_route()
+	# Al tavolo il vecchio pannello e la scena 3D non servono.
+	_top_box.get_parent().visible = not _table.visible
+	_bottom.visible = not _table.visible
+	get_viewport().disable_3d = _table.visible
 	if _choice_pending and not _big_bang.is_playing() and not _intro.visible:
 		_choice_pending = false
-		if board_mode():
-			_board.begin_start_pick(Cosmos.view_index)
-		else:
-			_map.choosing_start = true
-			set_map_open(true)
+		_map.choosing_start = true
+		set_map_open(true)
 	if _map.visible:
 		_map.inset_top = _top_box.get_global_rect().end.y
 		_map.inset_bottom = _map.size.y - _map.info_panel.get_global_rect().position.y

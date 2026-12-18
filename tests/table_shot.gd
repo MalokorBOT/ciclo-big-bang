@@ -23,7 +23,7 @@ func _ready() -> void:
 	_hud = world.get_node("Hud") as Hud
 	_table = _hud.get("_table") as TableView
 	# Come premere "Nuova partita, da solo".
-	_hud.call("_start_match", false)
+	_hud.call("_start_match")
 	if args.size() > 1:
 		_table.start(int(args[1]))
 	_table.bot_delay = 0.03

@@ -4,7 +4,6 @@ extends Control
 ## tutto lo schermo; dietro ha MenuBackground. Non decide niente: chiede con i segnali, Hud esegue.
 
 signal play_requested
-signal tutorial_requested
 signal resume_requested
 signal watch_requested
 signal reset_requested

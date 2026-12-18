@@ -52,10 +52,6 @@ var _doctrine_buttons: Array[Button] = []
 var _ship_button: Button
 ## Lampi brevi sulla mappa: {from, to, color, left}.
 var _flashes: Array[Dictionary] = []
-## La plancia a esagoni (solo durante la partita) e la galassia per cui è stata costruita.
-## Vero mentre il giocatore sceglie dove mandare una nave: le caselle raggiungibili si accendono.
-var picking_route: bool = false
-const RES_COLORS: Array[Color] = [Color("c9a86a"), Color("7fdc8a"), Color("ffd166"), Color("7cc4ff")]
 
 
 func _init() -> void:
@@ -172,7 +168,7 @@ func _process(delta: float) -> void:
 # ---------------- Disegno ----------------
 
 func _map_scale() -> float:
-	return maxf(minf(size.x, size.y - inset_top - inset_bottom), 120.0) / (240.0 if board() != null else 300.0) * _zoom
+	return maxf(minf(size.x, size.y - inset_top - inset_bottom), 120.0) / 300.0 * _zoom
 
 
 func _map_center() -> Vector2:
@@ -181,20 +177,6 @@ func _map_center() -> Vector2:
 
 func _to_screen(p: Vector2) -> Vector2:
 	return _map_center() + (p - _pan) * _map_scale()
-
-
-## Durante la partita la mappa è una plancia a esagoni; fuori (universo condiviso) restano le posizioni vere.
-func board() -> HexGrid:
-	var g: GalaxySim = Cosmos.galaxy
-	if g == null or Cosmos.card_match == null:
-		return null
-	return Cosmos.card_match.board
-
-
-## Dove si disegna un sistema: al centro della sua casella, o al suo posto vero se non c'è plancia.
-func _spos(s: StarSystemState) -> Vector2:
-	var b: HexGrid = board()
-	return b.point_of(s.index) if b != null else s.position
 
 
 func _zoom_by(factor: float) -> void:
@@ -215,21 +197,20 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND)
 	var k: float = _map_scale()
 	_draw_features(g, k)
-	_draw_board(g, k)
 	var pulse: float = 0.6 + 0.4 * sin(Time.get_ticks_msec() / 250.0)
 	# Regioni: aloni delle specie che sanno viaggiare.
 	for s: StarSystemState in g.systems:
 		if s.has_life() and s.tech >= GalaxySim.TECH_FOR_TRAVEL:
 			var c: Color = g.species[s.species_id].color
-			draw_circle(_to_screen(_spos(s)), k * (10.0 + 16.0 * s.tech * s.population), Color(c.r, c.g, c.b, 0.22))
+			draw_circle(_to_screen(s.position), k * (10.0 + 16.0 * s.tech * s.population), Color(c.r, c.g, c.b, 0.22))
 	# Legami: stessa specie = regione, scambio, guerra.
 	for pair: Vector2i in g.neighbor_pairs:
 		var a: StarSystemState = g.systems[pair.x]
 		var b: StarSystemState = g.systems[pair.y]
 		if not a.has_life() or not b.has_life():
 			continue
-		var pa: Vector2 = _to_screen(_spos(a))
-		var pb: Vector2 = _to_screen(_spos(b))
+		var pa: Vector2 = _to_screen(a.position)
+		var pb: Vector2 = _to_screen(b.position)
 		if a.species_id == b.species_id:
 			var c: Color = g.species[a.species_id].color
 			draw_line(pa, pb, Color(c.r, c.g, c.b, 0.45), 2.0)
@@ -242,12 +223,12 @@ func _draw() -> void:
 	for f: Dictionary in _flashes:
 		var c: Color = f["color"]
 		var alpha: float = clampf(float(f["left"]) / 2.5, 0.0, 1.0)
-		draw_line(_to_screen(_spos(g.systems[f["from"]])), _to_screen(_spos(g.systems[f["to"]])), Color(c.r, c.g, c.b, alpha), 1.5)
-		draw_arc(_to_screen(_spos(g.systems[f["to"]])), 14.0 * (1.2 - alpha) + 6.0, 0.0, TAU, 24, Color(c.r, c.g, c.b, alpha), 2.0)
+		draw_line(_to_screen(g.systems[f["from"]].position), _to_screen(g.systems[f["to"]].position), Color(c.r, c.g, c.b, alpha), 1.5)
+		draw_arc(_to_screen(g.systems[f["to"]].position), 14.0 * (1.2 - alpha) + 6.0, 0.0, TAU, 24, Color(c.r, c.g, c.b, alpha), 2.0)
 	# Navi di coloni in viaggio: un punto che avanza lungo la rotta, alla velocità che la specie sa raggiungere.
 	for ship: Dictionary in g.ships:
-		var from: Vector2 = _to_screen(_spos(g.systems[ship["from"]]))
-		var to: Vector2 = _to_screen(_spos(g.systems[ship["to"]]))
+		var from: Vector2 = _to_screen(g.systems[ship["from"]].position)
+		var to: Vector2 = _to_screen(g.systems[ship["to"]].position)
 		var c: Color = g.species[ship["species"]].color
 		var done: float = clampf(float(g.steps_done - (ship["depart"] as int)) / maxf(float((ship["arrive"] as int) - (ship["depart"] as int)), 1.0), 0.0, 1.0)
 		draw_dashed_line(from, to, Color(c, 0.35), 1.0, 4.0)
@@ -256,11 +237,9 @@ func _draw() -> void:
 	# Sistemi.
 	var font: Font = get_theme_default_font()
 	# I mondi che una tua nave può raggiungere adesso pulsano in verde.
-	var ship_targets: PackedInt32Array = PackedInt32Array()
-	if not g.gardeners.is_empty() and not choosing_start:
-		ship_targets = Cosmos.card_match.route_targets(0) if Cosmos.card_match != null else g.ship_targets(0)
+	var ship_targets: PackedInt32Array = g.ship_targets(0) if not g.gardeners.is_empty() and not choosing_start else PackedInt32Array()
 	for s: StarSystemState in g.systems:
-		var p: Vector2 = _to_screen(_spos(s))
+		var p: Vector2 = _to_screen(s.position)
 		if s.collapsed:
 			draw_line(p - Vector2(4, 4), p + Vector2(4, 4), Color(0.35, 0.3, 0.3), 1.5)
 			draw_line(p - Vector2(4, -4), p + Vector2(4, -4), Color(0.35, 0.3, 0.3), 1.5)
@@ -294,40 +273,6 @@ func _draw() -> void:
 			draw_arc(p, 22.0, 0.0, TAU, 28, Color(1.0, 0.9, 0.4), 2.0)
 		if s.index == selected or s.index == Cosmos.view_index or (s.has_life() and s.tech >= GalaxySim.TECH_FOR_TRAVEL):
 			draw_string(font, p + Vector2(12, 5), s.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.9, 0.9, 0.95, 0.9))
-
-
-## Le caselle: vuote appena accennate, quelle con un sistema colorate secondo la risorsa che danno,
-## con il bordo del giardiniere che le tiene.
-func _draw_board(g: GalaxySim, k: float) -> void:
-	var b: HexGrid = board()
-	if b == null:
-		return
-	var font: Font = get_theme_default_font()
-	var side: float = b.hex_size * k * 0.96
-	var routes: PackedInt32Array = Cosmos.card_match.route_targets(0) if picking_route else PackedInt32Array()
-	var glow: float = 0.3 + 0.2 * sin(Time.get_ticks_msec() / 200.0)
-	for hex: Vector2i in b.cells:
-		var center: Vector2 = _to_screen(HexGrid.to_point(hex, b.hex_size))
-		var outline: PackedVector2Array = HexGrid.corners(center, side)
-		outline.append(outline[0])
-		if not b.system_at.has(hex):
-			draw_polyline(outline, Color(0.55, 0.68, 1.0, 0.1), 1.0, true)
-			continue
-		var s: StarSystemState = g.systems[b.system_at[hex]]
-		var tint: Color = Color(0.4, 0.4, 0.45) if s.collapsed else RES_COLORS[b.resource_of[s.index]]
-		draw_colored_polygon(HexGrid.corners(center, side), Color(tint, 0.16))
-		if routes.has(s.index):
-			draw_colored_polygon(HexGrid.corners(center, side), Color(0.35, 1.0, 0.7, glow))
-		var keeper: int = g.species[s.species_id].gardener if s.has_life() else g._home_of(s.index)
-		if keeper >= 0 and not s.collapsed:
-			draw_polyline(outline, g.gardeners[keeper].color, 3.0, true)
-		else:
-			draw_polyline(outline, Color(tint, 0.6), 1.5, true)
-		if not s.collapsed and side > 13.0:
-			var word: String = CardData.RES_NAMES[b.resource_of[s.index]]
-			var text: String = word if side > 34.0 else word.left(1)
-			var width: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-			draw_string(font, center + Vector2(-width * 0.5, side * 0.72), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(tint, 0.95))
 
 
 ## Nebulose, ammassi, buco nero centrale e stelle di fondo: lo sfondo vero della galassia.
@@ -373,7 +318,7 @@ func _draw_features(g: GalaxySim, k: float) -> void:
 	for s: StarSystemState in g.systems:
 		if s.collapsed:
 			continue
-		var p: Vector2 = _to_screen(_spos(s))
+		var p: Vector2 = _to_screen(s.position)
 		if s.star_kind == StarCatalog.Kind.NEUTRON_STAR or s.star_kind == StarCatalog.Kind.BLACK_HOLE:
 			draw_arc(p, 5.5 * k, 0.0, TAU, 28, Color(0.5, 0.9, 1.0, 0.35), 2.0)
 			draw_arc(p, 4.2 * k, 0.4, 4.6, 20, Color(1.0, 0.5, 0.4, 0.3), 1.5)
@@ -434,7 +379,7 @@ func _tap(at: Vector2) -> void:
 	var best: int = -1
 	var best_distance: float = TAP_RADIUS
 	for s: StarSystemState in Cosmos.galaxy.systems:
-		var d: float = _to_screen(_spos(s)).distance_to(at)
+		var d: float = _to_screen(s.position).distance_to(at)
 		if d < best_distance:
 			best_distance = d
 			best = s.index
@@ -510,10 +455,7 @@ func _refresh_lineage(g: GalaxySim, s: StarSystemState) -> void:
 	var mine: SpeciesState = g.lineage_of(0) if me != null else null
 	var own_world: bool = mine != null and s.has_life() and s.species_id == mine.id
 	var free_world: bool = mine != null and not s.collapsed and s.species_id < 0 and not choosing_start
-	# Nella partita a carte direttive e navi si decidono con le carte, non da qui.
-	var by_cards: bool = Cosmos.card_match != null
-	free_world = free_world and not by_cards
-	_doctrine_row.visible = own_world and not by_cards
+	_doctrine_row.visible = own_world
 	_ship_button.visible = free_world
 	_lineage_label.visible = own_world or free_world
 	if own_world:
@@ -570,12 +512,6 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	else:
 		text += "muore tra %s.\n" % TimeControls.format_years(left)
 	text += BigBangSim.describe_matter(s.matter) + "\n" + away
-	var b: HexGrid = board()
-	if b != null:
-		var near: PackedStringArray = []
-		for other: int in b.adjacent_systems(s.index):
-			near.append(g.systems[other].display_name)
-		text += "Casella: dà %s. Confina con %s.\n" % [CardData.RES_NAMES[b.resource_of[s.index]], ", ".join(near) if not near.is_empty() else "nessun sistema"]
 	if s.planet_count == 0:
 		text += "Nessun pianeta: qui la materia non si è mai unita. "
 	else:
