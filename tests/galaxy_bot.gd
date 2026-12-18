@@ -78,6 +78,9 @@ func _act() -> void:
 		var diff: float = sim.planets[pi].mean_temperature_k - AbiogenesisSystem.IDEAL_TEMPERATURE_K
 		if sim.planets[pi].life_alive and absf(diff) < 14.0:
 			continue
+		# Solo i pianeti che uno spostamento può davvero portare nella fascia giusta.
+		if absf(diff) > 40.0:
+			continue
 		if absf(diff) > absf(worst_diff) and sim.planets[pi].attached_plates() > 0:
 			worst_diff = diff
 			worst = pi

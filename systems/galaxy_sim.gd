@@ -176,6 +176,7 @@ func _make_name() -> String:
 
 
 ## Dati completi di un sistema per la simulazione di dettaglio. Stesso seme = stessi pianeti.
+## Ogni sistema ha da 1 a 5 pianeti, diversi per distanza, forma dell'orbita, taglia, acqua e vulcani.
 func build_system_data(index: int) -> SystemData:
 	var s: StarSystemState = systems[index]
 	var rng := RandomNumberGenerator.new()
@@ -188,41 +189,70 @@ func build_system_data(index: int) -> SystemData:
 	star.radius_solar = pow(s.star_mass, 0.8)
 	var data := SystemData.new()
 	data.star = star
-	# Le orbite scalano con la luminosità (stessa energia ricevuta), poi si scostano:
-	# meno il sistema è adatto (orbit_fit), più i pianeti partono fuori posto.
+	# Da 1 a 5 pianeti. Le distanze partono vicino alla stella e crescono di un fattore casuale;
+	# poi tutto il sistema viene spostato perché il pianeta più vicino alla fascia abitabile
+	# ci cada dentro (orbit_fit alto) o un po' fuori (orbit_fit basso).
 	var scale: float = sqrt(star.luminosity_solar)
+	var roll: float = rng.randf()
+	var count: int = 1
+	for limit: float in [0.1, 0.35, 0.68, 0.9]:
+		if roll > limit:
+			count += 1
+	var axes := PackedFloat32Array()
+	var axis: float = rng.randf_range(0.32, 0.6)
+	for i: int in count:
+		axes.append(axis)
+		axis *= rng.randf_range(1.4, 1.75)
+	var habitable: float = 0.9
+	var nearest: int = 0
+	for i: int in count:
+		if absf(log(axes[i] / habitable)) < absf(log(axes[nearest] / habitable)):
+			nearest = i
 	var miss: float = (1.0 - s.orbit_fit) * 0.22
-	var inner := PlanetData.new()
-	inner.display_name = _planet_name(s.display_name, 1)
-	inner.base_color = Color.from_hsv(rng.randf_range(0.02, 0.12), rng.randf_range(0.3, 0.55), rng.randf_range(0.5, 0.7))
-	inner.semi_major_axis_au = 0.74 * scale * (1.0 + rng.randf_range(-miss, miss))
-	inner.eccentricity = rng.randf_range(0.01, 0.06)
-	inner.phase_at_epoch = rng.randf_range(0.0, TAU)
-	inner.mass_earth = rng.randf_range(0.6, 1.0)
-	inner.radius_earth = rng.randf_range(0.85, 1.0)
-	inner.albedo = 0.5
-	inner.greenhouse_k = 15.0
-	inner.obliquity_deg = rng.randf_range(5.0, 20.0)
-	inner.eccentricity_amplitude = 0.03
-	inner.eccentricity_period_years = rng.randf_range(60000.0, 90000.0)
-	inner.obliquity_amplitude_deg = 4.0
-	inner.obliquity_period_years = rng.randf_range(28000.0, 40000.0)
-	var outer := PlanetData.new()
-	outer.display_name = _planet_name(s.display_name, 2)
-	outer.base_color = Color.from_hsv(rng.randf_range(0.5, 0.65), rng.randf_range(0.2, 0.45), rng.randf_range(0.45, 0.65))
-	outer.semi_major_axis_au = 1.06 * scale * (1.0 + rng.randf_range(-miss, miss))
-	outer.eccentricity = rng.randf_range(0.02, 0.08)
-	outer.phase_at_epoch = rng.randf_range(0.0, TAU)
-	outer.mass_earth = rng.randf_range(0.9, 1.4)
-	outer.radius_earth = rng.randf_range(0.95, 1.15)
-	outer.albedo = 0.3
-	outer.greenhouse_k = 30.0
-	outer.obliquity_deg = rng.randf_range(15.0, 30.0)
-	outer.eccentricity_amplitude = 0.05
-	outer.eccentricity_period_years = rng.randf_range(80000.0, 110000.0)
-	outer.obliquity_amplitude_deg = 6.0
-	outer.obliquity_period_years = rng.randf_range(36000.0, 46000.0)
-	var planets: Array[PlanetData] = [inner, outer]
+	var shift: float = habitable * (1.0 + rng.randf_range(-miss, miss)) / axes[nearest]
+	var planets: Array[PlanetData] = []
+	for i: int in count:
+		var p := PlanetData.new()
+		var a: float = axes[i] * shift
+		# zone: -1 molto dentro la fascia abitabile, 0 dentro, +1 molto fuori.
+		var zone: float = clampf(log(a / habitable) / log(2.5), -1.0, 1.0)
+		p.display_name = _planet_name(s.display_name, i + 1)
+		p.semi_major_axis_au = a * scale
+		p.eccentricity = rng.randf_range(0.01, 0.07) if i == nearest else rng.randf_range(0.02, 0.26)
+		p.phase_at_epoch = rng.randf_range(0.0, TAU)
+		p.mass_earth = rng.randf_range(0.3, 2.2)
+		p.radius_earth = clampf(pow(p.mass_earth, 0.3) * rng.randf_range(0.9, 1.1), 0.6, 1.45)
+		p.obliquity_deg = rng.randf_range(3.0, 32.0)
+		p.eccentricity_amplitude = rng.randf_range(0.02, 0.05) if i == nearest else rng.randf_range(0.04, 0.12)
+		p.eccentricity_period_years = rng.randf_range(55000.0, 120000.0)
+		p.obliquity_amplitude_deg = rng.randf_range(2.0, 8.0)
+		p.obliquity_period_years = rng.randf_range(28000.0, 48000.0)
+		p.periapsis_deg = rng.randf_range(0.0, 360.0)
+		p.precession_period_years = rng.randf_range(140000.0, 420000.0) * (1.0 if rng.randf() < 0.5 else -1.0)
+		p.inclination_deg = rng.randf_range(-7.0, 7.0)
+		p.volcanism = clampf(0.15 + 0.3 * p.mass_earth + rng.randf_range(-0.1, 0.25), 0.05, 1.0)
+		if zone < -0.25:
+			# Interno: roccia calda e chiara, poca acqua.
+			p.base_color = Color.from_hsv(rng.randf_range(0.02, 0.11), rng.randf_range(0.35, 0.6), rng.randf_range(0.5, 0.72))
+			p.albedo = rng.randf_range(0.35, 0.55)
+			p.greenhouse_k = rng.randf_range(8.0, 20.0)
+			p.water_start = rng.randf_range(0.02, 0.25)
+			p.atmosphere_start = rng.randf_range(0.15, 0.6)
+		elif zone < 0.3:
+			# Fascia abitabile: mondi misti, spesso con mari.
+			p.base_color = Color.from_hsv(rng.randf_range(0.06, 0.16), rng.randf_range(0.25, 0.5), rng.randf_range(0.45, 0.65))
+			p.albedo = rng.randf_range(0.26, 0.4)
+			p.greenhouse_k = rng.randf_range(22.0, 34.0)
+			p.water_start = rng.randf_range(0.3, 0.8)
+			p.atmosphere_start = rng.randf_range(0.4, 0.65)
+		else:
+			# Esterno: freddo, molta acqua che resta ghiaccio.
+			p.base_color = Color.from_hsv(rng.randf_range(0.5, 0.66), rng.randf_range(0.15, 0.4), rng.randf_range(0.45, 0.7))
+			p.albedo = rng.randf_range(0.3, 0.55)
+			p.greenhouse_k = rng.randf_range(25.0, 45.0)
+			p.water_start = rng.randf_range(0.4, 0.95)
+			p.atmosphere_start = rng.randf_range(0.2, 0.7)
+		planets.append(p)
 	data.planets = planets
 	var cycle := CycleConfig.new()
 	cycle.cycle_years = s.collapse_step * SimClock.STEP_YEARS
@@ -234,8 +264,11 @@ func build_system_data(index: int) -> SystemData:
 	return data
 
 
+const ROMAN: Array[String] = ["I", "II", "III", "IV", "V", "VI"]
+
+
 static func _planet_name(star_name: String, number: int) -> String:
-	return "%s %s" % [star_name, "I" if number == 1 else "II"]
+	return "%s %s" % [star_name, ROMAN[clampi(number - 1, 0, ROMAN.size() - 1)]]
 
 
 # ---------------- Passo ----------------
@@ -514,6 +547,8 @@ func _probes_and_hybrids() -> void:
 # ---------------- Razziatore ----------------
 
 func _raider() -> void:
+	if not RaiderAISystem.enabled:
+		return
 	_raider_wait += 1
 	if _raider_wait < int(memory.patience_steps) * 2:
 		return
@@ -585,6 +620,8 @@ func _richest_system(species_id: int, only_clean: bool) -> StarSystemState:
 
 ## Fine ciclo: cosa ricorda il Razziatore della galassia. Regole fisse, parametri con limiti.
 func learn() -> void:
+	if not RaiderAISystem.enabled:
+		return
 	if hybrids_by_species > 0:
 		# Ha visto le specie creare ibridi: impara la pratica.
 		memory.hybrid_knowledge += 0.5

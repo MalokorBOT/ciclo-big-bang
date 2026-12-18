@@ -23,14 +23,30 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_frame += 1
+	var count: int = Cosmos.sim.planets.size()
 	match _frame:
-		10: _world.call("_focus", 0)
-		200: _shot("pianeta_interno")
-		210: _world.call("_focus", 1)
-		420: _shot("pianeta_esterno")
-		1500: _world.call("_focus", 0)
-		1700: _shot("pianeta_interno_piu_tardi")
-		1710: get_tree().quit()
+		5:
+			# Cerca il sistema con più pianeti tra quelli raggiungibili.
+			var best: int = Cosmos.view_index
+			var most: int = count
+			for s: StarSystemState in Cosmos.galaxy.systems:
+				var n: int = Cosmos.galaxy.build_system_data(s.index).planets.size()
+				if n > most:
+					most = n
+					best = s.index
+			Cosmos.travel_to(best)
+		120: _shot("sistema")
+		130: _world.call("_focus", 0)
+		330: _shot("pianeta_1")
+		340: _world.call("_focus", count / 2)
+		540: _shot("pianeta_di_mezzo")
+		550: _world.call("_focus", count - 1)
+		750: _shot("pianeta_esterno")
+		1400: _world.call("_focus", -1)
+		1600: _shot("sistema_piu_tardi")
+		1610: _world.call("_focus", count / 2)
+		1800: _shot("pianeta_di_mezzo_piu_tardi")
+		1810: get_tree().quit()
 
 
 func _shot(name_: String) -> void:

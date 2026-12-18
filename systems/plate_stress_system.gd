@@ -4,8 +4,9 @@ extends RefCounted
 ## Quando l'integrità arriva a zero la placca si stacca.
 
 ## Sopra questa temperatura la roccia comincia a cedere (K).
-const HEAT_LIMIT_K: float = 380.0
-const HEAT_RANGE_K: float = 80.0
+## Prima la roccia fonde in lava (vedi SurfaceSystem), poi la placca si spezza.
+const HEAT_LIMIT_K: float = 480.0
+const HEAT_RANGE_K: float = 100.0
 ## Stress mareale = TIDAL_K · massa stella / perielio³.
 const TIDAL_K: float = 0.02
 const CORRUPTION_STRESS: float = 1.2

@@ -10,6 +10,11 @@ const ACTION_NAMES: Array[String] = ["Osserva", "Tollera", "Contiene", "Miete"]
 const REAP_EXCESS: float = 1.6
 const REAP_TARGETS: int = 3
 
+## Interruttore generale. Il Razziatore è in pausa per decisione di design (2026-12-18):
+## colpiva senza una logica leggibile. Finché è falso non osserva, non colpisce, non pianta ibridi
+## e non impara, né nel sistema né nella galassia. Il codice resta per quando verrà ridefinito.
+static var enabled: bool = false
+
 var memory: RaiderMemory
 var last_action: Action = Action.OBSERVE
 ## Frase leggibile sull'ultimo ragionamento, per l'HUD.
@@ -28,6 +33,9 @@ func _init(p_memory: RaiderMemory) -> void:
 
 ## Un passo. Restituisce i colpi inferti: array di Vector2i(pianeta, placca).
 func step(planets: Array[PlanetState]) -> Array[Vector2i]:
+	if not enabled:
+		last_excess = 0.0
+		return []
 	var hits: Array[Vector2i] = []
 	_steps_since_eval += 1
 	if _steps_since_eval < int(memory.patience_steps):
@@ -76,6 +84,8 @@ func step(planets: Array[PlanetState]) -> Array[Vector2i]:
 
 ## Fine ciclo: aggiorna la memoria in base a com'è andata. Regole fisse, parametri con limiti.
 func learn(summary: Dictionary) -> void:
+	if not enabled:
+		return
 	var peak: float = summary.get("peak_biomass", 0.0)
 	var survived: bool = summary.get("life_at_collapse", false)
 	var born: int = summary.get("species_born", 0)

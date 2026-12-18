@@ -216,6 +216,7 @@ func _refresh_info() -> void:
 	var s: StarSystemState = g.systems[selected]
 	_title.text = "%s%s" % [s.display_name, " (sei qui)" if selected == Cosmos.view_index else ""]
 	_details.text = _describe(g, s)
+	_raider.visible = RaiderAISystem.enabled
 	_raider.text = "Razziatore: %s" % g.raider_thought
 	var here: bool = selected == Cosmos.view_index
 	_travel_button.disabled = here or not g.can_travel_to(selected)

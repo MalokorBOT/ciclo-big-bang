@@ -119,6 +119,10 @@ func refresh() -> void:
 		mat.set_shader_parameter("integrity", state.integrity[i])
 		mat.set_shader_parameter("heat", heat)
 		mat.set_shader_parameter("corruption", state.corruption[i])
+		mat.set_shader_parameter("water", clampf(state.liquid[i], 0.0, 1.0))
+		mat.set_shader_parameter("ice", clampf(state.ice[i], 0.0, 1.0))
+		mat.set_shader_parameter("lava", state.lava[i])
+		mat.set_shader_parameter("rain", state.rain if state.liquid[i] > 0.02 else 0.0)
 		var open: float = clampf((state.suitability[i] - AbiogenesisSystem.WINDOW_THRESHOLD) / (1.0 - AbiogenesisSystem.WINDOW_THRESHOLD), 0.0, 1.0)
 		mat.set_shader_parameter("window", open)
 		var colony: Colony = state.colonies[i]
@@ -131,6 +135,7 @@ func refresh() -> void:
 	_core_material.set_shader_parameter("heat", clampf(0.35 + hottest, 0.0, 1.0))
 	_atmosphere.visible = state.atmosphere > 0.02
 	_atmosphere_material.set_shader_parameter("density", state.atmosphere)
+	_atmosphere_material.set_shader_parameter("rain", state.rain)
 	_atmosphere_material.set_shader_parameter("heat", clampf((state.mean_temperature_k - 310.0) / 80.0, 0.0, 1.0))
 	# La vita tinge l'aria: da azzurro pallido verso il verde-acqua.
 	var alive: float = clampf(state.total_biomass() / 6.0, 0.0, 1.0)

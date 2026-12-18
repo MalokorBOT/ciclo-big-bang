@@ -7,6 +7,7 @@ uniform float density : hint_range(0.0, 1.0) = 0.5;     // spessore simulato
 uniform vec3 tint : source_color = vec3(0.55, 0.75, 1.0);
 uniform float heat : hint_range(0.0, 1.0) = 0.0;         // foschia arancio quando il pianeta scotta
 uniform float clouds : hint_range(0.0, 1.0) = 1.0;
+uniform float rain : hint_range(0.0, 1.0) = 0.0;         // piogge: nubi più estese e più grigie
 uniform float seed = 0.0;
 uniform vec3 star_direction = vec3(0.0, 0.0, 1.0);       // verso la stella, in spazio mondo
 
@@ -40,10 +41,13 @@ void fragment() {
 	// Fasce di nubi che scorrono lente, più fitte con l'atmosfera densa.
 	vec3 p = local_pos * vec3(3.0, 6.0, 3.0) + vec3(TIME * 0.03 + seed, seed, 0.0);
 	float n = noise(p) * 0.65 + noise(p * 2.6 + 4.0) * 0.35;
-	float cloud = smoothstep(0.78 - 0.3 * density, 0.95 - 0.2 * density, n) * clouds;
+	float cloud = smoothstep(0.78 - 0.3 * density - 0.22 * rain, 0.95 - 0.2 * density - 0.12 * rain, n) * clouds;
 	float lit = clamp(dot(normalize(world_normal), normalize(star_direction)) * 0.6 + 0.5, 0.12, 1.0);
 	vec3 color = mix(tint, vec3(1.0, 0.55, 0.25), heat * 0.8);
 	vec3 cloud_color = mix(vec3(1.0), vec3(1.0, 0.75, 0.55), heat);
+	// Dove piove le nubi sono scure e striate.
+	float storm = smoothstep(0.55, 0.9, noise(p * 0.7 + 9.0)) * rain;
+	cloud_color = mix(cloud_color, vec3(0.5, 0.55, 0.63), storm * 0.8);
 	float fade_edge = smoothstep(0.0, 0.25, facing);     // evita il bordo netto sul profilo
 	float glow = rim * fade_edge * density * 1.5;
 	float veil = cloud * density * 0.75 * (0.4 + 0.6 * facing);

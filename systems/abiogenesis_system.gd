@@ -23,7 +23,7 @@ static func suitability_of(planet: PlanetState, plate: int) -> float:
 	var light: float = smoothstep(0.2, 0.7, planet.mean_flux)
 	var seasons: float = exp(-pow(planet.seasonal_swing_k / SWING_SCALE_K, 2.0))
 	var clean: float = 1.0 - planet.corruption[plate]
-	return thermal * light * seasons * planet.integrity[plate] * clean
+	return thermal * light * seasons * planet.integrity[plate] * clean * SurfaceSystem.wetness(planet, plate)
 
 
 ## Probabilità di scintilla in un passo per un'idoneità data.

@@ -31,7 +31,7 @@ var visited: bool = false
 ## Dopo una conquista il sistema non può essere attaccato fino a questo passo.
 var truce_until: int = 0
 ## Spostamenti d'orbita lasciati dal giocatore (UA), uno per pianeta.
-var axis_offsets: PackedFloat32Array = PackedFloat32Array([0.0, 0.0])
+var axis_offsets: PackedFloat32Array = PackedFloat32Array()
 
 
 func has_life() -> bool:

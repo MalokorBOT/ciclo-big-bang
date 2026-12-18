@@ -169,7 +169,8 @@ func _leave_focus() -> void:
 	if sim == null or view_index < 0:
 		return
 	var state: StarSystemState = galaxy.systems[view_index]
-	for i: int in mini(sim.planets.size(), state.axis_offsets.size()):
+	state.axis_offsets.resize(sim.planets.size())
+	for i: int in sim.planets.size():
 		state.axis_offsets[i] = sim.planets[i].axis_offset_au
 	_banked_score += sim.score
 	_last_system_summary = sim.summary()

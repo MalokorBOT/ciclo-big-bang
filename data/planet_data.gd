@@ -27,3 +27,15 @@ extends Resource
 
 ## Spessore dell'atmosfera all'inizio del ciclo, 0..1. Con 0,5 l'effetto serra vale `greenhouse_k`.
 @export_range(0.0, 1.0, 0.01) var atmosphere_start: float = 0.5
+
+@export_group("Superficie")
+## Acqua totale all'inizio del ciclo, 0..1 (0,5 = oceani che coprono i bacini).
+@export_range(0.0, 1.0, 0.01) var water_start: float = 0.5
+## Attività vulcanica, 0..1.
+@export_range(0.0, 1.0, 0.01) var volcanism: float = 0.4
+
+@export_group("Aspetto dell'orbita (non cambia il clima)")
+## Direzione del perielio all'inizio del ciclo (gradi) e durata di un giro completo dell'ellisse.
+@export var periapsis_deg: float = 0.0
+@export var precession_period_years: float = 250000.0
+@export var inclination_deg: float = 0.0

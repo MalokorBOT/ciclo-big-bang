@@ -28,6 +28,7 @@ const TESTS: Array[String] = [
 	"test_galaxy_raider_learns_hybrids",
 	"test_galaxy_system_data",
 	"test_plate_model_matches_topology",
+	"test_surface_water_ice_lava",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -39,6 +40,8 @@ var failed: int = 0
 
 
 func _initialize() -> void:
+	# Nel gioco il Razziatore è in pausa; i test lo accendono per continuare a coprire il suo codice.
+	RaiderAISystem.enabled = true
 	for t: String in TESTS:
 		if call(t) != true:  # un errore a runtime interrompe il test e restituisce false
 			failed += 1
@@ -437,7 +440,17 @@ func test_galaxy_system_data() -> bool:
 	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
 	var data: SystemData = g.build_system_data(2)
 	var again: SystemData = g.build_system_data(2)
-	check(data.planets.size() == 2 and is_equal_approx(data.planets[1].semi_major_axis_au, again.planets[1].semi_major_axis_au), "sistemi: i dati di un sistema si ricostruiscono identici dal seme")
+	var last: int = data.planets.size() - 1
+	check(data.planets.size() >= 1 and data.planets.size() == again.planets.size()
+		and is_equal_approx(data.planets[last].semi_major_axis_au, again.planets[last].semi_major_axis_au), "sistemi: i dati di un sistema si ricostruiscono identici dal seme")
+	var sizes: Dictionary[int, int] = {}
+	var ordered: bool = true
+	for i: int in g.systems.size():
+		var d: SystemData = g.build_system_data(i)
+		sizes[d.planets.size()] = sizes.get(d.planets.size(), 0) + 1
+		for k: int in range(1, d.planets.size()):
+			ordered = ordered and d.planets[k].semi_major_axis_au > d.planets[k - 1].semi_major_axis_au * 1.3
+	check(sizes.size() >= 3 and ordered, "sistemi: il numero di pianeti varia da sistema a sistema e le orbite non si toccano %s" % str(sizes))
 	var sim := SolarSystemSim.new(data, g.systems[2].seed_value, 0, RaiderMemory.new())
 	sim.natural_abiogenesis = false
 	for i: int in 1500:
@@ -465,4 +478,44 @@ func test_plate_model_matches_topology() -> bool:
 			max_radius = maxf(max_radius, point.length())
 	check(aligned == PlateTopology.PLATE_COUNT, "placche: ogni mesh sta sulla faccia giusta dell'icosaedro (%d/20)" % aligned)
 	check(max_radius > 0.99 and max_radius < 1.08, "placche: il raggio esterno resta vicino a 1 (massimo %.3f)" % max_radius)
+	return true
+
+
+func test_surface_water_ice_lava() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var rng: RandomNumberGenerator = SimRandom.make(5, "test")
+	var planet := PlanetState.new(data.planets[1])
+	planet.integrity.fill(1.0)
+	planet.water = 0.6
+	planet.temperature_k.fill(290.0)
+	planet.mean_temperature_k = 290.0
+	SurfaceSystem.update(planet, rng, 0.0)
+	check(planet.ocean > 0.5 and planet.ice_cover < 0.01 and planet.rain > 0.3, "superficie: a 290 K l'acqua è liquida e piove (mari %.2f, pioggia %.2f)" % [planet.ocean, planet.rain])
+	var wet: float = AbiogenesisSystem.suitability_of(planet, 0)
+	planet.temperature_k.fill(240.0)
+	planet.mean_temperature_k = 240.0
+	SurfaceSystem.update(planet, rng, 0.0)
+	check(planet.ice_cover > 0.5 and planet.ocean < 0.01 and planet.rain < 0.01, "superficie: a 240 K tutto ghiaccia e non piove")
+	planet.temperature_k.fill(290.0)
+	planet.mean_temperature_k = 290.0
+	planet.water = 0.0
+	SurfaceSystem.update(planet, rng, 0.0)
+	check(AbiogenesisSystem.suitability_of(planet, 0) < wet * 0.3, "superficie: senz'acqua la vita è molto meno probabile")
+	planet.water = 0.6
+	planet.atmosphere = 0.02
+	SurfaceSystem.update(planet, rng, 0.0)
+	check(planet.ocean < 0.01, "superficie: senza atmosfera l'acqua non resta liquida")
+	planet.atmosphere = 0.5
+	planet.temperature_k.fill(700.0)
+	planet.mean_temperature_k = 700.0
+	var before: float = planet.water
+	for i: int in 200:
+		SurfaceSystem.update(planet, rng, 0.0)
+	check(planet.lava_cover() > 0.9 and planet.water < before, "superficie: a 700 K la roccia fonde e l'acqua evapora via (lava %.2f)" % planet.lava_cover())
+	check(SurfaceSystem.world_type(planet) == "Mondo di lava", "superficie: il tipo di mondo segue lo stato (%s)" % SurfaceSystem.world_type(planet))
+	planet.temperature_k.fill(290.0)
+	var eruptions: int = 0
+	for i: int in 3000:
+		eruptions += SurfaceSystem.update(planet, rng, 1.0).size()
+	check(eruptions > 0, "superficie: i vulcani eruttano ogni tanto (%d in 300.000 anni)" % eruptions)
 	return true

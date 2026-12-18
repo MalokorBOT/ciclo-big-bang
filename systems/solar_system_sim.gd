@@ -10,6 +10,7 @@ signal life_extinct(planet: int)
 signal raider_struck(planet: int, plate: int)
 signal orbit_nudged(planet: int)
 signal planet_purified(planet: int)
+signal erupted(planet: int, plate: int)
 signal cycle_ended(summary: Dictionary)
 
 enum Phase { FORMATION, STABLE, COLLAPSE, ENDED }
@@ -53,6 +54,7 @@ const PURIFY_KEEP: float = 0.0
 const SHIELD_STEPS: int = 600
 
 var _rng_life: RandomNumberGenerator
+var _rng_surface: RandomNumberGenerator
 var _ended: bool = false
 
 
@@ -61,6 +63,7 @@ func _init(p_data: SystemData, universe_seed: int, p_cycle_index: int, memory: R
 	cycle_index = p_cycle_index
 	raider = RaiderAISystem.new(memory)
 	_rng_life = SimRandom.make(universe_seed, "vita/%d" % cycle_index)
+	_rng_surface = SimRandom.make(universe_seed, "superficie/%d" % cycle_index)
 	for pd: PlanetData in data.planets:
 		planets.append(PlanetState.new(pd))
 	_update_star()
@@ -111,6 +114,9 @@ func step() -> void:
 		for plate: int in PlateStressSystem.update(p, data.star.mass_solar, forming):
 			plates_lost += 1
 			plate_detached.emit(pi, plate)
+		for plate: int in SurfaceSystem.update(p, _rng_surface, 1.0 - 0.7 * u):
+			if not forming:
+				erupted.emit(pi, plate)
 		if not forming:
 			var born: int = AbiogenesisSystem.update(p, _rng_life, natural_abiogenesis)
 			if born >= 0:

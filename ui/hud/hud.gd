@@ -30,6 +30,7 @@ var _score_label: Label
 var _purify_button: Button
 var _hint_label: Label
 var _air_label: Label
+var _surface_label: Label
 var _raider_label: Label
 var _raider_bar: ProgressBar
 var _toast: Label
@@ -96,6 +97,8 @@ func _build_top() -> void:
 	_raider_label.modulate = Color("d9a3ff")
 	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_raider_bar = _bar(box, Color("a64dff"))
+	_raider_label.visible = RaiderAISystem.enabled
+	_raider_bar.visible = RaiderAISystem.enabled
 	_toast = _label(box, 22)
 	_toast.modulate = Color("fff2b0")
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -137,6 +140,9 @@ func _build_bottom() -> void:
 	_planet_title = _label(col, 20)
 	_planet_climate = _label(col, 16)
 	_air_label = _label(col, 16)
+	_surface_label = _label(col, 16)
+	_surface_label.modulate = Color("9fd8ff")
+	_surface_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label = _label(col, 16)
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_window_label = _label(col, 16)
@@ -148,6 +154,7 @@ func _build_bottom() -> void:
 	_closer_button = _button(row, "Avvicina", func() -> void: nudge_requested.emit(-1.0))
 	_farther_button = _button(row, "Allontana", func() -> void: nudge_requested.emit(1.0))
 	_purify_button = _button(row, "Proteggi", func() -> void: purify_requested.emit())
+	_purify_button.visible = RaiderAISystem.enabled
 	_energy_label = _label(row, 16)
 	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -230,8 +237,11 @@ func set_planets(names: PackedStringArray) -> void:
 		child.queue_free()
 	_map_button = _button(_focus_row, "Galassia", func() -> void: set_map_open(true))
 	_button(_focus_row, "Sistema", func() -> void: focus_requested.emit(-1))
+	# Con tanti pianeti i pulsanti mostrano solo il numero romano (l'ultima parola del nome).
 	for i: int in names.size():
-		_button(_focus_row, names[i], focus_requested.emit.bind(i))
+		var short: String = names[i].get_slice(" ", names[i].get_slice_count(" ") - 1) if names.size() > 2 else names[i]
+		var b: Button = _button(_focus_row, short, focus_requested.emit.bind(i))
+		b.custom_minimum_size.x = 44.0
 	_button(_focus_row, " ? ", open_intro)
 
 
@@ -288,7 +298,17 @@ func refresh() -> void:
 	if selected_planet < 0 or selected_planet >= sim.planets.size():
 		return
 	var p: PlanetState = sim.planets[selected_planet]
-	_planet_title.text = "%s · %.2f UA · eccentricità %.2f" % [p.data.display_name, p.semi_major_axis_au, p.eccentricity]
+	_planet_title.text = "%s · %s · %.2f UA · ecc. %.2f" % [
+		p.data.display_name, SurfaceSystem.world_type(p), p.semi_major_axis_au, p.eccentricity]
+	var parts: PackedStringArray = []
+	if p.water < 0.03:
+		parts.append("Acqua: quasi nessuna")
+	else:
+		parts.append("Acqua: mari %d%% · ghiacci %d%%" % [roundi(p.ocean * 100.0), roundi(p.ice_cover * 100.0)])
+		parts.append("piogge %s" % _rain_name(p.rain))
+	var lava: int = roundi(p.lava_cover() * 100.0)
+	parts.append("lava %d%%" % lava if lava > 0 else "niente lava")
+	_surface_label.text = " · ".join(parts)
 	_planet_climate.text = "Temperatura media %d K (%d °C) · placche %d/20" % [
 		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
 	_air_label.text = "Atmosfera: %s (%d%%) · effetto serra +%d K" % [
@@ -315,6 +335,16 @@ func refresh() -> void:
 	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
 
 
+func _rain_name(rain: float) -> String:
+	if rain < 0.05:
+		return "assenti"
+	if rain < 0.35:
+		return "rare"
+	if rain < 0.7:
+		return "regolari"
+	return "torrenziali"
+
+
 func _air_name(atmosphere: float) -> String:
 	if atmosphere < 0.08:
 		return "quasi assente"
@@ -332,15 +362,25 @@ func _climate_hint(sim: SolarSystemSim, planet: int) -> String:
 		return "Pianeta distrutto."
 	if sim.max_corruption(planet) >= 0.25:
 		return "Il Razziatore lo sta corrodendo: Proteggi."
+	if p.lava_cover() > 0.4:
+		return "Superficie fusa: la vita qui non regge finché la lava non si raffredda."
 	if p.shield_steps > 0:
 		return "Protetto dal Razziatore ancora per %s." % TimeControls.format_years(p.shield_steps * SimClock.STEP_YEARS)
 	var diff: float = p.mean_temperature_k - AbiogenesisSystem.IDEAL_TEMPERATURE_K
 	if diff < -10.0:
+		if diff < -45.0:
+			return "Mondo gelido (%d K sotto l'ideale): troppo lontano perché tu possa scaldarlo." % roundi(-diff)
 		return "Troppo freddo per la vita (%d K sotto l'ideale): avvicina l'orbita." % roundi(-diff)
 	if diff > 10.0:
+		if diff > 45.0:
+			return "Mondo rovente (%d K sopra l'ideale): troppo vicino perché tu possa raffreddarlo." % roundi(diff)
 		return "Troppo caldo per la vita (%d K sopra l'ideale): allontana l'orbita." % roundi(diff)
+	if not p.life_alive and p.atmosphere < SurfaceSystem.MIN_ATMOSPHERE:
+		return "Temperatura giusta ma senz'aria: l'acqua non resta liquida. Aspetta i vulcani."
+	if not p.life_alive and p.ocean < 0.05:
+		return "Temperatura giusta ma quasi senz'acqua: la vita qui è molto improbabile."
 	if not p.life_alive:
-		return "Clima giusto: la vita può nascere, ma è questione di caso."
+		return "Clima giusto e acqua liquida: la vita può nascere, ma è questione di caso."
 	return "Clima giusto: la vita cresce. La stella intanto si scalda."
 
 
@@ -361,6 +401,9 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		"Specie nate: %d · sistemi vivi al massimo: %d" % [summary.get("species_born", 0), summary.get("peak_living", 0)],
 		"Regione più grande: %d sistemi · rotte di scambio: %d" % [summary.get("peak_region", 0), summary.get("trades", 0)],
 		"Guerre: %d · conquiste: %d · ibridi: %d" % [summary.get("wars", 0), summary.get("conquests", 0), summary.get("hybrids", 0)],
+	]
+	if RaiderAISystem.enabled:
+		lines.append_array(PackedStringArray([
 		"",
 		"Il Razziatore ricorda (prima > dopo):",
 		"  sistemi vivi tollerati %.1f > %.1f" % [before.get("tolerance_systems", 0.0), after.get("tolerance_systems", 0.0)],
@@ -368,8 +411,8 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		"  biomassa tollerata %.2f > %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
 		"  aggressività %.2f > %.2f" % [before.get("aggression", 0.0), after.get("aggression", 0.0)],
 		"  conoscenza degli ibridi %.1f > %.1f" % [before.get("hybrid_knowledge", 0.0), after.get("hybrid_knowledge", 0.0)],
-	]
-	if float(before.get("hybrid_knowledge", 0.0)) < 1.0 and float(after.get("hybrid_knowledge", 0.0)) >= 1.0:
+		]))
+	if RaiderAISystem.enabled and float(before.get("hybrid_knowledge", 0.0)) < 1.0 and float(after.get("hybrid_knowledge", 0.0)) >= 1.0:
 		lines.append("Dal prossimo ciclo creerà ibridi di studio.")
 	_summary_label.text = "\n".join(lines)
 	_summary_panel.visible = true
@@ -410,11 +453,12 @@ func _build_intro() -> void:
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.text = "\n".join(PackedStringArray([
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
-		"1. Tocca un pianeta. Avvicina o allontana l'orbita finché la finestra di vita si apre.",
-		"2. Se nasce una specie resti vincolato al suo sistema finché vive. Proteggila dal Razziatore.",
+		"1. Ogni sistema ha da 1 a 5 pianeti, ognuno con il suo clima: mari, ghiacci, piogge, lava.",
+		"   Tocca un pianeta e avvicina o allontana l'orbita: la vita nasce dove l'acqua resta liquida.",
+		"2. Se nasce una specie resti vincolato al suo sistema finché vive.",
 		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",
 		"4. Finché un sistema è sterile sei libero: dalla Galassia puoi viaggiare altrove.",
-		"Il Razziatore ricorda ogni ciclo. Il prossimo sarà più difficile.",
+		"Il ciclo finisce quando tutte le stelle sono collassate. Poi: nuovo Big Bang.",
 	]))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -423,7 +467,7 @@ func _build_intro() -> void:
 	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(row, "Azzera memoria", func() -> void:
 		reset_requested.emit()
-		toast("Memoria del Razziatore ed eredità azzerate.", 4.0))
+		toast("Eredità e memoria azzerate.", 4.0))
 	open_intro()
 
 

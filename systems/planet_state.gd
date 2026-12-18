@@ -28,6 +28,18 @@ var detached: PackedByteArray = PackedByteArray()
 ## Calore aggiunto dalle colonie (emissione), in kelvin.
 var life_heat_k: PackedFloat32Array = PackedFloat32Array()
 var colonies: Array[Colony] = []
+## Superficie (vedi SurfaceSystem): acqua liquida, ghiaccio e lava su ogni placca, 0..1.
+var liquid: PackedFloat32Array = PackedFloat32Array()
+var ice: PackedFloat32Array = PackedFloat32Array()
+var lava: PackedFloat32Array = PackedFloat32Array()
+
+# --- Superficie, valori dell'intero pianeta ---
+## Acqua totale del pianeta, 0..1.
+var water: float = 0.5
+## Medie sulle placche: oceani, ghiacci. Pioggia 0..1.
+var ocean: float = 0.0
+var ice_cover: float = 0.0
+var rain: float = 0.0
 
 # --- Storia della vita su questo pianeta ---
 ## Spessore dell'atmosfera, 0..1 (vedi AtmosphereSystem).
@@ -47,6 +59,13 @@ func _init(p_data: PlanetData) -> void:
 	detached.resize(PLATES)
 	life_heat_k.resize(PLATES)
 	colonies.resize(PLATES)
+	liquid.resize(PLATES)
+	ice.resize(PLATES)
+	lava.resize(PLATES)
+	liquid.fill(0.0)
+	ice.fill(0.0)
+	lava.fill(0.0)
+	water = data.water_start
 	integrity.fill(0.3)
 	atmosphere = data.atmosphere_start
 	semi_major_axis_au = data.semi_major_axis_au
@@ -57,6 +76,17 @@ func _init(p_data: PlanetData) -> void:
 ## Effetto serra attuale in kelvin, in base allo spessore dell'atmosfera.
 func greenhouse_now_k() -> float:
 	return data.greenhouse_k * AtmosphereSystem.greenhouse_factor(atmosphere)
+
+
+## Frazione della superficie coperta di lava, 0..1.
+func lava_cover() -> float:
+	var total: float = 0.0
+	var count: int = 0
+	for i: int in PLATES:
+		if detached[i] == 0:
+			total += lava[i]
+			count += 1
+	return total / count if count > 0 else 0.0
 
 
 func total_biomass() -> float:

@@ -120,6 +120,11 @@ func _on_system_entered(_system: int) -> void:
 		if sim.phase != SolarSystemSim.Phase.COLLAPSE:
 			_hud.toast("Una placca di %s si è staccata." % sim.planets[planet].data.display_name))
 	sim.phase_changed.connect(_on_phase_changed)
+	sim.erupted.connect(func(planet: int, _plate: int) -> void:
+		if Cosmos.is_quiet():
+			return
+		_sfx.play(&"plate_break")
+		_hud.toast("Eruzione su %s: lava, gas e acqua in superficie." % sim.planets[planet].data.display_name, 3.0))
 
 	_hud.set_planets(names)
 	_focus(-1)
@@ -172,7 +177,7 @@ func _update_positions() -> void:
 		var p: PlanetState = sim.planets[i]
 		var period: float = OrbitMath.period_years(p.semi_major_axis_au, sim.data.star.mass_solar)
 		var anomaly: float = OrbitMath.mean_anomaly(visual_years, period, p.data.phase_at_epoch)
-		_planet_views[i].position = _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, anomaly))
+		_planet_views[i].position = _orbit_basis(p) * _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, anomaly))
 
 
 func _refresh() -> void:
@@ -188,8 +193,9 @@ func _draw_orbit(index: int, p: PlanetState) -> void:
 	var mesh := _orbit_meshes[index].mesh as ImmediateMesh
 	mesh.clear_surfaces()
 	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	var basis: Basis = _orbit_basis(p)
 	for k: int in ORBIT_SEGMENTS + 1:
-		mesh.surface_add_vertex(_to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
+		mesh.surface_add_vertex(basis * _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
 	mesh.surface_end()
 	# Il colore dell'orbita dice lo stato del pianeta anche da lontano.
 	var color := Color(0.4, 0.48, 0.62)
@@ -202,6 +208,13 @@ func _draw_orbit(index: int, p: PlanetState) -> void:
 	elif p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD:
 		color = Color(0.3, 0.85, 0.8)
 	(_orbit_meshes[index].material_override as StandardMaterial3D).albedo_color = color
+
+
+## Orientamento dell'ellisse nello spazio: il perielio gira lentamente (precessione) e il piano è un po' inclinato.
+## È solo aspetto: il clima dipende da distanza media ed eccentricità, non dalla direzione dell'ellisse.
+func _orbit_basis(p: PlanetState) -> Basis:
+	var turn: float = deg_to_rad(p.data.periapsis_deg) + TAU * Cosmos.sim.time_years() / p.data.precession_period_years
+	return Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, deg_to_rad(p.data.inclination_deg))
 
 
 ## Posizione sullo schermo di un punto del piano orbitale (UA), con le distanze compresse.
@@ -219,7 +232,11 @@ func _focus(planet: int) -> void:
 	_selected = planet
 	_hud.select(planet)
 	if planet < 0 or planet >= _planet_views.size():
-		_rig.focus_on(_star, SYSTEM_VIEW_DISTANCE)
+		# La vista d'insieme si allarga quanto serve per l'orbita più esterna.
+		var widest: float = 0.0
+		for p: PlanetState in Cosmos.sim.planets:
+			widest = maxf(widest, _to_display(Vector2(OrbitMath.apoapsis_au(p.semi_major_axis_au, p.eccentricity), 0.0)).length())
+		_rig.focus_on(_star, clampf(widest * 1.9, SYSTEM_VIEW_DISTANCE, 60.0))
 	else:
 		_rig.focus_on(_planet_views[planet], PLANET_VIEW_DISTANCE, PLANET_LIFT)
 
