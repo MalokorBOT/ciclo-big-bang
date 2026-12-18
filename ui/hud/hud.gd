@@ -538,7 +538,10 @@ func refresh() -> void:
 	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
 	if Cosmos.card_match != null:
 		# Nella partita conta una cosa sola: la vita lasciata dalla tua stirpe, misurata come per i rivali.
-		_score_label.text = "La tua eredità: %s · cicli vinti: %d" % [_thousands(roundi(Cosmos.card_match.score_of(0))), int(Cosmos.legacy.get("cycles_won", 0))]
+		_score_label.text = "Vita lasciata dalla tua stirpe: %s" % _thousands(roundi(Cosmos.card_match.score_of(0)))
+	# Nella partita in alto resta solo quello che serve: dove sei, quanta vita hai lasciato, la classifica.
+	_star_label.visible = Cosmos.card_match == null
+	_galaxy_label.visible = Cosmos.card_match == null
 	var state: String = "libero di viaggiare"
 	if Cosmos.is_universal():
 		state = "universo condiviso, solo osservazione"
@@ -561,7 +564,7 @@ func refresh() -> void:
 	var places: PackedStringArray = []
 	for k: int in rows.size():
 		places.append("%d° %s %s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"]))])
-	_rank_label.text = "Stirpi: " + " · ".join(places)
+	_rank_label.text = ("Classifica: " if Cosmos.card_match != null else "Stirpi: ") + " · ".join(places)
 	if not rows.is_empty():
 		_rank_label.modulate = Color("ffe9a8") if rows[0]["id"] == 0 else Color("d6dcf0")
 	var ship_ready: bool = not g.gardeners.is_empty() and not g.ship_targets(0).is_empty()
@@ -662,6 +665,9 @@ func refresh() -> void:
 	_origin_label.visible = _details_open and _origin_label.text != ""
 	for node: Control in [_planet_climate, _air_label, _surface_label]:
 		node.visible = _details_open
+	# Nella partita si agisce con le carte: i pulsanti d'intervento restano solo fuori dalla partita.
+	_action_row.visible = Cosmos.card_match == null
+	_pip_box.visible = Cosmos.card_match == null and _surface_title == ""
 	var charges: int = floori(sim.gardener_energy)
 	for k: int in _pips.size():
 		_pips[k].add_theme_stylebox_override("panel", UiTheme.box(UiTheme.GOLD if k < charges else Color(1, 1, 1, 0.14), 7))

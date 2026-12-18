@@ -49,6 +49,16 @@ const IMPRINTS: Array[Array] = [
 	[&"mimetismo", "Mimetismo", "La tua firma cresce un quinto in meno."],
 ]
 
+## Che cosa fa la carta, in poche parole: è quello che si legge sulla carta stessa.
+const SHORT: Dictionary[StringName, String] = {
+	&"raccolto": "Raccogli risorse", &"seme": "Accendi la vita", &"pressione": "Cresci più in fretta",
+	&"nicchia": "Più popolazione", &"adattamento": "Resisti agli eventi", &"scudo": "Proteggi i tuoi mondi",
+	&"sonda": "Studia l'IA", &"studio": "Più sviluppo", &"silenzio": "Nasconditi all'IA",
+	&"rotta": "Manda una nave", &"porto": "Scambia risorse", &"sabotaggio": "Colpisci chi è primo",
+	&"deviazione": "Ferma la Potatura", &"arca": "Salva la tua eredità", &"fornace": "Tante risorse, tanto rumore",
+	&"cicatrice_fuga": "Nave gratis", &"cicatrice_furia": "Colpo durissimo", &"cicatrice_memoria": "Risorse in regalo",
+}
+
 const START_DECK: Array[StringName] = [&"raccolto", &"raccolto", &"raccolto", &"seme", &"seme", &"pressione", &"scudo", &"sonda", &"studio", &"rotta"]
 ## Bottino di fine Atto: da qui si pescano le tre carte tra cui scegliere.
 const LOOT: Array[Array] = [
@@ -85,6 +95,10 @@ static func card(id: StringName) -> CardData:
 static func all_cards() -> Array[CardData]:
 	card(&"raccolto")
 	return _cards.values()
+
+
+static func short(id: StringName) -> String:
+	return SHORT.get(id, "")
 
 
 static func event_title(id: StringName) -> String:

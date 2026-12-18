@@ -48,6 +48,9 @@ var card_match: MatchSim
 var autoplay: bool = true
 ## Vero mentre l'Epoca si svolge: la galassia avanza fino alla fine dell'Epoca.
 var epoch_running: bool = false
+## Che cosa è successo al giocatore nell'Epoca appena chiusa, in frasi semplici (vuoto prima della prima).
+var epoch_report: PackedStringArray = []
+var _before: Dictionary = {}
 ## Secondi reali che dura lo svolgersi di un'Epoca (le più lunghe; le corte durano meno, mai sotto 4 secondi).
 const EPOCH_STEPS_PER_SECOND_MAX: float = 240.0
 const EPOCH_STEPS_PER_SECOND_MIN: float = 150.0
@@ -208,6 +211,7 @@ func take_loot(index: int) -> String:
 
 func _try_resolve() -> void:
 	if card_match.all_chosen():
+		_before = _snapshot()
 		card_match.resolve()
 		epoch_running = true
 
@@ -215,6 +219,7 @@ func _try_resolve() -> void:
 func _close_epoch() -> void:
 	epoch_running = false
 	card_match.close_epoch()
+	epoch_report = _make_report()
 	if card_match.ended:
 		match_changed.emit()
 		return
@@ -224,6 +229,50 @@ func _close_epoch() -> void:
 		match_changed.emit()
 	else:
 		_begin_epoch()
+
+
+## Lo stato del giocatore in questo momento: serve a dire che cosa è cambiato dopo l'Epoca.
+func _snapshot() -> Dictionary:
+	var sp: SpeciesState = galaxy.lineage_of(0)
+	var worlds: Array[StarSystemState] = card_match.worlds_of(0)
+	var population: float = 0.0
+	for s: StarSystemState in worlds:
+		population += s.population
+	var place: int = 1
+	for row: Dictionary in ranking():
+		if row["id"] == 0:
+			break
+		place += 1
+	return {"species": sp.display_name if sp != null else "", "worlds": worlds.size(), "population": population,
+		"score": card_match.score_of(0), "place": place}
+
+
+func _make_report() -> PackedStringArray:
+	var now: Dictionary = _snapshot()
+	var seat: MatchSeat = card_match.seats[0]
+	var lines: PackedStringArray = []
+	lines.append("Hai giocato %s." % CardCatalog.card(seat.last_played).title if seat.last_played != &"" else "Hai passato.")
+	var had: String = _before.get("species", "")
+	var has: String = now["species"]
+	if had == "" and has != "":
+		lines.append("È nata la tua stirpe: i %s." % has)
+	elif had != "" and has == "":
+		lines.append("La tua stirpe, i %s, si è estinta. Cura un altro mondo." % had)
+	elif has == "":
+		lines.append("Nel tuo sistema la vita non è ancora nata.")
+	else:
+		var before_worlds: int = _before.get("worlds", 0)
+		if now["worlds"] != before_worlds:
+			lines.append("I %s vivono su %d mondi (prima %d)." % [has, now["worlds"], before_worlds])
+		var change: int = roundi((float(now["population"]) - float(_before.get("population", 0.0))) * 100.0)
+		if change != 0:
+			lines.append("Popolazione %s%d%%." % ["+" if change > 0 else "", change])
+	lines.append("Vita lasciata: +%d. Sei %d° su %d." % [roundi(float(now["score"]) - float(_before.get("score", 0.0))), now["place"], galaxy.gardeners.size()])
+	if seat.pruned and card_match.pruned_gardener == 0 and card_match.alert == MatchSim.Alert.PRUNE:
+		lines.append("L'IA ti ha potato: crescevi troppo in fretta.")
+	elif seat.quarantined:
+		lines.append("L'IA ti tiene d'occhio: per un'Epoca niente navi.")
+	return lines
 
 
 ## Quanti passi al secondo scorrono mentre un'Epoca si svolge.
@@ -388,6 +437,7 @@ func _start_cycle() -> void:
 	view_index = -1
 	card_match = null
 	epoch_running = false
+	epoch_report = []
 	big_bang.emit(cycle_index)
 	_enter(_home_system())
 	if not is_universal():
