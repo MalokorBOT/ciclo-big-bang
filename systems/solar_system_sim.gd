@@ -1,7 +1,7 @@
 class_name SolarSystemSim
 extends RefCounted
 ## Un sistema solare per un ciclo cosmico. Matematica pura: gira in headless.
-## Ordine di ogni passo: stella -> clima -> stress placche -> finestra di vita -> genoma -> AI.
+## Ordine di ogni passo: stella -> clima -> stress placche -> finestra di vita -> genoma -> atmosfera -> AI.
 
 signal phase_changed(phase: Phase)
 signal plate_detached(planet: int, plate: int)
@@ -120,6 +120,7 @@ func step() -> void:
 					species_born += 1
 					life_born.emit(pi, born)
 			GenomeSystem.update(p, _rng_life)
+			AtmosphereSystem.update(p)
 			if p.life_alive and p.colonized_plates() == 0:
 				p.life_alive = false
 				extinctions += 1
@@ -127,6 +128,8 @@ func step() -> void:
 
 	if phase == Phase.STABLE or phase == Phase.COLLAPSE:
 		for hit: Vector2i in raider.step(planets):
+			if planets[hit.x].shield_steps == 0:
+				AtmosphereSystem.strike(planets[hit.x])
 			raider_struck.emit(hit.x, hit.y)
 
 	var biomass_now: float = total_biomass()

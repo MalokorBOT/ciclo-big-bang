@@ -30,6 +30,8 @@ var life_heat_k: PackedFloat32Array = PackedFloat32Array()
 var colonies: Array[Colony] = []
 
 # --- Storia della vita su questo pianeta ---
+## Spessore dell'atmosfera, 0..1 (vedi AtmosphereSystem).
+var atmosphere: float = 0.5
 ## Passi di protezione rimasti: finché è > 0 i colpi del Razziatore vengono respinti.
 var shield_steps: int = 0
 var life_ever_born: bool = false
@@ -46,9 +48,15 @@ func _init(p_data: PlanetData) -> void:
 	life_heat_k.resize(PLATES)
 	colonies.resize(PLATES)
 	integrity.fill(0.3)
+	atmosphere = data.atmosphere_start
 	semi_major_axis_au = data.semi_major_axis_au
 	eccentricity = data.eccentricity
 	obliquity_rad = deg_to_rad(data.obliquity_deg)
+
+
+## Effetto serra attuale in kelvin, in base allo spessore dell'atmosfera.
+func greenhouse_now_k() -> float:
+	return data.greenhouse_k * AtmosphereSystem.greenhouse_factor(atmosphere)
 
 
 func total_biomass() -> float:

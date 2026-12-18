@@ -8,10 +8,12 @@ extends Node3D
 ##   ├── Spin (Node3D)            rotazione del pianeta
 ##   │   ├── Core (MeshInstance3D)   nucleo incandescente
 ##   │   └── Plate_00..19 (MeshInstance3D)
+##   ├── Atmosphere (MeshInstance3D) guscio trasparente, non ruota con il pianeta
 ##   └── Debris (Node3D)          placche staccate che si allontanano
 
 const PLATE_SHADER: Shader = preload("res://shaders/plate.gdshader")
 const CORE_SHADER: Shader = preload("res://shaders/core.gdshader")
+const ATMOSPHERE_SHADER: Shader = preload("res://shaders/atmosphere.gdshader")
 const DEBRIS_LIFETIME: float = 7.0
 const SPIN_SPEED: float = 0.15
 
@@ -22,6 +24,8 @@ var _debris_root: Node3D
 var _plates: Array[MeshInstance3D] = []
 var _materials: Array[ShaderMaterial] = []
 var _core_material: ShaderMaterial
+var _atmosphere: MeshInstance3D
+var _atmosphere_material: ShaderMaterial
 var _was_detached: PackedByteArray = PackedByteArray()
 var _debris: Array[Dictionary] = []
 
@@ -48,6 +52,21 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_core_material.shader = CORE_SHADER
 	core.material_override = _core_material
 	_spin.add_child(core)
+
+	_atmosphere = MeshInstance3D.new()
+	_atmosphere.name = "Atmosphere"
+	var shell := SphereMesh.new()
+	shell.radius = 1.07
+	shell.height = 2.14
+	shell.radial_segments = 32
+	shell.rings = 16
+	_atmosphere.mesh = shell
+	_atmosphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_atmosphere_material = ShaderMaterial.new()
+	_atmosphere_material.shader = ATMOSPHERE_SHADER
+	_atmosphere_material.set_shader_parameter("seed", seed_offset)
+	_atmosphere.material_override = _atmosphere_material
+	add_child(_atmosphere)
 
 	var meshes: Array[ArrayMesh] = PlateMeshBuilder.meshes()
 	for i: int in PlateTopology.PLATE_COUNT:
@@ -110,6 +129,14 @@ func refresh() -> void:
 		else:
 			mat.set_shader_parameter("life_amount", 0.0)
 	_core_material.set_shader_parameter("heat", clampf(0.35 + hottest, 0.0, 1.0))
+	_atmosphere.visible = state.atmosphere > 0.02
+	_atmosphere_material.set_shader_parameter("density", state.atmosphere)
+	_atmosphere_material.set_shader_parameter("heat", clampf((state.mean_temperature_k - 310.0) / 80.0, 0.0, 1.0))
+	# La vita tinge l'aria: da azzurro pallido verso il verde-acqua.
+	var alive: float = clampf(state.total_biomass() / 6.0, 0.0, 1.0)
+	_atmosphere_material.set_shader_parameter("tint", Color(0.55, 0.72, 1.0).lerp(Color(0.5, 1.0, 0.85), alive))
+	if global_position.length() > 0.01:
+		_atmosphere_material.set_shader_parameter("star_direction", -global_position.normalized())
 
 
 ## La placca si stacca: una copia vola via e si rimpicciolisce, l'originale sparisce.

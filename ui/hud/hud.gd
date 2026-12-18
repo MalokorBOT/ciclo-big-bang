@@ -23,6 +23,7 @@ var _cycle_bar: ProgressBar
 var _score_label: Label
 var _purify_button: Button
 var _hint_label: Label
+var _air_label: Label
 var _raider_label: Label
 var _raider_bar: ProgressBar
 var _toast: Label
@@ -113,6 +114,7 @@ func _build_bottom() -> void:
 	pad.add_child(col)
 	_planet_title = _label(col, 20)
 	_planet_climate = _label(col, 16)
+	_air_label = _label(col, 16)
 	_hint_label = _label(col, 16)
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_window_label = _label(col, 16)
@@ -226,6 +228,8 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_planet_title.text = "%s · %.2f UA · eccentricità %.2f" % [p.data.display_name, p.semi_major_axis_au, p.eccentricity]
 	_planet_climate.text = "Temperatura media %d K (%d °C) · placche %d/20" % [
 		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
+	_air_label.text = "Atmosfera: %s (%d%%) · effetto serra +%d K" % [
+		_air_name(p.atmosphere), roundi(p.atmosphere * 100.0), roundi(p.greenhouse_now_k())]
 	_hint_label.text = _climate_hint(sim, selected_planet)
 	var open: bool = p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD
 	_window_label.text = "Finestra di vita: %s" % ("APERTA" if open else "chiusa")
@@ -246,6 +250,16 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_purify_button.disabled = (charges < 1 or (not dirty and not p.life_alive)
 		or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2))
 	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
+
+
+func _air_name(atmosphere: float) -> String:
+	if atmosphere < 0.08:
+		return "quasi assente"
+	if atmosphere < 0.35:
+		return "sottile"
+	if atmosphere < 0.65:
+		return "media"
+	return "densa"
 
 
 ## Una riga che dice al giocatore cosa serve al pianeta adesso.

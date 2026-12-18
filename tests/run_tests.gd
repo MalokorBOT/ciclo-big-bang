@@ -22,6 +22,7 @@ const TESTS: Array[String] = [
 	"test_save_roundtrip",
 	"test_shared_universe_state_depends_only_on_time",
 	"test_shield_blocks_raider_and_score_counts_life",
+	"test_atmosphere",
 ]
 
 const SYSTEM_PATH: String = "res://data/systems/sistema_m1.tres"
@@ -319,4 +320,33 @@ func test_shield_blocks_raider_and_score_counts_life() -> bool:
 	check(hits > 0 and raider.blocked_this_cycle == hits and is_zero_approx(dirty), "protezione: %d colpi del Razziatore respinti, nessuna corruzione" % hits)
 	var run: SolarSystemSim = _run_cycle(7, 0, RaiderMemory.new())
 	check(run.score > 0.0 and int(run.summary()["score"]) == roundi(run.score), "punteggio: un ciclo con vita lascia un'eredità (%d)" % roundi(run.score))
+	return true
+
+
+func test_atmosphere() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var planet := PlanetState.new(data.planets[1])
+	planet.integrity.fill(1.0)
+	planet.mean_temperature_k = 285.0
+	check(is_equal_approx(planet.greenhouse_now_k(), data.planets[1].greenhouse_k), "atmosfera: con lo spessore di partenza la serra vale quella dei dati")
+	for i: int in 2000:
+		AtmosphereSystem.update(planet)
+	check(absf(planet.atmosphere - 0.5) < 0.01, "atmosfera: un pianeta intatto e sterile resta in equilibrio (%.2f)" % planet.atmosphere)
+	for i: int in 6:
+		var colony := Colony.new(Genome.random(SimRandom.make(i, "aria")), 0.9, 1.0)
+		colony.responses[Genome.Response.EMIT] = 0.8
+		planet.colonies[i] = colony
+	for i: int in 2000:
+		AtmosphereSystem.update(planet)
+	var with_life: float = planet.atmosphere
+	check(with_life > 0.6 and planet.greenhouse_now_k() > data.planets[1].greenhouse_k, "atmosfera: la vita che emette la ispessisce (%.2f) e alza la serra" % with_life)
+	for i: int in PlanetState.PLATES:
+		planet.colonies[i] = null
+		planet.detached[i] = 1 if i < 16 else 0
+	for i: int in 6000:
+		AtmosphereSystem.update(planet)
+	check(planet.atmosphere < 0.2, "atmosfera: con 16 placche perse si assottiglia (%.2f)" % planet.atmosphere)
+	var before: float = planet.atmosphere
+	AtmosphereSystem.strike(planet)
+	check(planet.atmosphere < before, "atmosfera: un colpo del Razziatore ne strappa una parte")
 	return true

@@ -24,3 +24,6 @@ extends Resource
 @export var eccentricity_period_years: float = 95000.0
 @export var obliquity_amplitude_deg: float = 6.0
 @export var obliquity_period_years: float = 41000.0
+
+## Spessore dell'atmosfera all'inizio del ciclo, 0..1. Con 0,5 l'effetto serra vale `greenhouse_k`.
+@export_range(0.0, 1.0, 0.01) var atmosphere_start: float = 0.5
