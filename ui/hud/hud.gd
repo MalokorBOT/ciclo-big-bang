@@ -8,6 +8,8 @@ extends CanvasLayer
 signal focus_requested(planet: int)
 ## Il giocatore vuole spostare l'orbita del pianeta selezionato (+1 allontana, -1 avvicina).
 signal nudge_requested(direction: float)
+## Il giocatore vuole ripulire il pianeta selezionato dalla corruzione.
+signal purify_requested
 signal reset_requested
 
 const TIME_CONTROLS: PackedScene = preload("res://ui/time_controls/time_controls.tscn")
@@ -18,6 +20,9 @@ var selected_planet: int = -1
 
 var _cycle_label: Label
 var _cycle_bar: ProgressBar
+var _score_label: Label
+var _purify_button: Button
+var _hint_label: Label
 var _raider_label: Label
 var _raider_bar: ProgressBar
 var _toast: Label
@@ -62,6 +67,8 @@ func _build_top() -> void:
 
 	_cycle_label = _label(box, 22)
 	_cycle_bar = _bar(box, Color("e8c46a"))
+	_score_label = _label(box, 19)
+	_score_label.modulate = Color("9dffc7")
 	_raider_label = _label(box, 17)
 	_raider_label.modulate = Color("d9a3ff")
 	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -105,14 +112,17 @@ func _build_bottom() -> void:
 	pad.add_child(col)
 	_planet_title = _label(col, 20)
 	_planet_climate = _label(col, 16)
+	_hint_label = _label(col, 16)
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_window_label = _label(col, 16)
 	_window_bar = _bar(col, Color("3ad6b0"))
 	_planet_life = _label(col, 16)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
-	_closer_button = _button(row, "Avvicina orbita", func() -> void: nudge_requested.emit(-1.0))
-	_farther_button = _button(row, "Allontana orbita", func() -> void: nudge_requested.emit(1.0))
+	_closer_button = _button(row, "Avvicina", func() -> void: nudge_requested.emit(-1.0))
+	_farther_button = _button(row, "Allontana", func() -> void: nudge_requested.emit(1.0))
+	_purify_button = _button(row, "Proteggi", func() -> void: purify_requested.emit())
 	_energy_label = _label(row, 16)
 	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -205,6 +215,7 @@ func select(planet: int) -> void:
 func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_cycle_label.text = "Ciclo %d · %s · stella %.2f × Sole" % [sim.cycle_index + 1, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
 	_cycle_bar.value = sim.progress()
+	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(sim.score), int(legacy.get("best_score", 0))]
 	var memory: RaiderMemory = sim.raider.memory
 	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [memory.cycles_seen, sim.raider.last_thought]
 	_raider_bar.value = clampf(sim.raider.last_excess, 0.0, 1.0)
@@ -214,6 +225,7 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_planet_title.text = "%s · %.2f UA · eccentricità %.2f" % [p.data.display_name, p.semi_major_axis_au, p.eccentricity]
 	_planet_climate.text = "Temperatura media %d K (%d °C) · placche %d/20" % [
 		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
+	_hint_label.text = _climate_hint(sim, selected_planet)
 	var open: bool = p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD
 	_window_label.text = "Finestra di vita: %s" % ("APERTA" if open else "chiusa")
 	_window_label.modulate = Color("7dffd9") if open else Color(1, 1, 1, 0.75)
@@ -228,6 +240,28 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	_energy_label.text = "Interventi: %d/%d" % [charges, int(SolarSystemSim.GARDENER_ENERGY_MAX)]
 	_closer_button.disabled = charges < 1
 	_farther_button.disabled = charges < 1
+	var dirty: bool = sim.max_corruption(selected_planet) >= 0.05
+	_purify_button.disabled = charges < 1 or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2)
+	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
+
+
+## Una riga che dice al giocatore cosa serve al pianeta adesso.
+func _climate_hint(sim: SolarSystemSim, planet: int) -> String:
+	var p: PlanetState = sim.planets[planet]
+	if p.attached_plates() == 0:
+		return "Pianeta distrutto."
+	if sim.max_corruption(planet) >= 0.25:
+		return "Il Razziatore lo sta corrodendo: Proteggi."
+	if p.shield_steps > 0:
+		return "Protetto dal Razziatore ancora per %s." % TimeControls.format_years(p.shield_steps * SimClock.STEP_YEARS)
+	var diff: float = p.mean_temperature_k - AbiogenesisSystem.IDEAL_TEMPERATURE_K
+	if diff < -10.0:
+		return "Troppo freddo per la vita (%d K sotto l'ideale): avvicina l'orbita." % roundi(-diff)
+	if diff > 10.0:
+		return "Troppo caldo per la vita (%d K sopra l'ideale): allontana l'orbita." % roundi(diff)
+	if not p.life_alive:
+		return "Clima giusto: la vita può nascere, ma è questione di caso."
+	return "Clima giusto: la vita cresce. La stella intanto si scalda."
 
 
 func toast(text: String, seconds: float = 3.5) -> void:
@@ -243,7 +277,7 @@ func play_big_bang() -> void:
 
 func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) -> void:
 	var lines: PackedStringArray = [
-		"Fine del ciclo %d" % (int(summary.get("cycle", 0)) + 1),
+		"Fine del ciclo %d · eredità %d" % [int(summary.get("cycle", 0)) + 1, int(summary.get("score", 0))],
 		"Specie nate: %d · estinzioni: %d" % [summary.get("species_born", 0), summary.get("extinctions", 0)],
 		"Picco di biomassa: %.1f · placche perse: %d" % [summary.get("peak_biomass", 0.0), summary.get("plates_lost", 0)],
 		"",

@@ -17,14 +17,14 @@ extends Node3D
 const VISUAL_YEARS_PER_SIM_YEAR: float = 1.0 / 20000.0
 ## In single player accelerare il tempo accelera le orbite solo un po' (x4 = doppio, x16 = triplo),
 ## altrimenti a x16 i pianeti girerebbero troppo in fretta per guardarli.
-const PLANET_LIFT: float = 0.2
+const PLANET_LIFT: float = 0.24
 ## Compressione delle distanze sullo schermo: raggio = DISPLAY_SCALE · UA^DISPLAY_POWER.
 const DISPLAY_SCALE: float = 5.0
 const DISPLAY_POWER: float = 0.7
 const REFRESH_INTERVAL: float = 0.1
 const ORBIT_SEGMENTS: int = 96
 const SYSTEM_VIEW_DISTANCE: float = 15.0
-const PLANET_VIEW_DISTANCE: float = 2.4
+const PLANET_VIEW_DISTANCE: float = 3.0
 
 var _planet_views: Array[PlanetView] = []
 var _orbit_meshes: Array[MeshInstance3D] = []
@@ -45,6 +45,7 @@ func _ready() -> void:
 	Cosmos.cycle_finished.connect(_hud.show_summary)
 	_hud.focus_requested.connect(_focus)
 	_hud.nudge_requested.connect(_on_nudge_requested)
+	_hud.purify_requested.connect(_on_purify_requested)
 	_rig.tapped.connect(_on_tapped)
 	_on_big_bang(Cosmos.cycle_index)
 
@@ -91,7 +92,7 @@ func _on_big_bang(_cycle_index: int) -> void:
 	_hud.set_planets(names)
 	_hud.play_big_bang()
 	_sfx.play(&"big_bang")
-	_hud.toast("Big Bang · inizia il ciclo %d" % (sim.cycle_index + 1), 4.0)
+	_hud.toast("Ciclo %d · Fai nascere la vita e tienila viva fino al collasso." % (sim.cycle_index + 1), 7.0)
 	_focus(-1)
 	_update_positions()
 	_refresh()
@@ -137,6 +138,17 @@ func _draw_orbit(index: int, p: PlanetState) -> void:
 	for k: int in ORBIT_SEGMENTS + 1:
 		mesh.surface_add_vertex(_to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
 	mesh.surface_end()
+	# Il colore dell'orbita dice lo stato del pianeta anche da lontano.
+	var color := Color(0.4, 0.48, 0.62)
+	if p.shield_steps > 0:
+		color = Color(1.0, 0.85, 0.35)
+	elif Cosmos.sim.max_corruption(index) >= 0.25:
+		color = Color(0.75, 0.3, 1.0)
+	elif p.life_alive:
+		color = Color(0.45, 1.0, 0.55)
+	elif p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD:
+		color = Color(0.3, 0.85, 0.8)
+	(_orbit_meshes[index].material_override as StandardMaterial3D).albedo_color = color
 
 
 ## Posizione sullo schermo di un punto del piano orbitale (UA), con le distanze compresse.
@@ -184,6 +196,12 @@ func _on_nudge_requested(direction: float) -> void:
 			"allontanata" if direction > 0.0 else "avvicinata"], 2.0)
 
 
+func _on_purify_requested() -> void:
+	if _selected >= 0 and Cosmos.sim.purify(_selected):
+		_sfx.play(&"life_born")
+		_hud.toast("%s protetto." % Cosmos.sim.planets[_selected].data.display_name, 2.0)
+
+
 # ---------------- Eventi della simulazione ----------------
 
 func _on_life_born(planet: int, _plate: int) -> void:
@@ -199,6 +217,9 @@ func _on_raider_struck(planet: int, _plate: int) -> void:
 	if Cosmos.catching_up:
 		return
 	_sfx.play(&"raider_strike")
+	if Cosmos.sim.planets[planet].shield_steps > 0:
+		_hud.toast("Colpo del Razziatore respinto su %s." % Cosmos.sim.planets[planet].data.display_name, 4.0)
+		return
 	_hud.toast("Il Razziatore colpisce %s." % Cosmos.sim.planets[planet].data.display_name, 4.0)
 
 

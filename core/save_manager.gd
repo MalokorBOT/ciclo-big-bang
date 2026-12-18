@@ -38,7 +38,7 @@ static func load_or_new(path: String = SAVE_PATH) -> Dictionary:
 
 
 static func new_legacy() -> Dictionary:
-	return {"cycles_completed": 0, "species_witnessed": 0, "best_peak_biomass": 0.0, "orbit_nudges": 0}
+	return {"cycles_completed": 0, "species_witnessed": 0, "best_peak_biomass": 0.0, "best_score": 0, "orbit_nudges": 0}
 
 
 static func erase(path: String = SAVE_PATH) -> void:

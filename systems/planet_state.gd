@@ -30,6 +30,8 @@ var life_heat_k: PackedFloat32Array = PackedFloat32Array()
 var colonies: Array[Colony] = []
 
 # --- Storia della vita su questo pianeta ---
+## Passi di protezione rimasti: finché è > 0 i colpi del Razziatore vengono respinti.
+var shield_steps: int = 0
 var life_ever_born: bool = false
 var life_alive: bool = false
 

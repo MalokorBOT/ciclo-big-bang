@@ -17,7 +17,7 @@ const FORMATION_RATE: float = 0.02
 ## La corruzione oltre questa soglia si propaga alle placche vicine.
 const CORRUPTION_SPREAD_FROM: float = 0.4
 const CORRUPTION_SPREAD_RATE: float = 0.004
-const CORRUPTION_DECAY: float = 0.0006
+const CORRUPTION_DECAY: float = 0.0003
 
 
 static func stress_of(planet: PlanetState, plate: int, star_mass: float) -> float:

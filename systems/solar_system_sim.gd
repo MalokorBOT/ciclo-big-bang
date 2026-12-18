@@ -9,6 +9,7 @@ signal life_born(planet: int, plate: int)
 signal life_extinct(planet: int)
 signal raider_struck(planet: int, plate: int)
 signal orbit_nudged(planet: int)
+signal planet_purified(planet: int)
 signal cycle_ended(summary: Dictionary)
 
 enum Phase { FORMATION, STABLE, COLLAPSE, ENDED }
@@ -37,6 +38,17 @@ var species_born: int = 0
 var extinctions: int = 0
 var plates_lost: int = 0
 var first_life_step: int = -1
+## Punteggio del ciclo ("eredità"): vita mantenuta nel tempo, più un premio per ogni pianeta
+## ancora vivo quando la stella comincia a collassare.
+var score: float = 0.0
+
+## Punti per unità di biomassa mantenuta per 1000 anni.
+const SCORE_PER_BIOMASS_KYR: float = 1.0
+const SCORE_SURVIVOR_BONUS: float = 150.0
+## Purificare lascia questa frazione di corruzione sulle placche del pianeta.
+const PURIFY_KEEP: float = 0.0
+## Durata della protezione (600 passi = 60.000 anni = 60 s a x1).
+const SHIELD_STEPS: int = 600
 
 var _rng_life: RandomNumberGenerator
 var _ended: bool = false
@@ -92,6 +104,7 @@ func step() -> void:
 	var forming: bool = phase == Phase.FORMATION
 	for pi: int in planets.size():
 		var p: PlanetState = planets[pi]
+		p.shield_steps = maxi(0, p.shield_steps - 1)
 		ClimateSystem.update(p, time_years(), luminosity, formation_left)
 		for plate: int in PlateStressSystem.update(p, data.star.mass_solar, forming):
 			plates_lost += 1
@@ -116,7 +129,10 @@ func step() -> void:
 		for hit: Vector2i in raider.step(planets):
 			raider_struck.emit(hit.x, hit.y)
 
-	peak_biomass = maxf(peak_biomass, total_biomass())
+	var biomass_now: float = total_biomass()
+	peak_biomass = maxf(peak_biomass, biomass_now)
+	if phase == Phase.STABLE:
+		score += biomass_now * SimClock.STEP_YEARS / 1000.0 * SCORE_PER_BIOMASS_KYR
 	gardener_energy = minf(GARDENER_ENERGY_MAX, gardener_energy + 1.0 / GARDENER_RECHARGE_STEPS)
 
 	if phase == Phase.ENDED:
@@ -139,6 +155,29 @@ func nudge_orbit(planet: int, direction: float) -> bool:
 	return true
 
 
+## Secondo verbo del giocatore: ripulisce un pianeta dalla corruzione del Razziatore
+## e lo protegge dai prossimi colpi per SHIELD_STEPS passi.
+func purify(planet: int) -> bool:
+	if _ended or gardener_energy < 1.0 or planet < 0 or planet >= planets.size():
+		return false
+	var p: PlanetState = planets[planet]
+	if p.shield_steps > SHIELD_STEPS / 2 and max_corruption(planet) < 0.05:
+		return false
+	p.shield_steps = SHIELD_STEPS
+	for i: int in PlanetState.PLATES:
+		p.corruption[i] *= PURIFY_KEEP
+	gardener_energy -= 1.0
+	planet_purified.emit(planet)
+	return true
+
+
+func max_corruption(planet: int) -> float:
+	var worst: float = 0.0
+	for c: float in planets[planet].corruption:
+		worst = maxf(worst, c)
+	return worst
+
+
 func summary() -> Dictionary:
 	var alive: bool = false
 	for p: PlanetState in planets:
@@ -152,6 +191,7 @@ func summary() -> Dictionary:
 		"life_at_collapse": _life_reached_collapse,
 		"life_at_end": alive,
 		"first_life_step": first_life_step,
+		"score": roundi(score),
 	}
 
 
@@ -169,6 +209,8 @@ func _update_star() -> void:
 			_collapse_marked = true
 			for p: PlanetState in planets:
 				_life_reached_collapse = _life_reached_collapse or p.life_alive
+				if p.life_alive:
+					score += SCORE_SURVIVOR_BONUS
 		luminosity = base * (1.0 + (cfg.collapse_luminosity_boost - 1.0) * v * v)
 		star_radius_factor = 1.0 + 5.0 * v
 	else:

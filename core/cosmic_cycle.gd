@@ -91,6 +91,7 @@ func _on_cycle_ended(summary: Dictionary) -> void:
 	legacy["cycles_completed"] = int(legacy.get("cycles_completed", 0)) + 1
 	legacy["species_witnessed"] = int(legacy.get("species_witnessed", 0)) + int(summary.get("species_born", 0))
 	legacy["best_peak_biomass"] = maxf(float(legacy.get("best_peak_biomass", 0.0)), float(summary.get("peak_biomass", 0.0)))
+	legacy["best_score"] = maxi(int(legacy.get("best_score", 0)), int(summary.get("score", 0)))
 	if persistent:
 		SaveManager.save(memory, legacy)
 	cycle_finished.emit(summary, before, memory.to_dict())

@@ -21,6 +21,7 @@ const TESTS: Array[String] = [
 	"test_raider_memory_evolves_within_limits",
 	"test_save_roundtrip",
 	"test_shared_universe_state_depends_only_on_time",
+	"test_shield_blocks_raider_and_score_counts_life",
 ]
 
 const SYSTEM_PATH: String = "res://data/systems/sistema_m1.tres"
@@ -288,4 +289,34 @@ func test_shared_universe_state_depends_only_on_time() -> bool:
 	var a: String = _state_at(t)
 	check(a == _state_at(t), "universo condiviso: due dispositivi alla stessa ora vedono lo stesso stato")
 	check(a.begins_with("3/2513/"), "universo condiviso: ciclo e passo ricavati dall'ora (%s)" % a.substr(0, 7))
+	return true
+
+
+func test_shield_blocks_raider_and_score_counts_life() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var sim := SolarSystemSim.new(data, 5, 0, RaiderMemory.new())
+	var planet: PlanetState = sim.planets[0]
+	planet.integrity.fill(1.0)
+	planet.colonies[0] = Colony.new(Genome.random(SimRandom.make(1, "test")), 0.9, 1.0)
+	planet.life_alive = true
+	planet.corruption[3] = 0.6
+	check(sim.purify(0), "protezione: si attiva spendendo un intervento")
+	check(is_zero_approx(planet.corruption[3]) and planet.shield_steps == SolarSystemSim.SHIELD_STEPS, "protezione: toglie la corruzione e dura %d passi" % SolarSystemSim.SHIELD_STEPS)
+	var memory := RaiderMemory.new()
+	memory.tolerance_biomass = 1.0
+	memory.tolerance_spread = 3.0
+	memory.patience_steps = 60.0
+	memory.clamp_all()
+	var raider := RaiderAISystem.new(memory)
+	planet.colonies[0].biomass = 1.0
+	planet.colonies[1] = Colony.new(Genome.random(SimRandom.make(2, "test")), 1.0, 1.0)
+	var hits: int = 0
+	for i: int in 200:
+		hits += raider.step(sim.planets).size()
+	var dirty: float = 0.0
+	for c: float in planet.corruption:
+		dirty = maxf(dirty, c)
+	check(hits > 0 and raider.blocked_this_cycle == hits and is_zero_approx(dirty), "protezione: %d colpi del Razziatore respinti, nessuna corruzione" % hits)
+	var run: SolarSystemSim = _run_cycle(7, 0, RaiderMemory.new())
+	check(run.score > 0.0 and int(run.summary()["score"]) == roundi(run.score), "punteggio: un ciclo con vita lascia un'eredità (%d)" % roundi(run.score))
 	return true

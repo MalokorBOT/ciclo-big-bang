@@ -12,7 +12,7 @@ const SWING_SCALE_K: float = 45.0
 ## Idoneità minima perché la finestra sia aperta.
 const WINDOW_THRESHOLD: float = 0.6
 ## Probabilità per passo e per placca con idoneità massima.
-const SPARK_CHANCE: float = 0.00012
+const SPARK_CHANCE: float = 0.0005
 
 
 static func suitability_of(planet: PlanetState, plate: int) -> float:

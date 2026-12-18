@@ -17,6 +17,8 @@ var last_thought: String = "Osserva la galassia."
 ## Quanto la vita osservata supera la tolleranza (1 = al limite).
 var last_excess: float = 0.0
 var strikes_this_cycle: int = 0
+## Colpi respinti dalla protezione del giocatore.
+var blocked_this_cycle: int = 0
 var _steps_since_eval: int = 0
 
 
@@ -62,7 +64,10 @@ func step(planets: Array[PlanetState]) -> Array[Vector2i]:
 		if hit.x < 0:
 			break
 		var planet: PlanetState = planets[hit.x]
-		planet.corruption[hit.y] = minf(1.0, planet.corruption[hit.y] + memory.aggression)
+		if planet.shield_steps > 0:
+			blocked_this_cycle += 1
+		else:
+			planet.corruption[hit.y] = minf(1.0, planet.corruption[hit.y] + memory.aggression)
 		hits.append(hit)
 		strikes_this_cycle += 1
 	last_thought = "%s: la vita supera la tolleranza di %.1f volte." % [ACTION_NAMES[last_action], last_excess]
