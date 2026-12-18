@@ -80,3 +80,11 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   camera, luce e cielo suoi. `tests/surface_shot.tscn -- cartella` fa le catture. I cubetti sulla sfera restano per la
   vista dall'orbita.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
+
+## GodotPrompter
+
+Prima di costruire un sistema Godot nuovo (non per lavorare dentro un sistema che il progetto ha già) si controlla se
+esiste una skill `godot-prompter:*` adatta e la si apre; vale anche per i subagenti. Prima di scrivere codice si dice
+quale schema si è scelto, quale si è scartato e perché. Indice delle skill:
+`~/.claude/plugins/cache/skillsmith/godot-prompter/<versione>/skills/using-godot-prompter/references/skill-index.md`.
+Le skill `gamedev:*` restano la regola fissa del progetto: GodotPrompter si aggiunge, non le sostituisce.
