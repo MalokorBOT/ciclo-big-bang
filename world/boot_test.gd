@@ -12,6 +12,7 @@ var _sphere_material: StandardMaterial3D
 
 @onready var _sphere: MeshInstance3D = $Sphere
 @onready var _info: Label = $UI/Info
+@onready var _camera: Camera3D = $Camera3D
 
 
 func _ready() -> void:
@@ -19,6 +20,8 @@ func _ready() -> void:
 	_sphere_material.albedo_color = Color("e0a050")
 	_sphere_material.roughness = 0.7
 	_sphere.material_override = _sphere_material
+	DisplayAdapter.orientation_changed.connect(func(_portrait: bool) -> void: DisplayAdapter.apply_to_camera(_camera))
+	DisplayAdapter.apply_to_camera(_camera)
 
 
 func _process(delta: float) -> void:

@@ -8,6 +8,10 @@ config/version="0.1.0"
 run/main_scene="res://world/boot_test.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
+[autoload]
+
+DisplayAdapter="*res://core/display_adapter.gd"
+
 [display]
 
 window/size/viewport_width=1280

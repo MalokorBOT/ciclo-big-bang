@@ -30,7 +30,7 @@ light_energy = 1.4
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4.5)
-fov = 50.0
+fov = 60.0
 
 [node name="Sphere" type="MeshInstance3D" parent="."]
 mesh = SubResource("SphereMesh_planet")
@@ -44,9 +44,10 @@ mesh = SubResource("BoxMesh_marker")
 [node name="Info" type="Label" parent="UI"]
 offset_left = 24.0
 offset_top = 24.0
-offset_right = 700.0
+offset_right = 560.0
+autowrap_mode = 3
 offset_bottom = 160.0
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 6
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 20
 text = "..."
