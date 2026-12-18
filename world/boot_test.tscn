@@ -1,6 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://world/boot_test.gd" id="1_boot"]
+[ext_resource type="PackedScene" path="res://ui/time_controls/time_controls.tscn" id="2_time"]
 
 [sub_resource type="Environment" id="Environment_space"]
 background_mode = 1
@@ -51,3 +52,5 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 6
 theme_override_font_sizes/font_size = 20
 text = "..."
+
+[node name="TimeControls" parent="UI" instance=ExtResource("2_time")]
