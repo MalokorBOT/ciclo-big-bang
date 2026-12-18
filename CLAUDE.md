@@ -155,8 +155,14 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   caselle). Ogni sistema va nella casella libera più vicina al suo posto vero (`hex_of`, `system_at`) e dà una risorsa
   (`resource_of`: resti stellari Dati, stelle grandi Energia, nane metà Biomassa e metà Materia secondo la polvere).
   `ui/galaxy_map` la disegna durante la partita (`board()`, `_spos`); nell'universo condiviso restano le posizioni vere.
-  Distanze in anni luce e tempi di viaggio restano quelli veri. Non ancora regole: la produzione non dipende dalla
-  casella e le navi non seguono i confini (`adjacent_systems` è pronto). Un giardiniere cura un sistema, non un pianeta.
+  Distanze in anni luce e tempi di viaggio restano quelli veri. Un giardiniere cura un sistema, non un pianeta.
+- Regole di Catan nella partita (`MatchSim.board`): ogni Epoca cade 1 Materia dal cielo, una stirpe sviluppata (tech > 0,3)
+  si fa 1 Energia, e le caselle rendono (`yield_of`): 1 il sistema curato finché è sterile, 1 ogni sistema abitato dalla stirpe, 2 se è
+  sviluppato (`CITY_TECH`). In quarantena non rendono (il brigante). Una nave arriva solo a un sistema libero entro
+  `ROUTE_RANGE` = 2 caselle da uno della stirpe (`route_targets`); il giocatore lo sceglie toccandolo sulla mappa
+  (`choose(g, carta, bersaglio)`, `Cosmos.play_card(i, bersaglio)`, `MatchBar.route_pick`, `GalaxyMap.picking_route`),
+  bot e scelta mancata vanno al più vicino. Non ancora: scambi tra vicini e con la banca. Divisione decisa: Catan dentro
+  la partita, Dead Cells tra un ciclo e l'altro (sblocco carte con gli Echi, difficoltà a gradini: da fare).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

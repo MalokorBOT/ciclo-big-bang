@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="Il Ciclo del Big Bang"
-config/version="0.27.0"
+config/version="0.28.0"
 run/main_scene="res://world/solar_system.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 

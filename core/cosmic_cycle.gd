@@ -174,10 +174,11 @@ func _begin_epoch() -> void:
 
 
 ## Il giocatore sceglie una carta della mano. "" se accettata.
-func play_card(hand_index: int) -> String:
+## target: per le carte che mandano una nave, il sistema scelto sulla mappa (-1 = il più vicino).
+func play_card(hand_index: int, target: int = -1) -> String:
 	if card_match == null or epoch_running:
 		return "Non è il momento di giocare una carta."
-	var why: String = card_match.choose(0, hand_index)
+	var why: String = card_match.choose(0, hand_index, target)
 	if why == "":
 		_try_resolve()
 		match_changed.emit()

@@ -18,7 +18,7 @@ const TACTICAL: Array[Array] = [
 	[&"sonda", "Sonda", B_TEC, 2, [0, 0, 1, 0], 1, "+3 Dati. Vedi quanto è vicina l'IA.", ""],
 	[&"studio", "Studio", B_TEC, 2, [0, 0, 0, 2], 2, "Direttiva Scienza; lo sviluppo dei tuoi sistemi sale.", ""],
 	[&"silenzio", "Silenzio", B_ANO, 2, [0, 0, 0, 1], 0, "La tua firma scende di 4.", ""],
-	[&"rotta", "Rotta", B_EXP, 3, [2, 0, 1, 0], 2, "Una nave parte verso il sistema libero più vicino.", ""],
+	[&"rotta", "Rotta", B_EXP, 3, [2, 0, 1, 0], 2, "Una nave parte verso un sistema libero entro 2 caselle dai tuoi: lo scegli sulla mappa.", ""],
 	[&"porto", "Porto", B_EXP, 3, [1, 0, 0, 0], 1, "+2 alla risorsa che hai di meno, +1 Dati; i vicini ti guardano meglio.", ""],
 	[&"sabotaggio", "Sabotaggio", B_ANO, 3, [0, 0, 1, 2], 3, "Il rivale in testa perde popolazione nel suo sistema migliore e 2 risorse.", ""],
 	[&"deviazione", "Deviazione", B_TEC, 4, [0, 0, 3, 2], -1, "Se la Potatura cade su di te in quest'Epoca, la devii.", ""],

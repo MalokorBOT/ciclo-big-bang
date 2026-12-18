@@ -13,6 +13,10 @@ var signature: float = 0.0
 ## Carta scelta per quest'Epoca: indice nella mano, -1 non ancora scelta, -2 passa.
 var chosen: int = -1
 var purged: bool = false
+## Dove va la nave della carta scelta (-1 = decide la carta: il sistema più vicino).
+var target: int = -1
+## Quanto ha prodotto all'inizio di quest'Epoca, per risorsa.
+var last_gain: PackedInt32Array = PackedInt32Array([0, 0, 0, 0])
 var shield: bool = false
 ## Epoche in cui l'evento non danneggia (Adattamento).
 var adapted: int = 0

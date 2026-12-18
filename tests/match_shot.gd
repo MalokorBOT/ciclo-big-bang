@@ -83,13 +83,30 @@ func _process(_delta: float) -> void:
 		if m.refusal(0, index) == "":
 			pick = index
 			break
+	# Se si può mandare una nave la manda: è la mossa che mostra la plancia.
+	for index: int in seat.hand.size():
+		if (seat.hand[index] == &"rotta" or seat.hand[index] == &"cicatrice_fuga") and m.refusal(0, index) == "":
+			pick = index
 	if _wait == 10:
 		_once("1_mano")
 		if m.act() == MatchSim.Act.CIVILIZATION:
 			_once("5_atto_III")
 		_bar.set("_selected", maxi(pick, 0))
 		_bar.call("_refresh_selection")
+		if _bar.is_picking_route():
+			_bar.route_pick_requested.emit()
+	if _wait == 14 and _bar.is_picking_route():
+		# Tocca l'ultima delle caselle raggiungibili, non la più vicina: si deve vedere la scelta.
+		var routes: PackedInt32Array = m.route_targets(0)
+		map.selected = routes[routes.size() - 1]
 	if _wait == 20:
+		if _bar.is_picking_route():
+			_once("7_rotta_scelta")
+			print("Rotta verso %s (possibili: %s)" % [Cosmos.galaxy.systems[map.selected].display_name, m.route_targets(0)])
+			Cosmos.play_card(pick, map.selected)
+			_hud.set_map_open(false)
+			_wait = 0
+			return
 		_once("2_carta_scelta")
 		print("Epoca %d: mano %s, gioca %s" % [m.epoch + 1, seat.hand, seat.hand[pick] if pick >= 0 else "passa"])
 		if pick >= 0:

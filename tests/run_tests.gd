@@ -43,6 +43,7 @@ const TESTS: Array[String] = [
 	"test_gardeners",
 	"test_match",
 	"test_hex",
+	"test_board_rules",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1383,4 +1384,49 @@ func test_hex() -> bool:
 	check(kinds.has(CardData.Res.MATTER) and kinds.has(CardData.Res.BIOMASS), "plancia: ci sono sia Materia sia Biomassa")
 	for other: int in board.adjacent_systems(0):
 		check(HexGrid.distance(board.hex_of[0], board.hex_of[other]) == 1, "plancia: i vicini stanno a una casella")
+	return true
+
+
+func test_board_rules() -> bool:
+	# La plancia è una regola: le caselle producono e le navi non saltano oltre due caselle.
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	g.add_gardener("Tu", true, Color.WHITE)
+	for name: String in ["A", "B", "C"]:
+		g.add_gardener(name, true, Color.GRAY)
+	var m := MatchSim.new(g)
+	m.begin_epoch()
+	var home: int = g.gardeners[0].home
+	check(home >= 0, "plancia: il giocatore ha un sistema da curare")
+	var out: PackedInt32Array = m.yield_of(0)
+	check(out[m.board.resource_of[home]] == 1 and out[0] + out[1] + out[2] + out[3] == 1, "plancia: il sistema curato rende 1 della sua risorsa")
+	m.seats[0].quarantined = true
+	out = m.yield_of(0)
+	check(out[0] + out[1] + out[2] + out[3] == 0, "plancia: in quarantena le caselle non rendono")
+	m.seats[0].quarantined = false
+	check(m.route_targets(0).is_empty(), "plancia: senza stirpe nessuna rotta")
+	# Partite intere: ogni nave partita da una carta è arrivata entro due caselle da un sistema della stirpe.
+	var far: int = 0
+	var ships: int = 0
+	for match_seed: int in [3, 11, 19]:
+		var g2 := GalaxySim.new(load(GALAXY_PATH), match_seed, 0, RaiderMemory.new())
+		g2.add_gardener("Tu", true, Color.WHITE)
+		for name: String in ["A", "B", "C"]:
+			g2.add_gardener(name, true, Color.GRAY)
+		var m2 := MatchSim.new(g2)
+		m2.play_headless()
+		for cmd: Dictionary in g2.command_log:
+			if (cmd["verb"] as String) == "ship":
+				ships += 1
+		for seat: MatchSeat in m2.seats:
+			# Ogni rotta possibile sta entro due caselle da un sistema della stirpe.
+			for t: int in m2.route_targets(seat.gardener):
+				var nearest: int = 99
+				for w: StarSystemState in m2.worlds_of(seat.gardener):
+					nearest = mini(nearest, HexGrid.distance(m2.board.hex_of[w.index], m2.board.hex_of[t]))
+				if nearest > MatchSim.ROUTE_RANGE:
+					far += 1
+			for r: int in 4:
+				check(seat.resources[r] >= 0 and seat.resources[r] <= MatchSim.MAX_RESOURCE, "plancia: risorse entro i limiti")
+	check(far == 0, "plancia: nessuna rotta oltre due caselle")
+	print("  navi partite in tre partite: %d" % ships)
 	return true

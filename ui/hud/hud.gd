@@ -327,6 +327,9 @@ func _build_bottom() -> void:
 	box.add_child(_map.info_panel)
 	_match_bar = MatchBar.new()
 	box.add_child(_match_bar)
+	_match_bar.route_pick_requested.connect(func() -> void:
+		if not _map.visible:
+			set_map_open(true))
 
 
 func _build_summary() -> void:
@@ -936,6 +939,8 @@ func close_intro() -> void:
 
 func _process(delta: float) -> void:
 	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _big_bang.is_playing()
+	_match_bar.route_pick = _map.selected if _map.visible else -1
+	_map.picking_route = _match_bar.is_picking_route()
 	if _choice_pending and not _big_bang.is_playing() and not _intro.visible:
 		_choice_pending = false
 		_map.choosing_start = true

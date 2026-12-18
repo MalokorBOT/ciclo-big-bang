@@ -36,6 +36,10 @@ const HAND_SIZE: int = 3
 const HAND_SIZE_LATE: int = 4
 const MAX_RESOURCE: int = 9
 const PASS: int = -2
+## Una nave arriva al massimo a tante caselle da un sistema della propria stirpe.
+const ROUTE_RANGE: int = 2
+## Un sistema sviluppato rende il doppio, come una città di Catan.
+const CITY_TECH: float = 0.6
 
 var galaxy: GalaxySim
 var seats: Array[MatchSeat] = []
@@ -53,6 +57,9 @@ var resolved: bool = false
 ## Registro leggibile di quello che è successo, Epoca per Epoca.
 var log: Array[String] = []
 
+## La plancia a esagoni: dove sta ogni sistema e che risorsa dà.
+var board: HexGrid
+
 var _rng: RandomNumberGenerator
 var _events_seen: Array[StringName] = []
 
@@ -60,6 +67,7 @@ var _events_seen: Array[StringName] = []
 ## legacy: per ogni giardiniere, quello che ha lasciato il ciclo prima (vedi legacy_out), oppure vuoto.
 func _init(p_galaxy: GalaxySim, legacy: Array[Dictionary] = []) -> void:
 	galaxy = p_galaxy
+	board = HexGrid.new(galaxy.systems)
 	galaxy.bots_enabled = false
 	_rng = SimRandom.make(galaxy.universe_seed + galaxy.cycle_index * 7919, "partita")
 	for g: GardenerState in galaxy.gardeners:
@@ -131,6 +139,7 @@ func begin_epoch() -> void:
 	for seat: MatchSeat in seats:
 		_rehome(seat.gardener)
 		seat.chosen = -1
+		seat.target = -1
 		seat.purged = false
 		seat.shield = false
 		seat.deflect = false
@@ -208,10 +217,11 @@ func _produce(seat: MatchSeat) -> void:
 		population += s.population
 		tech = maxf(tech, s.tech)
 		remnant = remnant or s.star_kind >= StarCatalog.Kind.WHITE_DWARF
-	# Poche risorse per Epoca: una carta costa da 1 a 7, e deve restare una scelta.
-	# Si gioca una carta sola per Epoca, quindi entrano 2-4 risorse per Epoca: Rotta, Sabotaggio e Arca vanno preparate.
-	var gain := PackedInt32Array([1 + (1 if worlds.size() >= 3 else 0), 1 if population > 0.0 else 0,
-		1 if tech > 0.3 else 0, 1 if tech > 0.6 else 0])
+	# Alla Catan: si produce quello che danno le caselle. Dal cielo cade sempre 1 Materia, e una stirpe sviluppata
+	# si fa da sé 1 Energia (senza, chi non ha caselle di Energia non potrebbe mai far partire una nave).
+	var gain := PackedInt32Array([1, 0, 1 if tech > 0.3 else 0, 0])
+	for r: int in 4:
+		gain[r] += yield_of(seat.gardener)[r]
 	# Nel brodo non c'è ancora chi produce: arriva solo quello che cade dal cielo.
 	if worlds.is_empty():
 		gain[CardData.Res.BIOMASS] = 1 if act() == Act.BROTH else 0
@@ -244,8 +254,42 @@ func _produce(seat: MatchSeat) -> void:
 				gain[CardData.Res.DATA] = maxi(gain[CardData.Res.DATA] - 1, 0)
 		&"congiunzione":
 			gain[CardData.Res.MATTER] += 1
+	seat.last_gain = gain
 	for r: int in 4:
 		seat.resources[r] = mini(seat.resources[r] + gain[r], MAX_RESOURCE)
+
+
+## Che cosa rendono le caselle di un giardiniere in un'Epoca: 1 il sistema che cura finché è sterile, 1 ogni sistema
+## abitato dalla sua stirpe (2 se è sviluppato). In quarantena le caselle non rendono: è il brigante di Catan.
+func yield_of(gardener: int) -> PackedInt32Array:
+	var out := PackedInt32Array([0, 0, 0, 0])
+	if seats[gardener].quarantined:
+		return out
+	var home: int = galaxy.gardeners[gardener].home
+	# Il sistema curato rende anche prima che ci nasca la vita; quando è abitato conta come gli altri, una volta sola.
+	var lineage: SpeciesState = galaxy.lineage_of(gardener)
+	if home >= 0 and not galaxy.systems[home].collapsed and (lineage == null or galaxy.systems[home].species_id != lineage.id):
+		out[board.resource_of[home]] += 1
+	for s: StarSystemState in worlds_of(gardener):
+		out[board.resource_of[s.index]] += 2 if s.tech > CITY_TECH else 1
+	return out
+
+
+## I sistemi dove una nave di questo giardiniere può andare adesso: liberi, raggiungibili, ed entro ROUTE_RANGE caselle
+## da un sistema della sua stirpe.
+func route_targets(gardener: int) -> PackedInt32Array:
+	var g: GardenerState = galaxy.gardeners[gardener]
+	var ready_at: int = g.ship_ready_at
+	g.ship_ready_at = 0
+	var reachable: PackedInt32Array = galaxy.ship_targets(gardener)
+	g.ship_ready_at = ready_at
+	var out := PackedInt32Array()
+	for t: int in reachable:
+		for s: StarSystemState in worlds_of(gardener):
+			if HexGrid.distance(board.hex_of[s.index], board.hex_of[t]) <= ROUTE_RANGE:
+				out.append(t)
+				break
+	return out
 
 
 func _shuffle(pile: Array[StringName]) -> void:
@@ -298,7 +342,7 @@ func refusal(gardener: int, hand_index: int) -> String:
 			if seat.quarantined:
 				return "Il tuo settore è in quarantena: niente rotte in quest'Epoca."
 			if _ship_target(gardener) < 0:
-				return "Nessun sistema libero raggiungibile: serve una stirpe sviluppata e popolosa."
+				return "Nessun sistema libero entro %d caselle dai tuoi, o la tua stirpe non è ancora abbastanza sviluppata e popolosa." % ROUTE_RANGE
 		&"porto":
 			if seat.quarantined:
 				return "Il tuo settore è in quarantena: niente porti in quest'Epoca."
@@ -311,10 +355,14 @@ func refusal(gardener: int, hand_index: int) -> String:
 	return ""
 
 
-func choose(gardener: int, hand_index: int) -> String:
+## target: per le carte che mandano una nave, il sistema scelto (-1 = il più vicino tra quelli possibili).
+func choose(gardener: int, hand_index: int, target: int = -1) -> String:
 	var why: String = refusal(gardener, hand_index)
+	if why == "" and target >= 0 and not route_targets(gardener).has(target):
+		why = "Lì la nave non può arrivare."
 	if why == "":
 		seats[gardener].chosen = hand_index
+		seats[gardener].target = target
 	return why
 
 
@@ -354,8 +402,10 @@ func all_chosen() -> bool:
 func _ship_target(gardener: int) -> int:
 	var g: GardenerState = galaxy.gardeners[gardener]
 	var ready_at: int = g.ship_ready_at
+	var targets: PackedInt32Array = route_targets(gardener)
+	if targets.has(seats[gardener].target):
+		return seats[gardener].target
 	g.ship_ready_at = 0
-	var targets: PackedInt32Array = galaxy.ship_targets(gardener)
 	var best: int = -1
 	var best_steps: int = 1 << 30
 	for t: int in targets:

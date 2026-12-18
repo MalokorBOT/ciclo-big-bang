@@ -53,8 +53,8 @@ var _ship_button: Button
 ## Lampi brevi sulla mappa: {from, to, color, left}.
 var _flashes: Array[Dictionary] = []
 ## La plancia a esagoni (solo durante la partita) e la galassia per cui è stata costruita.
-var _board: HexGrid
-var _board_galaxy: GalaxySim
+## Vero mentre il giocatore sceglie dove mandare una nave: le caselle raggiungibili si accendono.
+var picking_route: bool = false
 const RES_COLORS: Array[Color] = [Color("c9a86a"), Color("7fdc8a"), Color("ffd166"), Color("7cc4ff")]
 
 
@@ -188,10 +188,7 @@ func board() -> HexGrid:
 	var g: GalaxySim = Cosmos.galaxy
 	if g == null or Cosmos.card_match == null:
 		return null
-	if _board == null or _board_galaxy != g:
-		_board = HexGrid.new(g.systems)
-		_board_galaxy = g
-	return _board
+	return Cosmos.card_match.board
 
 
 ## Dove si disegna un sistema: al centro della sua casella, o al suo posto vero se non c'è plancia.
@@ -259,7 +256,9 @@ func _draw() -> void:
 	# Sistemi.
 	var font: Font = get_theme_default_font()
 	# I mondi che una tua nave può raggiungere adesso pulsano in verde.
-	var ship_targets: PackedInt32Array = g.ship_targets(0) if not g.gardeners.is_empty() and not choosing_start else PackedInt32Array()
+	var ship_targets: PackedInt32Array = PackedInt32Array()
+	if not g.gardeners.is_empty() and not choosing_start:
+		ship_targets = Cosmos.card_match.route_targets(0) if Cosmos.card_match != null else g.ship_targets(0)
 	for s: StarSystemState in g.systems:
 		var p: Vector2 = _to_screen(_spos(s))
 		if s.collapsed:
@@ -305,6 +304,8 @@ func _draw_board(g: GalaxySim, k: float) -> void:
 		return
 	var font: Font = get_theme_default_font()
 	var side: float = b.hex_size * k * 0.96
+	var routes: PackedInt32Array = Cosmos.card_match.route_targets(0) if picking_route else PackedInt32Array()
+	var glow: float = 0.3 + 0.2 * sin(Time.get_ticks_msec() / 200.0)
 	for hex: Vector2i in b.cells:
 		var center: Vector2 = _to_screen(HexGrid.to_point(hex, b.hex_size))
 		var outline: PackedVector2Array = HexGrid.corners(center, side)
@@ -315,6 +316,8 @@ func _draw_board(g: GalaxySim, k: float) -> void:
 		var s: StarSystemState = g.systems[b.system_at[hex]]
 		var tint: Color = Color(0.4, 0.4, 0.45) if s.collapsed else RES_COLORS[b.resource_of[s.index]]
 		draw_colored_polygon(HexGrid.corners(center, side), Color(tint, 0.16))
+		if routes.has(s.index):
+			draw_colored_polygon(HexGrid.corners(center, side), Color(0.35, 1.0, 0.7, glow))
 		var keeper: int = g.species[s.species_id].gardener if s.has_life() else g._home_of(s.index)
 		if keeper >= 0 and not s.collapsed:
 			draw_polyline(outline, g.gardeners[keeper].color, 3.0, true)

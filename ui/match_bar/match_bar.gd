@@ -12,6 +12,17 @@ const ALERT_WORDS: Array[String] = ["non guarda", "ascolta", "è in allarme", "s
 const HELP: String = "Ogni Epoca giochi una carta. Poi passano milioni di anni e vedi che cosa è cambiato. Vince chi lascia più vita nella galassia."
 
 ## Vero mentre altro occupa lo schermo (schermata iniziale, Big Bang, scelta del sistema): le carte aspettano.
+## Chiesto quando si sceglie una carta che manda una nave: serve la mappa per indicare dove.
+signal route_pick_requested
+
+## Il sistema toccato sulla mappa (lo aggiorna Hud): se è tra quelli raggiungibili, la nave va lì.
+var route_pick: int = -1:
+	set(value):
+		if value != route_pick:
+			route_pick = value
+			if is_picking_route():
+				_refresh_selection()
+
 var locked: bool = false:
 	set(value):
 		if locked != value:
@@ -164,7 +175,7 @@ func _rebuild() -> void:
 	_title.text = "Epoca %d di %d · %s" % [m.epoch + 1, m.epoch_count(), MatchSim.ACT_NAMES[m.act()].get_slice(" · ", 1)]
 	_event.text = "Evento: %s. %s" % [CardCatalog.event_title(m.event), CardCatalog.event_text(m.event)]
 	for r: int in 4:
-		_res_labels[r].text = "%s %d" % [CardData.RES_NAMES[r], seat.resources[r]]
+		_res_labels[r].text = "%s %d%s" % [CardData.RES_NAMES[r], seat.resources[r], (" +%d" % seat.last_gain[r]) if seat.last_gain[r] > 0 else ""]
 	_alert.text = "L'IA %s" % ALERT_WORDS[m.alert]
 	_alert.add_theme_color_override("font_color", ALERT_COLORS[m.alert])
 	# Quanto ti fai notare, rispetto a quanto basta per essere potati.
@@ -195,8 +206,29 @@ func _card_button(id: StringName, index: int) -> CardView:
 	view.dimmed = not loot and m.refusal(0, index) != ""
 	view.pressed.connect(func() -> void:
 		_selected = -1 if _selected == index else index
-		_refresh_selection())
+		_refresh_selection()
+		if is_picking_route():
+			route_pick_requested.emit())
 	return view
+
+
+## Vero mentre è scelta una carta che manda una nave e si può giocare: sulla mappa si indica la casella.
+func is_picking_route() -> bool:
+	var m: MatchSim = Cosmos.card_match
+	if m == null or m.epoch < 0 or locked or Cosmos.epoch_running or _choosing_loot():
+		return false
+	var hand: Array[StringName] = m.seats[0].hand
+	if _selected < 0 or _selected >= hand.size():
+		return false
+	return (hand[_selected] == &"rotta" or hand[_selected] == &"cicatrice_fuga") and m.refusal(0, _selected) == ""
+
+
+## Dove andrà la nave: la casella toccata se è valida, altrimenti la più vicina.
+func _route_target() -> int:
+	var m: MatchSim = Cosmos.card_match
+	if m.route_targets(0).has(route_pick):
+		return route_pick
+	return -1
 
 
 func _refresh_selection() -> void:
@@ -243,6 +275,13 @@ func _refresh_selection() -> void:
 			notice = " L'IA ti nota di meno (%d)." % card.signature_delta
 		# Il testo intero è sulla carta ingrandita: qui resta solo quello che la carta non dice.
 		_status.text = why if why != "" else ("Tocca la carta grande per richiuderla.%s" % notice)
+		if is_picking_route():
+			var to: int = _route_target()
+			_headline.text = "Tocca una casella verde, poi Gioca"
+			if to >= 0:
+				_status.text = "La nave andrà a %s: una casella di %s.%s" % [Cosmos.galaxy.systems[to].display_name, CardData.RES_NAMES[m.board.resource_of[to]], notice]
+			else:
+				_status.text = "Le caselle verdi sono i sistemi liberi entro %d caselle dai tuoi. Se non scegli, la nave va al più vicino.%s" % [MatchSim.ROUTE_RANGE, notice]
 
 
 ## Che cosa hanno giocato i rivali in quest'Epoca (si vede solo dopo la risoluzione: la scelta è simultanea).
@@ -264,6 +303,9 @@ func _show_preview() -> void:
 	var options: Array[StringName] = _options()
 	var m: MatchSim = Cosmos.card_match
 	if m == null or locked or Cosmos.epoch_running or _selected < 0 or _selected >= options.size():
+		return
+	# Mentre si sceglie dove mandare la nave la carta grande coprirebbe la mappa.
+	if is_picking_route():
 		return
 	var card: CardData = CardCatalog.card(options[_selected])
 	var loot: bool = _choosing_loot()
@@ -293,7 +335,7 @@ func _on_play() -> void:
 	var index: int = _selected
 	if index < 0:
 		return
-	var why: String = Cosmos.take_loot(index) if _choosing_loot() else Cosmos.play_card(index)
+	var why: String = Cosmos.take_loot(index) if _choosing_loot() else Cosmos.play_card(index, _route_target() if is_picking_route() else -1)
 	if why != "":
 		_status.text = why
 

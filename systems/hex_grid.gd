@@ -143,6 +143,15 @@ func point_of(system: int) -> Vector2:
 	return to_point(hex_of[system], hex_size)
 
 
+## I sistemi entro un certo numero di caselle da quella di un sistema (lui escluso), in ordine di indice.
+func systems_within(system: int, steps: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for other: int in hex_of.size():
+		if other != system and distance(hex_of[system], hex_of[other]) <= steps:
+			out.append(other)
+	return out
+
+
 ## I sistemi nelle sei caselle attorno a quella di un sistema.
 func adjacent_systems(system: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
