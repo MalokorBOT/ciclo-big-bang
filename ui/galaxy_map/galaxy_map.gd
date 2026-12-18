@@ -9,6 +9,8 @@ signal close_requested
 ## Il giocatore ha scelto da dove cominciare il ciclo.
 signal start_chosen(system: int)
 signal approach_chosen(approach: GalaxySim.Approach)
+## Il giocatore dà un ordine alla sua stirpe (nave, direttiva): lo esegue Cosmos.command.
+signal command_requested(cmd: Dictionary)
 
 const BACKGROUND := Color(0.015, 0.015, 0.05, 0.97)
 const TRADE_COLOR := Color(0.3, 0.95, 0.75)
@@ -44,6 +46,10 @@ var _raider: Label
 var _travel_button: Button
 var _contact_label: Label
 var _contact_row: HBoxContainer
+var _lineage_label: Label
+var _doctrine_row: HBoxContainer
+var _doctrine_buttons: Array[Button] = []
+var _ship_button: Button
 ## Lampi brevi sulla mappa: {from, to, color, left}.
 var _flashes: Array[Dictionary] = []
 
@@ -79,9 +85,24 @@ func _build_info() -> void:
 	for approach: int in GalaxySim.APPROACH_NAMES.size():
 		var b := _button(_contact_row, GalaxySim.APPROACH_NAMES[approach], approach_chosen.emit.bind(approach))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# La tua stirpe: che direttiva segue, e dove mandare la prossima nave.
+	_lineage_label = _label(col, 15)
+	_lineage_label.modulate = Color("b6ffd8")
+	_doctrine_row = HBoxContainer.new()
+	_doctrine_row.add_theme_constant_override("separation", 4)
+	col.add_child(_doctrine_row)
+	for value: int in GalaxySim.DOCTRINE_NAMES.size():
+		var d := _button(_doctrine_row, GalaxySim.DOCTRINE_NAMES[value], func() -> void:
+			command_requested.emit({"verb": "doctrine", "value": value}))
+		d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		d.add_theme_font_size_override("font_size", 14)
+		_doctrine_buttons.append(d)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
+	_ship_button = _button(row, "Manda una nave", func() -> void:
+		command_requested.emit({"verb": "ship", "to": selected}))
+	_ship_button.theme_type_variation = UiTheme.ACTION_BUTTON
 	_travel_button = _button(row, "Viaggia qui", func() -> void:
 		if choosing_start:
 			start_chosen.emit(selected)
@@ -215,6 +236,8 @@ func _draw() -> void:
 		draw_arc(from.lerp(to, done), 5.5, 0.0, TAU, 12, Color(c, 0.6), 1.0)
 	# Sistemi.
 	var font: Font = get_theme_default_font()
+	# I mondi che una tua nave può raggiungere adesso pulsano in verde.
+	var ship_targets: PackedInt32Array = g.ship_targets(0) if not g.gardeners.is_empty() and not choosing_start else PackedInt32Array()
 	for s: StarSystemState in g.systems:
 		var p: Vector2 = _to_screen(s.position)
 		if s.collapsed:
@@ -236,6 +259,16 @@ func _draw() -> void:
 		if s.index == Cosmos.view_index:
 			draw_arc(p, 18.0, 0.0, TAU, 28, Color.WHITE, 2.0)
 			draw_string(font, p + Vector2(-9, -24), "TU", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+		# Di chi è: l'anello ha il colore del giardiniere che cura il sistema o guida la specie che ci vive.
+		var keeper: int = g.species[s.species_id].gardener if s.has_life() else g._home_of(s.index)
+		if keeper > 0 and not s.collapsed:
+			draw_arc(p, 14.0, 0.0, TAU, 24, g.gardeners[keeper].color, 2.0)
+			if g.gardeners[keeper].home == s.index:
+				draw_string(font, p + Vector2(-14, 28), g.gardeners[keeper].display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, g.gardeners[keeper].color)
+		elif keeper == 0 and s.has_life() and s.index != Cosmos.view_index:
+			draw_arc(p, 14.0, 0.0, TAU, 24, g.gardeners[0].color, 2.0)
+		if ship_targets.has(s.index):
+			draw_arc(p, 10.0 + 2.0 * pulse, 0.0, TAU, 20, Color(0.45, 1.0, 0.8, 0.9), 1.5)
 		if s.index == selected:
 			draw_arc(p, 22.0, 0.0, TAU, 28, Color(1.0, 0.9, 0.4), 2.0)
 		if s.index == selected or s.index == Cosmos.view_index or (s.has_life() and s.tech >= GalaxySim.TECH_FOR_TRAVEL):
@@ -381,6 +414,9 @@ func _refresh_info() -> void:
 		_raider.visible = false
 		_contact_label.visible = false
 		_contact_row.visible = false
+		_lineage_label.visible = false
+		_doctrine_row.visible = false
+		_ship_button.visible = false
 		_travel_button.disabled = true
 		_travel_button.text = "Solo da osservare"
 		return
@@ -402,6 +438,7 @@ func _refresh_info() -> void:
 	if choosing_start and not s.collapsed:
 		_travel_button.disabled = false
 		_travel_button.text = "Comincia qui"
+	_refresh_lineage(g, s)
 	var pending: bool = g.pending_contact.x >= 0
 	_contact_label.visible = pending
 	_contact_row.visible = pending
@@ -410,6 +447,32 @@ func _refresh_info() -> void:
 		var other: SpeciesState = g.species[g.pending_contact.y]
 		_contact_label.text = "Primo contatto: i %s incontrano i %s (%s). Come si presentano?" % [
 			mine.display_name, other.display_name, _temper(other)]
+
+
+## Quello che il giocatore decide per la sua stirpe: direttiva (sui suoi mondi) e navi (verso i mondi liberi).
+func _refresh_lineage(g: GalaxySim, s: StarSystemState) -> void:
+	var me: GardenerState = Cosmos.player()
+	var mine: SpeciesState = g.lineage_of(0) if me != null else null
+	var own_world: bool = mine != null and s.has_life() and s.species_id == mine.id
+	var free_world: bool = mine != null and not s.collapsed and s.species_id < 0 and not choosing_start
+	_doctrine_row.visible = own_world
+	_ship_button.visible = free_world
+	_lineage_label.visible = own_world or free_world
+	if own_world:
+		_lineage_label.text = "La tua stirpe, i %s. Direttiva: %s (%s)." % [mine.display_name,
+			GalaxySim.DOCTRINE_NAMES[me.doctrine].to_lower(), GalaxySim.DOCTRINE_TEXT[me.doctrine]]
+		for value: int in _doctrine_buttons.size():
+			_doctrine_buttons[value].theme_type_variation = UiTheme.SELECTED_BUTTON if value == me.doctrine else &""
+			_doctrine_buttons[value].disabled = value != me.doctrine and g.steps_done < me.doctrine_ready_at
+	elif free_world:
+		var why: String = g.ship_refusal(0, s.index)
+		_ship_button.disabled = why != ""
+		if why == "":
+			var from: StarSystemState = g.systems[g.ship_source(0, s.index)]
+			_lineage_label.text = "Una nave dei %s può partire da %s: arriva tra %s." % [mine.display_name, from.display_name,
+				SimClock.format_years(g.travel_steps(from, s) * SimClock.STEP_YEARS)]
+		else:
+			_lineage_label.text = "Nave: %s" % why
 
 
 ## Il punto sulla mappa ha il colore e la taglia del tipo di stella; il buco nero è un anello.
@@ -454,6 +517,9 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	else:
 		text += "%d %s%s. " % [s.planet_count, "pianeta" if s.planet_count == 1 else "pianeti",
 			(" e %d %s" % [s.moon_count, "luna" if s.moon_count == 1 else "lune"]) if s.moon_count > 0 else ""]
+	for k: GardenerState in g.gardeners:
+		if k.bot and k.home == s.index and not s.has_life():
+			text += "Lo sta curando %s, un giardiniere rivale. " % k.display_name
 	if not s.has_life():
 		var open: bool = s.index != Cosmos.view_index and g.window_of(s) > 0.6
 		return text + ("Sterile, ma la finestra di vita è aperta." if open else "Sterile.")
@@ -462,6 +528,8 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 		sp.display_name, _temper(sp), roundi(s.population * 100.0), roundi(s.tech * 100.0)]
 	if s.tech >= GalaxySim.TECH_FOR_TRAVEL:
 		text += " · viaggia tra le stelle (regione di %d sistemi)" % g.region_size(sp.id)
+	if sp.gardener > 0:
+		text += "\nÈ la stirpe di %s, un giardiniere rivale." % g.gardeners[sp.gardener].display_name
 	if sp.witnessed:
 		text += "\nL'hai vista nascere tu: la sua vita conta per la tua eredità."
 	if s.hybrid_of >= 0:

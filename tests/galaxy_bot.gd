@@ -11,6 +11,7 @@ var _travels: int = 0
 var _bound_steps: int = 0
 var _contacts: int = 0
 var _errors: int = 0
+var _ships: int = 0
 
 
 func _ready() -> void:
@@ -51,6 +52,15 @@ func _act() -> void:
 		var other: SpeciesState = g.species[g.pending_contact.y]
 		_contacts += 1
 		g.answer_contact(GalaxySim.Approach.TRADE if other.aggression < 0.45 else GalaxySim.Approach.OBSERVE)
+	# La sua stirpe: scienza finché non viaggia, poi espansione; ogni nave pronta parte verso il primo mondo raggiungibile.
+	var me: GardenerState = Cosmos.player()
+	if me != null and g.lineage_of(0) != null:
+		var targets: PackedInt32Array = g.ship_targets(0)
+		if not targets.is_empty() and Cosmos.command({"verb": "ship", "to": targets[0]}) == "":
+			_ships += 1
+		var wanted: int = GalaxySim.Doctrine.EXPANSION if me.ships_sent > 0 or not targets.is_empty() else GalaxySim.Doctrine.SCIENCE
+		if me.doctrine != wanted and g.steps_done >= me.doctrine_ready_at:
+			Cosmos.command({"verb": "doctrine", "value": wanted})
 	# Libero e qui non c'è più niente da fare: cerca il sistema sterile con la stella più longeva.
 	if not g.bound and (sim.phase >= SolarSystemSim.Phase.COLLAPSE or Cosmos.current_system().has_life()):
 		var best: int = -1
@@ -111,6 +121,11 @@ func _on_cycle_finished(summary: Dictionary, before: Dictionary, after: Dictiona
 		before["tolerance_systems"], after["tolerance_systems"], before["tolerance_region"], after["tolerance_region"],
 		before["tolerance_biomass"], after["tolerance_biomass"], before["aggression"], after["aggression"],
 		before["hybrid_knowledge"], after["hybrid_knowledge"]])
+	var places: PackedStringArray = []
+	for row: Dictionary in summary.get("ranking", []):
+		places.append("%s %d" % [row["name"], roundi(row["score"])])
+	print("   classifica: %s | navi mandate dal giocatore %d" % [", ".join(places), _ships])
+	_ships = 0
 	_travels = 0
 	_bound_steps = 0
 	_contacts = 0

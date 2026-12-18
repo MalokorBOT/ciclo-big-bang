@@ -22,7 +22,8 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Shader scritti per il renderer Compatibility (WebGL2). Niente thread nella build Web.
 - Ogni task si chiude dopo la prova sulla build Web da iPhone.
 - Asset definitivi (Blender, Tripo, Ludo) solo dopo la chiusura di M1.
-- Multiplayer fuori scope finché non viene deciso esplicitamente.
+- Multiplayer: le regole sono già quelle di una partita a più giocatori (giardinieri, comandi, registro), ma la rete
+  (server, stanze, scambio dei comandi) non esiste e non si costruisce finché non viene deciso esplicitamente.
 
 ## Mappa del codice (M1 + M2)
 
@@ -104,6 +105,15 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Aspetto dell'interfaccia: `ui/theme/ui_theme.gd` (`UiTheme.make()`) è l'unico Theme, costruito in codice; `Hud` lo dà a
   ogni suo pannello di primo livello (un CanvasLayer non lo passa ai figli). Varianti: `Title`, `DimLabel`,
   `ActionButton` (interventi), `SelectedButton`. Il pannello del pianeta mostra barre; i numeri stanno sotto "Dettagli".
+- Giardinieri: `GalaxySim.gardeners` (`systems/gardener_state.gd`). Il giocatore è il numero 0, più tre bot rivali
+  (`Cosmos.RIVALS`); ognuno cura un sistema (`home`) e la specie che ci nasce è la sua stirpe (`SpeciesState.gardener`).
+  Una stirpe guidata non si espande da sola: il giardiniere le dà una direttiva (`GalaxySim.Doctrine`: equilibrio,
+  crescita, scienza, difesa, espansione) e decide dove mandare ogni nave. I bot usano le stesse regole (`_bots`).
+  Ogni azione passa da `GalaxySim.command(cmd)` (verbi `home`, `ship`, `doctrine`, `contact`) e finisce in
+  `command_log` con il passo: stesso seme + stesso registro = stessa galassia (`replay_command`, `test_gardeners`).
+  È lo schema per il multiplayer: si scambiano i comandi, non lo stato. Limiti noti: gli interventi dentro il sistema
+  osservato (orbite, Devia, Proteggi, Cometa) non sono ancora comandi del registro, e la simulazione di dettaglio gira
+  solo per il sistema che guarda il giocatore locale. Classifica: `GalaxySim.ranking()`, a schermo "Stirpi".
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

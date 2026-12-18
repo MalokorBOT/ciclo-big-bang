@@ -38,6 +38,24 @@ const TECH_FOR_PROBES: float = 0.65
 const ABDUCTIONS_FOR_HYBRID: int = 2
 ## Passi concessi al giocatore per decidere un contatto prima che valga "Osservazione".
 const CONTACT_TIMEOUT_STEPS: int = 400
+## Direttiva che un giardiniere dà alla sua stirpe: spinge una cosa e frena le altre.
+enum Doctrine { BALANCE, GROWTH, SCIENCE, DEFENSE, EXPANSION }
+const DOCTRINE_NAMES: Array[String] = ["Equilibrio", "Crescita", "Scienza", "Difesa", "Espansione"]
+const DOCTRINE_TEXT: Array[String] = [
+	"un po' di tutto, niente di più",
+	"la popolazione cresce in fretta; scienza e difesa rallentano",
+	"lo sviluppo corre; la popolazione cresce piano",
+	"regge il doppio in guerra; cresce e studia più piano",
+	"navi più spesso e più lontano; cresce e studia più piano",
+]
+const GROWTH_FACTOR: Array[float] = [1.1, 1.6, 0.85, 0.85, 0.85]
+const TECH_FACTOR: Array[float] = [1.1, 0.85, 1.7, 0.85, 0.85]
+const GUARD_FACTOR: Array[float] = [1.1, 0.85, 0.85, 2.0, 0.85]
+const REACH_FACTOR: Array[float] = [1.1, 0.9, 0.9, 0.9, 1.5]
+## Una stirpe guidata prepara una nave ogni tanti passi (250 milioni di anni), e cambia direttiva non più spesso di così.
+const SHIP_COOLDOWN_STEPS: int = 250
+const DOCTRINE_COOLDOWN_STEPS: int = 150
+const HOME_SPARK_BONUS: float = 2.0
 const SYLLABLES: Array[String] = ["ka", "re", "mi", "tho", "ul", "en", "sa", "vi", "or", "ne", "ta", "lu", "ix", "be", "do", "ar", "ze", "ph", "yo", "ga"]
 
 var config: GalaxyConfig
@@ -96,6 +114,12 @@ var conquests: int = 0
 var raider_extinctions: int = 0
 
 var _rng: RandomNumberGenerator
+
+## I giardinieri: chi guida una stirpe (persone o bot). Vuoto = galassia senza nessuno, come nei test di sola simulazione.
+var gardeners: Array[GardenerState] = []
+## Ogni decisione presa da un giardiniere, con il passo in cui è stata presa. Stesso seme + stesso registro = stessa
+## galassia su ogni dispositivo: è la base per giocare in più persone (si scambiano solo i comandi, non lo stato).
+var command_log: Array[Dictionary] = []
 
 
 func _init(p_config: GalaxyConfig, p_universe_seed: int, p_cycle_index: int, p_memory: RaiderMemory) -> void:
@@ -269,6 +293,7 @@ func step() -> void:
 	_land_ships()
 	if steps_done % 10 == 0:
 		_expand()
+		_bots()
 		_disasters()
 		_contacts()
 	_trade_and_war()
@@ -312,7 +337,9 @@ func _spark_life() -> void:
 		if s.collapsed or s.species_id >= 0 or s.index == focus:
 			continue
 		var w: float = window_of(s)
-		if w > 0.6 and _rng.randf() < config.spark_chance * (w - 0.6) / 0.4:
+		# Un sistema curato da un giardiniere ha più occasioni: è il suo lavoro.
+		var care: float = HOME_SPARK_BONUS if _home_of(s.index) >= 0 else 1.0
+		if w > 0.6 and _rng.randf() < config.spark_chance * care * (w - 0.6) / 0.4:
 			_birth(s, Genome.random(_rng), false)
 
 
@@ -321,6 +348,12 @@ func _birth(s: StarSystemState, genome: Genome, witnessed: bool) -> SpeciesState
 	sp.witnessed = witnessed
 	species.append(sp)
 	species_born += 1
+	# Nata nel sistema curato da un giardiniere che non ha una stirpe viva: da ora è la sua.
+	var keeper: int = _home_of(s.index)
+	if keeper >= 0 and (gardeners[keeper].species < 0 or not species[gardeners[keeper].species].alive):
+		sp.gardener = keeper
+		gardeners[keeper].species = sp.id
+		gardeners[keeper].ship_ready_at = steps_done + SHIP_COOLDOWN_STEPS
 	s.species_id = sp.id
 	s.population = maxf(s.population, 0.05)
 	s.tech = 0.0
@@ -351,9 +384,9 @@ func _grow() -> void:
 		if s.index != focus:
 			# Fuori dalla finestra la vita rallenta ma non sparisce: è già adattata.
 			var w: float = 0.4 + 0.6 * window_of(s)
-			s.population += config.growth_rate * w * (1.0 - s.population) - s.corruption * 0.006
+			s.population += config.growth_rate * _factor(s.species_id, GROWTH_FACTOR) * w * (1.0 - s.population) - s.corruption * 0.006
 			s.population = clampf(s.population, 0.0, 1.0)
-		s.tech = minf(1.0, s.tech + config.tech_rate * s.population * (1.0 - s.corruption))
+		s.tech = minf(1.0, s.tech + config.tech_rate * _factor(s.species_id, TECH_FACTOR) * s.population * (1.0 - s.corruption))
 		s.corruption = maxf(0.0, s.corruption - 0.0005)
 		if s.population <= 0.01 and s.index != focus:
 			if s.corruption > 0.1:
@@ -373,6 +406,12 @@ func _disasters() -> void:
 		var restless: float = 3.0 if s.star_kind == StarCatalog.Kind.RED_DWARF else (0.0 if StarCatalog.is_remnant(s.star_kind) else 1.0)
 		var chance: float = 10.0 * (HazardSystem.FLARE_RATE * restless * 0.3 + HazardSystem.IMPACT_RATE * 0.3 + HazardSystem.SUPERNOVA_RATE)
 		if _rng_disaster.randf() < chance:
+			# Un giardiniere bot con un intervento pronto lo spende per salvare i suoi (come fa una persona con Devia e Proteggi).
+			var keeper: int = species[s.species_id].gardener
+			if keeper >= 0 and gardeners[keeper].bot and gardeners[keeper].energy >= 1.0:
+				gardeners[keeper].energy -= 1.0
+				gardeners[keeper].saves += 1
+				continue
 			# Chi sa già viaggiare tra le stelle sa anche difendersi meglio.
 			s.population *= lerpf(_rng_disaster.randf_range(0.55, 0.9), 1.0, 0.6 * s.tech)
 			disasters += 1
@@ -383,28 +422,53 @@ func _expand() -> void:
 	for s: StarSystemState in systems:
 		if not s.has_life() or s.tech < TECH_FOR_TRAVEL or s.population < 0.5:
 			continue
+		# Le stirpi guidate non partono da sole: decide il loro giardiniere (vedi command e _bots).
+		if species[s.species_id].gardener >= 0:
+			continue
 		if _rng.randf() > 0.02 * (0.5 + species[s.species_id].aggression):
 			continue
-		var reach: float = config.travel_range * s.tech
-		var best: StarSystemState = null
-		var best_distance: float = reach
-		for t: StarSystemState in systems:
-			# Dove non ci sono pianeti non c'è dove posarsi.
-			if t.collapsed or t.species_id >= 0 or t.planet_count == 0 or _ship_heading_to(t.index, s.species_id):
-				continue
-			var d: float = s.position.distance_to(t.position)
-			if d < best_distance:
-				best_distance = d
-				best = t
-		if best == null:
+		var best: int = _nearest_target(s)
+		if best >= 0:
+			_launch(s, systems[best])
+
+
+## Il sistema libero più vicino che una nave partita da qui può raggiungere, -1 se non ce n'è.
+func _nearest_target(s: StarSystemState) -> int:
+	var best: int = -1
+	var best_distance: float = reach_of(s)
+	for t: StarSystemState in systems:
+		if not _can_land(t, s.species_id):
 			continue
-		# La nave parte adesso e arriva dopo anni luce di viaggio: nel frattempo può succedere di tutto.
-		s.population -= 0.15
-		var years: float = Astro.travel_years(Astro.light_years(best_distance), Astro.ship_speed_c(s.tech))
-		var arrive: int = steps_done + maxi(1, ceili(years / (SimClock.STEP_YEARS * SimClock.REAL_YEARS_PER_YEAR)))
-		ships.append({"from": s.index, "to": best.index, "species": s.species_id, "depart": steps_done, "arrive": arrive, "tech": s.tech})
-		ships_launched += 1
-		ship_launched.emit(s.index, best.index, s.species_id, arrive)
+		var d: float = s.position.distance_to(t.position)
+		if d < best_distance:
+			best_distance = d
+			best = t.index
+	return best
+
+
+## Dove non ci sono pianeti non c'è dove posarsi; e una nave per specie basta.
+func _can_land(t: StarSystemState, species_id: int) -> bool:
+	return not (t.collapsed or t.species_id >= 0 or t.planet_count == 0 or _ship_heading_to(t.index, species_id))
+
+
+## Quanto lontano arriva una nave che parte da questo sistema (unità di mappa).
+func reach_of(s: StarSystemState) -> float:
+	return config.travel_range * s.tech * _factor(s.species_id, REACH_FACTOR)
+
+
+## Anni di gioco (passi) che una nave ci mette da un sistema all'altro.
+func travel_steps(from: StarSystemState, to: StarSystemState) -> int:
+	var years: float = Astro.travel_years(Astro.light_years(from.position.distance_to(to.position)), Astro.ship_speed_c(from.tech))
+	return maxi(1, ceili(years / (SimClock.STEP_YEARS * SimClock.REAL_YEARS_PER_YEAR)))
+
+
+## La nave parte adesso e arriva dopo anni luce di viaggio: nel frattempo può succedere di tutto.
+func _launch(s: StarSystemState, t: StarSystemState) -> void:
+	s.population -= 0.15
+	var arrive: int = steps_done + travel_steps(s, t)
+	ships.append({"from": s.index, "to": t.index, "species": s.species_id, "depart": steps_done, "arrive": arrive, "tech": s.tech})
+	ships_launched += 1
+	ship_launched.emit(s.index, t.index, s.species_id, arrive)
 
 
 func _ship_heading_to(system: int, species_id: int) -> bool:
@@ -452,17 +516,42 @@ func _contacts() -> void:
 			_pending_since = steps_done
 			contact_pending.emit(pending_contact.x, pending_contact.y)
 		elif own < 0:
-			_set_relation(a.species_id, b.species_id, _natural_relation(species[a.species_id], species[b.species_id]))
+			var guided: int = _bot_species_in(a.species_id, b.species_id)
+			if guided >= 0:
+				var other_id: int = b.species_id if guided == a.species_id else a.species_id
+				_set_relation(guided, other_id, _approach_value(species[guided], species[other_id], _bot_approach(species[guided], species[other_id])))
+			else:
+				_set_relation(a.species_id, b.species_id, _natural_relation(species[a.species_id], species[b.species_id]))
 
 
 ## -1 se nessuna delle due è la specie a cui il giocatore è vincolato, altrimenti il suo id.
 func _player_species_in(a: int, b: int) -> int:
-	if not bound or bound_system < 0:
-		return -1
-	var mine: int = systems[bound_system].species_id
-	if mine == a or mine == b:
-		return mine
+	if bound and bound_system >= 0:
+		var mine: int = systems[bound_system].species_id
+		if mine == a or mine == b:
+			return mine
+	# La stirpe di una persona resta sua anche quando si è allargata oltre il sistema d'origine.
+	for g: GardenerState in gardeners:
+		if not g.bot and g.species >= 0 and species[g.species].alive and (g.species == a or g.species == b):
+			return g.species
 	return -1
+
+
+func _bot_species_in(a: int, b: int) -> int:
+	for id: int in [a, b]:
+		var keeper: int = species[id].gardener
+		if keeper >= 0 and gardeners[keeper].bot:
+			return id
+	return -1
+
+
+## Come si presenta un bot: forte e aggressivo intimidisce, davanti a un vicino feroce osserva, altrimenti scambia.
+func _bot_approach(mine: SpeciesState, other: SpeciesState) -> Approach:
+	if mine.aggression > 0.6 and _species_strength(mine.id) > _species_strength(other.id) * 1.2:
+		return Approach.INTIMIDATE
+	if other.aggression > 0.65:
+		return Approach.OBSERVE
+	return Approach.TRADE
 
 
 ## Le specie simulate reagiscono in base a genoma e memoria degli incontri passati.
@@ -488,8 +577,21 @@ func _set_relation(a: int, b: int, value: float) -> void:
 func answer_contact(approach: Approach) -> float:
 	if pending_contact.x < 0:
 		return 0.0
+	command_log.append({"step": steps_done, "verb": "contact", "g": maxi(species[pending_contact.x].gardener, 0), "approach": approach})
+	return _answer_contact(approach)
+
+
+func _answer_contact(approach: Approach) -> float:
 	var mine: SpeciesState = species[pending_contact.x]
 	var other: SpeciesState = species[pending_contact.y]
+	var value: float = _approach_value(mine, other, approach)
+	pending_contact = Vector2i(-1, -1)
+	_set_relation(mine.id, other.id, value)
+	return relation(mine.id, other.id)
+
+
+## La relazione che nasce da un approccio; chi lo riceve se ne ricorderà nei cicli di incontri successivi.
+func _approach_value(mine: SpeciesState, other: SpeciesState, approach: Approach) -> float:
 	var value: float = 0.0
 	match approach:
 		Approach.TRADE:
@@ -503,9 +605,7 @@ func answer_contact(approach: Approach) -> float:
 		Approach.CONFLICT:
 			value = -1.0
 	other.encounter_memory[mine.id] = clampf(other.encounter_memory.get(mine.id, 0.0) + (0.2 if value > 0.0 else -0.3), -1.0, 1.0)
-	pending_contact = Vector2i(-1, -1)
-	_set_relation(mine.id, other.id, value)
-	return relation(mine.id, other.id)
+	return value
 
 
 func _resolve_pending_contact() -> void:
@@ -515,7 +615,7 @@ func _resolve_pending_contact() -> void:
 	if gone:
 		pending_contact = Vector2i(-1, -1)
 	elif steps_done - _pending_since > CONTACT_TIMEOUT_STEPS:
-		answer_contact(Approach.OBSERVE)
+		_answer_contact(Approach.OBSERVE)
 
 
 func _species_strength(species_id: int) -> float:
@@ -554,7 +654,7 @@ func _war_damage(target: StarSystemState, force: float, attacker: int) -> void:
 		return
 	if steps_done < target.truce_until:
 		return
-	target.population -= 0.004 * force
+	target.population -= 0.004 * force / _factor(target.species_id, GUARD_FACTOR)
 	if target.population <= 0.02 and species[attacker].alive:
 		var loser: int = target.species_id
 		_remove_life(target)
@@ -699,7 +799,11 @@ func focus_report(life: bool, biomass: float, genome: Genome) -> int:
 	if life:
 		if s.species_id < 0:
 			# Nata sotto gli occhi del giocatore: da ora è vincolato a questo sistema.
-			_birth(s, genome, true)
+			var born: SpeciesState = _birth(s, genome, true)
+			if born.gardener < 0 and not gardeners.is_empty() and not gardeners[0].bot and (gardeners[0].species < 0 or not species[gardeners[0].species].alive):
+				born.gardener = 0
+				gardeners[0].species = born.id
+				gardeners[0].ship_ready_at = steps_done + SHIP_COOLDOWN_STEPS
 			bound = true
 			bound_system = s.index
 			bound_changed.emit(true, s.index)
@@ -720,6 +824,14 @@ func _score_and_stats() -> void:
 		# Eredità: la vita delle specie nate sotto gli occhi del giocatore, ovunque arrivino.
 		if species[s.species_id].witnessed and s.index != focus:
 			score += s.population * SimClock.STEP_YEARS / 1000.0
+		# Stesso conto per ogni giardiniere, persona o bot: la popolazione dei mondi della sua stirpe, passo dopo passo.
+		var keeper: int = species[s.species_id].gardener
+		if keeper >= 0:
+			gardeners[keeper].score += s.population * SimClock.STEP_YEARS / 1000.0
+	for g: GardenerState in gardeners:
+		g.energy = minf(SolarSystemSim.GARDENER_ENERGY_MAX, g.energy + 1.0 / SolarSystemSim.GARDENER_RECHARGE_STEPS)
+		if g.species >= 0 and not species[g.species].alive:
+			g.species = -1
 	peak_living = maxi(peak_living, living)
 	for size: int in sizes.values():
 		peak_region = maxi(peak_region, size)
@@ -741,3 +853,232 @@ func summary() -> Dictionary:
 		"living_at_end": living_systems(),
 		"score": roundi(score),
 	}
+
+
+# ---------------- Giardinieri: persone e bot ----------------
+
+## Aggiunge un giardiniere. I bot scelgono subito il sistema da curare.
+func add_gardener(display_name: String, bot: bool, color: Color) -> GardenerState:
+	var g := GardenerState.new(gardeners.size(), display_name, bot, color)
+	gardeners.append(g)
+	if bot:
+		g.home = _best_home(g.id)
+	return g
+
+
+## Il giardiniere che cura questo sistema, -1 se nessuno.
+func _home_of(system: int) -> int:
+	for g: GardenerState in gardeners:
+		if g.home == system:
+			return g.id
+	return -1
+
+
+## Il sistema libero più promettente: orbite adatte alla vita e stella che dura (lo stesso criterio del consiglio al giocatore).
+func _best_home(for_gardener: int) -> int:
+	var best: int = -1
+	var best_value: float = 0.0
+	for s: StarSystemState in systems:
+		if s.collapsed or s.species_id >= 0 or s.planet_count == 0 or s.index == focus:
+			continue
+		var taken: int = _home_of(s.index)
+		if taken >= 0 and taken != for_gardener:
+			continue
+		var left: float = clampf(float(s.collapse_step - steps_done) / total_steps, 0.0, 1.0)
+		var value: float = maxf(s.orbit_fit - 0.3, 0.001 * s.planet_count) * left
+		if value > best_value:
+			best_value = value
+			best = s.index
+	return best
+
+
+func _factor(species_id: int, table: Array[float]) -> float:
+	if species_id < 0 or species_id >= species.size():
+		return 1.0
+	var keeper: int = species[species_id].gardener
+	return table[gardeners[keeper].doctrine] if keeper >= 0 else 1.0
+
+
+## La stirpe viva di un giardiniere, null se non ne ha.
+func lineage_of(gardener: int) -> SpeciesState:
+	if gardener < 0 or gardener >= gardeners.size():
+		return null
+	var id: int = gardeners[gardener].species
+	return species[id] if id >= 0 and species[id].alive else null
+
+
+## Da dove partirebbe una nave di questo giardiniere per arrivare lì: il suo sistema pronto più vicino. -1 se nessuno ci arriva.
+func ship_source(gardener: int, to: int) -> int:
+	var sp: SpeciesState = lineage_of(gardener)
+	if sp == null or to < 0 or to >= systems.size():
+		return -1
+	var best: int = -1
+	var best_distance: float = INF
+	for s: StarSystemState in systems:
+		if not s.has_life() or s.species_id != sp.id or s.tech < TECH_FOR_TRAVEL or s.population < 0.5:
+			continue
+		var d: float = s.position.distance_to(systems[to].position)
+		if d <= reach_of(s) and d < best_distance:
+			best_distance = d
+			best = s.index
+	return best
+
+
+## Perché questo giardiniere non può mandare una nave lì adesso; stringa vuota se può.
+func ship_refusal(gardener: int, to: int) -> String:
+	var sp: SpeciesState = lineage_of(gardener)
+	if sp == null:
+		return "Non hai ancora una stirpe."
+	if to < 0 or to >= systems.size() or systems[to].collapsed:
+		return "Lì non c'è più una stella."
+	var t: StarSystemState = systems[to]
+	if t.species_id >= 0:
+		return "Quel sistema è già abitato."
+	if t.planet_count == 0:
+		return "Lì non ci sono pianeti su cui posarsi."
+	if _ship_heading_to(to, sp.id):
+		return "Una tua nave è già in viaggio verso lì."
+	if steps_done < gardeners[gardener].ship_ready_at:
+		return "La prossima nave è pronta tra %s." % SimClock.format_years((gardeners[gardener].ship_ready_at - steps_done) * SimClock.STEP_YEARS)
+	if ship_source(gardener, to) < 0:
+		return "Troppo lontano, o nessun tuo mondo è abbastanza sviluppato e popolato per partire."
+	return ""
+
+
+## I sistemi che questo giardiniere può raggiungere con una nave adesso.
+func ship_targets(gardener: int) -> PackedInt32Array:
+	var found := PackedInt32Array()
+	if lineage_of(gardener) == null or steps_done < gardeners[gardener].ship_ready_at:
+		return found
+	for t: StarSystemState in systems:
+		if ship_refusal(gardener, t.index) == "":
+			found.append(t.index)
+	return found
+
+
+## L'unica porta da cui un giardiniere agisce sulla galassia. Restituisce "" se il comando è stato eseguito, altrimenti
+## il motivo del rifiuto. I comandi eseguiti finiscono nel registro con il passo: rieseguirli nello stesso ordine sullo
+## stesso seme ricostruisce la stessa galassia (vedi replay_command).
+func command(cmd: Dictionary) -> String:
+	var why: String = _execute(cmd)
+	if why == "":
+		var entry: Dictionary = cmd.duplicate()
+		entry["step"] = steps_done
+		command_log.append(entry)
+	return why
+
+
+## Riesegue un comando preso da un registro (senza scriverlo di nuovo).
+func replay_command(cmd: Dictionary) -> String:
+	if (cmd["verb"] as String) == "contact":
+		if pending_contact.x >= 0:
+			_answer_contact(cmd["approach"] as int)
+		return ""
+	return _execute(cmd)
+
+
+func _execute(cmd: Dictionary) -> String:
+	var who: int = cmd.get("g", -1)
+	if who < 0 or who >= gardeners.size() or ended:
+		return "Giardiniere sconosciuto."
+	var g: GardenerState = gardeners[who]
+	match cmd.get("verb", "") as String:
+		"home":
+			var system: int = cmd.get("system", -1)
+			if system < 0 or system >= systems.size():
+				return "Sistema sconosciuto."
+			# Un bot senza stirpe che curava lo stesso sistema si sposta altrove: una persona ha la precedenza.
+			var other: int = _home_of(system)
+			g.home = system
+			if other >= 0 and other != who and gardeners[other].bot:
+				gardeners[other].home = -1
+				gardeners[other].home = _best_home(other)
+			return ""
+		"ship":
+			var to: int = cmd.get("to", -1)
+			var why: String = ship_refusal(who, to)
+			if why != "":
+				return why
+			_launch(systems[ship_source(who, to)], systems[to])
+			g.ship_ready_at = steps_done + roundi(SHIP_COOLDOWN_STEPS / REACH_FACTOR[g.doctrine])
+			g.ships_sent += 1
+			return ""
+		"doctrine":
+			var value: int = cmd.get("value", -1)
+			if value < 0 or value >= Doctrine.size():
+				return "Direttiva sconosciuta."
+			if lineage_of(who) == null:
+				return "Non hai ancora una stirpe a cui dare direttive."
+			if value == g.doctrine:
+				return "È già la direttiva in corso."
+			if steps_done < g.doctrine_ready_at:
+				return "La stirpe sta ancora cambiando rotta: riprova tra %s." % SimClock.format_years((g.doctrine_ready_at - steps_done) * SimClock.STEP_YEARS)
+			g.doctrine = value
+			g.doctrine_ready_at = steps_done + DOCTRINE_COOLDOWN_STEPS
+			return ""
+		"contact":
+			if pending_contact.x < 0 or species[pending_contact.x].gardener != who:
+				return "Nessun contatto da decidere."
+			_answer_contact(cmd.get("approach", Approach.OBSERVE) as int)
+			return ""
+	return "Comando sconosciuto."
+
+
+## I bot giocano con le stesse regole di una persona: curano un sistema, danno una direttiva, mandano navi.
+func _bots() -> void:
+	for g: GardenerState in gardeners:
+		if not g.bot:
+			continue
+		var sp: SpeciesState = lineage_of(g.id)
+		if sp == null:
+			# Senza stirpe: se il sistema curato è morto o l'ha preso qualcun altro, ne sceglie un altro.
+			if g.home < 0 or systems[g.home].collapsed or systems[g.home].species_id >= 0:
+				g.home = _best_home(g.id)
+			continue
+		if steps_done >= g.doctrine_ready_at:
+			var wanted: int = _bot_doctrine(g, sp)
+			if wanted != g.doctrine:
+				_execute({"verb": "doctrine", "g": g.id, "value": wanted})
+		if steps_done >= g.ship_ready_at:
+			var targets: PackedInt32Array = ship_targets(g.id)
+			if not targets.is_empty():
+				# Il più vicino a uno dei suoi mondi: arriva prima.
+				var best: int = targets[0]
+				var best_steps: int = travel_steps(systems[ship_source(g.id, best)], systems[best])
+				for t: int in targets:
+					var n: int = travel_steps(systems[ship_source(g.id, t)], systems[t])
+					if n < best_steps:
+						best_steps = n
+						best = t
+				_execute({"verb": "ship", "g": g.id, "to": best})
+
+
+func _bot_doctrine(g: GardenerState, sp: SpeciesState) -> int:
+	var at_war: bool = false
+	var best_tech: float = 0.0
+	for s: StarSystemState in systems:
+		if not s.has_life() or s.species_id != sp.id:
+			continue
+		best_tech = maxf(best_tech, s.tech)
+	for other: SpeciesState in species:
+		if other.alive and other.id != sp.id and has_relation(sp.id, other.id) and relation(sp.id, other.id) <= WAR_FROM:
+			at_war = true
+	if at_war:
+		return Doctrine.DEFENSE
+	if best_tech < TECH_FOR_TRAVEL:
+		return Doctrine.SCIENCE
+	if region_size(sp.id) < 4:
+		return Doctrine.EXPANSION
+	return Doctrine.GROWTH
+
+
+## Classifica dei giardinieri, dal primo all'ultimo: {id, name, color, bot, score, species}.
+func ranking(extra_for_first: float = 0.0) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for g: GardenerState in gardeners:
+		var sp: SpeciesState = lineage_of(g.id)
+		rows.append({"id": g.id, "name": g.display_name, "color": g.color, "bot": g.bot,
+			"score": g.score + (extra_for_first if g.id == 0 else 0.0), "species": sp.display_name if sp != null else ""})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["score"] > b["score"] if a["score"] != b["score"] else a["id"] < b["id"])
+	return rows

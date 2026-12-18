@@ -40,6 +40,7 @@ const TESTS: Array[String] = [
 	"test_new_chemistry",
 	"test_hazards",
 	"test_orbit_conservation",
+	"test_gardeners",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1116,4 +1117,102 @@ func test_orbit_conservation() -> bool:
 	var dl: float = absf((l_max - l_min) / l_min)
 	check(de < 0.002 and dl < 0.002, "orbite: lungo un'orbita energia e momento angolare si conservano (ΔE/E %.5f, ΔL/L %.5f)" % [de, dl])
 	_near(e_min, -gm / (2.0 * a), absf(gm / (2.0 * a)) * 0.002, "orbite: l'energia è quella della formula, -GM/2a")
+	return true
+
+
+## Una partita con tre giardinieri: una "persona" guidata da una regola fissa e due bot.
+func _gardener_game(seed_value: int, log: Array[Dictionary]) -> GalaxySim:
+	var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+	g.add_gardener("Persona", false, Color.WHITE)
+	g.add_gardener("Bot A", true, Color.RED)
+	g.add_gardener("Bot B", true, Color.BLUE)
+	var replay: bool = not log.is_empty()
+	var next: int = 0
+	if not replay:
+		g.command({"verb": "home", "g": 0, "system": g._best_home(0)})
+	while not g.ended:
+		if replay:
+			while next < log.size() and (log[next]["step"] as int) == g.steps_done:
+				g.replay_command(log[next])
+				next += 1
+		elif g.steps_done % 40 == 0:
+			# La "persona": se resta senza stirpe cambia sistema, sceglie una direttiva, manda navi lontano (non al più vicino).
+			if g.lineage_of(0) == null:
+				if g.systems[g.gardeners[0].home].collapsed or g.systems[g.gardeners[0].home].species_id >= 0:
+					g.command({"verb": "home", "g": 0, "system": maxi(g._best_home(0), 0)})
+			else:
+				g.command({"verb": "doctrine", "g": 0, "value": GalaxySim.Doctrine.SCIENCE if g.steps_done < 3000 else GalaxySim.Doctrine.EXPANSION})
+				var targets: PackedInt32Array = g.ship_targets(0)
+				if not targets.is_empty():
+					g.command({"verb": "ship", "g": 0, "to": targets[targets.size() - 1]})
+			if g.pending_contact.x >= 0:
+				g.command({"verb": "contact", "g": 0, "approach": GalaxySim.Approach.TRADE})
+		g.step()
+	return g
+
+
+func _galaxy_print(g: GalaxySim) -> String:
+	var parts: PackedStringArray = []
+	for s: StarSystemState in g.systems:
+		parts.append("%d:%d:%.5f:%.5f" % [s.index, s.species_id, s.population, s.tech])
+	for k: GardenerState in g.gardeners:
+		parts.append("g%d:%.3f:%d:%d" % [k.id, k.score, k.ships_sent, k.species])
+	return "|".join(parts)
+
+
+func test_gardeners() -> bool:
+	# Senza giardinieri la galassia è quella di sempre: nessuna specie ha un padrone.
+	var wild := GalaxySim.new(load(GALAXY_PATH), 0, 0, RaiderMemory.new())
+	for step: int in 3000:
+		wild.step()
+	var owned: int = 0
+	for sp: SpeciesState in wild.species:
+		owned += 1 if sp.gardener >= 0 else 0
+	check(wild.gardeners.is_empty() and owned == 0 and wild.command({"verb": "ship", "g": 0, "to": 1}) != "" and wild.command_log.is_empty(),
+		"giardinieri: senza giardinieri nessuna specie ha un padrone e i comandi sono rifiutati")
+	# Una partita vera, poi la stessa ricostruita dal solo registro dei comandi.
+	var best: GalaxySim = null
+	var best_seed: int = 0
+	for seed_value: int in 6:
+		var game: GalaxySim = _gardener_game(seed_value, [])
+		if best == null or game.gardeners[0].ships_sent > best.gardeners[0].ships_sent:
+			best = game
+			best_seed = seed_value
+	var verbs: Dictionary = {}
+	for entry: Dictionary in best.command_log:
+		verbs[entry["verb"]] = int(verbs.get(entry["verb"], 0)) + 1
+	check(best.gardeners[0].ships_sent >= 1 and verbs.has("ship") and verbs.has("doctrine") and verbs.has("home"),
+		"giardinieri: la persona cura un sistema, dà direttive e manda %d navi (seme %d, comandi %s)" % [best.gardeners[0].ships_sent, best_seed, str(verbs)])
+	var bots_ships: int = best.gardeners[1].ships_sent + best.gardeners[2].ships_sent
+	check(bots_ships >= 1 and best.gardeners[1].home != best.gardeners[2].home, "giardinieri: i bot curano sistemi diversi e mandano navi (%d)" % bots_ships)
+	var again: GalaxySim = _gardener_game(best_seed, best.command_log)
+	check(_galaxy_print(again) == _galaxy_print(best), "giardinieri: stesso seme e stesso registro di comandi ricostruiscono la stessa galassia (%d comandi)" % best.command_log.size())
+	var other: GalaxySim = _gardener_game(best_seed, best.command_log.slice(0, maxi(best.command_log.size() / 2, 1)))
+	check(_galaxy_print(other) != _galaxy_print(best), "giardinieri: con metà dei comandi la storia è un'altra (le scelte contano)")
+	# Le regole di una nave: non verso un sistema abitato, non due volte di fila, non troppo lontano.
+	var g := GalaxySim.new(load(GALAXY_PATH), best_seed, 0, RaiderMemory.new())
+	g.add_gardener("Persona", false, Color.WHITE)
+	check(g.ship_refusal(0, 1) != "" and g.command({"verb": "doctrine", "g": 0, "value": 2}) != "", "giardinieri: senza stirpe niente navi e niente direttive")
+	var sp: SpeciesState = g._birth(g.systems[3], Genome.random(SimRandom.make(1, "stirpe")), false)
+	sp.gardener = 0
+	g.gardeners[0].species = sp.id
+	g.systems[3].population = 0.9
+	g.systems[3].tech = 0.9
+	var near: int = g._nearest_target(g.systems[3])
+	var far: int = -1
+	for t: StarSystemState in g.systems:
+		if t.index != 3 and g.systems[3].position.distance_to(t.position) > g.reach_of(g.systems[3]):
+			far = t.index
+	check(near >= 0 and g.ship_refusal(0, near) == "" and g.ship_refusal(0, 3) != "" and (far < 0 or g.ship_refusal(0, far) != ""),
+		"giardinieri: la nave parte solo verso un sistema libero e raggiungibile")
+	var before: float = g.systems[3].population
+	var sent: String = g.command({"verb": "ship", "g": 0, "to": near})
+	check(sent == "" and g.ships.size() == 1 and g.systems[3].population < before and g.command({"verb": "ship", "g": 0, "to": near}) != "" and g.ship_targets(0).is_empty(),
+		"giardinieri: partita la nave, la prossima va aspettata")
+	# Le direttive cambiano davvero le cose.
+	var grow: float = g._factor(sp.id, GalaxySim.GROWTH_FACTOR)
+	g.command({"verb": "doctrine", "g": 0, "value": GalaxySim.Doctrine.DEFENSE})
+	check(g.gardeners[0].doctrine == GalaxySim.Doctrine.DEFENSE and g._factor(sp.id, GalaxySim.GUARD_FACTOR) > 1.5 and g._factor(sp.id, GalaxySim.GROWTH_FACTOR) < grow
+		and g.command({"verb": "doctrine", "g": 0, "value": GalaxySim.Doctrine.GROWTH}) != "",
+		"giardinieri: la Difesa raddoppia la tenuta in guerra, rallenta la crescita, e non si cambia idea subito")
 	return true

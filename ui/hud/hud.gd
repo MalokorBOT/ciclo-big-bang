@@ -78,6 +78,7 @@ var _action_row: HBoxContainer
 var _speed_before_choice: float = 1.0
 var _choice_pending: bool = false
 var _star_label: Label
+var _rank_label: Label
 var _type_label: Label
 var _facts_label: Label
 var _stats_grid: GridContainer
@@ -104,6 +105,7 @@ func _ready() -> void:
 	_map.approach_chosen.connect(approach_chosen.emit)
 	_map.close_requested.connect(set_map_open.bind(false))
 	_map.start_chosen.connect(_on_start_chosen)
+	_map.command_requested.connect(_on_map_command)
 	_build_flash()
 	_big_bang = BigBangView.new()
 	add_child(_big_bang)
@@ -144,6 +146,8 @@ func _build_top() -> void:
 	_galaxy_label = _label(box, 15, true)
 	_galaxy_label.modulate = Color("a8d4ff")
 	_galaxy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rank_label = _label(box, 15, true)
+	_rank_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_raider_label = _label(box, 15, true)
 	_raider_label.modulate = Color("d9a3ff")
 	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -462,6 +466,17 @@ func set_map_open(open: bool) -> void:
 	_planet_panel.visible = not open and selected_planet >= 0
 
 
+## Un ordine dato dalla mappa alla propria stirpe: lo esegue la galassia, qui si dice com'è andata.
+func _on_map_command(cmd: Dictionary) -> void:
+	var why: String = Cosmos.command(cmd)
+	if why != "":
+		toast(why, 4.0)
+	elif cmd["verb"] == "ship":
+		toast("Nave partita verso %s." % Cosmos.galaxy.systems[cmd["to"]].display_name, 4.0)
+	elif cmd["verb"] == "doctrine":
+		toast("Nuova direttiva: %s." % GalaxySim.DOCTRINE_NAMES[cmd["value"]].to_lower(), 4.0)
+
+
 func map_flash(from_system: int, to_system: int, color: Color) -> void:
 	_map.flash(from_system, to_system, color)
 
@@ -536,9 +551,22 @@ func refresh() -> void:
 	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [
 		memory.cycles_seen, sim.raider.last_thought if local else g.raider_thought]
 	_raider_bar.value = clampf(maxf(sim.raider.last_excess if local else 0.0, g.raider_excess), 0.0, 1.0)
+	# Classifica dei giardinieri: chi sta lasciando più vita.
+	var rows: Array[Dictionary] = Cosmos.ranking()
+	_rank_label.visible = not rows.is_empty()
+	var places: PackedStringArray = []
+	for k: int in rows.size():
+		places.append("%d° %s %s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"]))])
+	_rank_label.text = "Stirpi: " + " · ".join(places)
+	if not rows.is_empty():
+		_rank_label.modulate = Color("ffe9a8") if rows[0]["id"] == 0 else Color("d6dcf0")
+	var ship_ready: bool = not g.gardeners.is_empty() and not g.ship_targets(0).is_empty()
 	if g.pending_contact.x >= 0 and not _map.visible:
 		_map_button.modulate = Color("fff2b0")
 		_map_button.text = "Galassia (!)"
+	elif ship_ready and not _map.visible and is_instance_valid(_map_button):
+		_map_button.modulate = Color("9dffd9")
+		_map_button.text = "Galassia · nave pronta"
 	elif is_instance_valid(_map_button):
 		_map_button.modulate = Color.WHITE
 		_map_button.text = "Galassia"
@@ -791,6 +819,13 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		"Regione più grande: %d sistemi · rotte di scambio: %d" % [summary.get("peak_region", 0), summary.get("trades", 0)],
 		"Guerre: %d · conquiste: %d · ibridi: %d" % [summary.get("wars", 0), summary.get("conquests", 0), summary.get("hybrids", 0)],
 	]
+	var rows: Array = summary.get("ranking", [])
+	if not rows.is_empty():
+		lines.append("")
+		lines.append("Hai vinto il ciclo." if rows[0]["id"] == 0 and rows[0]["score"] > 0.0 else "Ha vinto %s." % rows[0]["name"])
+		for k: int in rows.size():
+			lines.append("  %d° %s · %s%s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"])),
+				(" · i %s" % rows[k]["species"]) if rows[k]["species"] != "" else ""])
 	if RaiderAISystem.enabled:
 		lines.append_array(PackedStringArray([
 		"",
@@ -844,7 +879,8 @@ func _build_intro() -> void:
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere: guardi, e ogni tanto dai una spinta.",
 		"Scegli una stella dalla Galassia. Può avere sei pianeti, uno solo o nessuno: decide il caos.",
 		"La vita nasce per caso, e non solo nell'acqua. Tu puoi spostare un'orbita, deviare un asteroide, proteggere un mondo o mandargli una cometa.",
-		"Se nasce una specie resti con lei finché vive. Se cresce, viaggia tra le stelle.",
+		"Se nasce una specie è la tua stirpe: dalla Galassia le dai una direttiva e decidi tu dove mandare le navi.",
+		"Tre giardinieri rivali fanno lo stesso con le loro. Vince chi lascia più vita.",
 		"Quando tutte le stelle sono spente: nuovo Big Bang.",
 	]))
 	var row := HBoxContainer.new()

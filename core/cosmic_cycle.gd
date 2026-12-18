@@ -20,6 +20,9 @@ const GALAXY_CONFIG: String = "res://data/galaxy/galassia_m2.tres"
 ## Passi al massimo per fotogramma durante un recupero (per non bloccare il telefono).
 const CATCH_UP_STEPS_PER_FRAME: int = 240
 const GALAXY_CATCH_UP_PER_FRAME: int = 600
+## I giardinieri rivali guidati dal computer: nome e colore. Il giocatore è sempre il numero 0.
+const RIVALS: Array[Array] = [["Vael", "ff7a59"], ["Orin", "59c2ff"], ["Sita", "c38bff"]]
+const PLAYER_COLOR: Color = Color("e8c46a")
 
 var config: GalaxyConfig
 var galaxy: GalaxySim
@@ -64,6 +67,24 @@ func is_universal() -> bool:
 ## Punteggio del ciclo: sistemi curati di persona più la vita delle specie viste nascere.
 func cycle_score() -> float:
 	return _banked_score + galaxy.score + (sim.score if sim != null else 0.0)
+
+
+## Un comando del giocatore alla galassia (nave, direttiva, contatto). "" se eseguito, altrimenti il motivo del rifiuto.
+func command(cmd: Dictionary) -> String:
+	if is_universal() or galaxy.gardeners.is_empty():
+		return "Nell'universo condiviso si può solo osservare."
+	cmd["g"] = 0
+	return galaxy.command(cmd)
+
+
+## Il giardiniere del giocatore, null nell'universo condiviso.
+func player() -> GardenerState:
+	return galaxy.gardeners[0] if galaxy != null and not galaxy.gardeners.is_empty() else null
+
+
+## Classifica dei giardinieri: la vita lasciata dalla stirpe di ognuno, contata allo stesso modo per tutti.
+func ranking() -> Array[Dictionary]:
+	return galaxy.ranking()
 
 
 func current_system() -> StarSystemState:
@@ -181,6 +202,8 @@ func _enter(index: int) -> void:
 	view_index = index
 	state.visited = true
 	galaxy.focus = -1 if is_universal() else index
+	if not galaxy.gardeners.is_empty():
+		galaxy.command({"verb": "home", "g": 0, "system": index})
 	sim = SolarSystemSim.new(galaxy.build_system_data(index), state.seed_value, cycle_index, memory)
 	for i: int in mini(sim.planets.size(), state.axis_offsets.size()):
 		sim.planets[i].axis_offset_au = state.axis_offsets[i]
@@ -220,6 +243,11 @@ func _on_star_collapsed(summary: Dictionary) -> void:
 func _start_cycle() -> void:
 	galaxy = GalaxySim.new(config, Sim.universe_seed, cycle_index, memory)
 	galaxy.cycle_ended.connect(_on_cycle_ended, CONNECT_DEFERRED)
+	# Contro i bot: tu e tre rivali, ognuno con un sistema da curare. Nell'universo condiviso non c'è chi comanda.
+	if not is_universal():
+		galaxy.add_gardener("Tu", false, PLAYER_COLOR)
+		for rival: Array in RIVALS:
+			galaxy.add_gardener(rival[0], true, Color(rival[1] as String))
 	_banked_score = 0.0
 	_last_system_summary = {}
 	sim = null
@@ -245,6 +273,9 @@ func _on_cycle_ended(summary: Dictionary) -> void:
 	var before: Dictionary = memory.to_dict()
 	_leave_focus()
 	summary["score"] = roundi(_banked_score + galaxy.score)
+	summary["ranking"] = galaxy.ranking()
+	if not galaxy.gardeners.is_empty() and (summary["ranking"] as Array)[0]["id"] == 0 and (summary["ranking"] as Array)[0]["score"] > 0.0:
+		legacy["cycles_won"] = int(legacy.get("cycles_won", 0)) + 1
 	# Il Razziatore impara a due scale: dalle placche dell'ultimo sistema osservato e dalla galassia.
 	var seen: Dictionary = summary.duplicate()
 	seen.merge(_last_system_summary, true)

@@ -15,6 +15,8 @@ var alive: bool = true
 ## Nata mentre il giocatore osservava il suo sistema.
 var witnessed: bool = false
 var abductions: int = 0
+## Il giardiniere che la guida (indice in GalaxySim.gardeners), -1 se fa da sé.
+var gardener: int = -1
 ## Memoria degli incontri passati: id specie -> rancore (negativo) o fiducia (positivo).
 var encounter_memory: Dictionary[int, float] = {}
 
