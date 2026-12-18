@@ -41,6 +41,7 @@ const TESTS: Array[String] = [
 	"test_hazards",
 	"test_orbit_conservation",
 	"test_gardeners",
+	"test_match",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1232,4 +1233,128 @@ func test_gardeners() -> bool:
 	check(g.gardeners[0].doctrine == GalaxySim.Doctrine.DEFENSE and g._factor(sp.id, GalaxySim.GUARD_FACTOR) > 1.5 and g._factor(sp.id, GalaxySim.GROWTH_FACTOR) < grow
 		and g.command({"verb": "doctrine", "g": 0, "value": GalaxySim.Doctrine.GROWTH}) != "",
 		"giardinieri: la Difesa raddoppia la tenuta in guerra, rallenta la crescita, e non si cambia idea subito")
+	return true
+
+
+func _match_game(seed_value: int, legacy: Array[Dictionary] = []) -> MatchSim:
+	var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+	g.add_gardener("Persona", false, Color.WHITE)
+	g.add_gardener("Bot A", true, Color.RED)
+	g.add_gardener("Bot B", true, Color.BLUE)
+	g.add_gardener("Bot C", true, Color.GREEN)
+	var m := MatchSim.new(g, legacy)
+	# La "persona" gioca come un bot: stesse regole, stessa scelta.
+	m.play_headless(func(game: MatchSim, who: int) -> void: game._bot_turn(game.seats[who]))
+	return m
+
+
+func _match_print(m: MatchSim) -> String:
+	var parts: PackedStringArray = [_galaxy_print(m.galaxy), "%.3f" % m.threat_index, str(m.peak_alert), str(m.pruned_gardener)]
+	for seat: MatchSeat in m.seats:
+		parts.append("%s|%s|%s|%s|%.3f" % [seat.resources, seat.draw, seat.hand, seat.discard, seat.signature])
+	return "/".join(parts)
+
+
+func test_match() -> bool:
+	# Le carte sono dati coerenti: costo di quattro risorse, Atto 1..4, testo corto, nomi dei file secondo la specifica.
+	var ids: Dictionary[StringName, bool] = {}
+	for c: CardData in CardCatalog.all_cards():
+		check(c.cost.size() == 4 and c.tier >= 1 and c.tier <= 4, "carta %s: costo e Atto validi" % c.id)
+		check(c.text.length() > 0 and c.text.length() <= 140, "carta %s: testo breve" % c.id)
+		check(not ids.has(c.id), "carta %s: id unico" % c.id)
+		ids[c.id] = true
+	check(CardCatalog.card(&"rotta").front_asset() == "card_espansione_rotta_front", "nome del fronte secondo la specifica")
+	check(CardCatalog.card(&"rotta").back_asset() == "card_tattico_back", "nome del retro secondo la specifica")
+	for id: StringName in CardCatalog.START_DECK:
+		check(ids.has(id), "mazzo iniziale: %s esiste" % id)
+	for pool: Array in CardCatalog.LOOT:
+		for id: StringName in pool:
+			check(ids.has(id), "bottino: %s esiste" % id)
+	check(is_equal_approx(MatchSim.EPOCH_SHARE.reduce(func(a: float, b: float) -> float: return a + b, 0.0), 1.0), "le Epoche coprono tutto il ciclo")
+	check(MatchSim.EPOCH_SHARE.size() == MatchSim.EPOCH_ACT.size(), "ogni Epoca ha il suo Atto")
+
+	# Una partita intera tra bot: finisce, dura 8 Epoche, le carte non si perdono né si duplicano.
+	var m: MatchSim = _match_game(3)
+	check(m.ended and m.galaxy.ended, "la partita finisce insieme al ciclo")
+	check(m.epoch == m.epoch_count() - 1, "8 Epoche giocate (%d)" % (m.epoch + 1))
+	var played: int = 0
+	for seat: MatchSeat in m.seats:
+		# 10 carte di partenza + 3 bottini, meno quelle tolte: mai sotto il minimo, mai sopra.
+		check(seat.deck_size() >= 6 and seat.deck_size() <= 13, "mazzo di %d: %d carte" % [seat.gardener, seat.deck_size()])
+		check(seat.hand.size() <= MatchSim.HAND_SIZE_LATE, "mano entro il limite")
+		for r: int in 4:
+			check(seat.resources[r] >= 0 and seat.resources[r] <= MatchSim.MAX_RESOURCE, "risorse entro i limiti")
+		check(seat.signature >= 0.0, "firma mai negativa")
+		for b: int in 4:
+			played += seat.played_by_branch[b]
+	check(played >= 16, "si giocano carte (%d in 8 Epoche in 4)" % played)
+	var rows: Array[Dictionary] = m.ranking()
+	check(rows.size() == 4 and rows[0]["score"] >= rows[3]["score"], "classifica ordinata")
+
+	# Stesso seme = stessa partita; seme diverso = partita diversa.
+	check(_match_print(_match_game(3)) == _match_print(m), "stesso seme, stessa partita")
+	check(_match_print(_match_game(4)) != _match_print(m), "seme diverso, partita diversa")
+
+	# Regole singole, su una partita appena aperta.
+	var g := GalaxySim.new(load(GALAXY_PATH), 5, 0, RaiderMemory.new())
+	g.add_gardener("Persona", false, Color.WHITE)
+	g.add_gardener("Bot", true, Color.RED)
+	var t := MatchSim.new(g)
+	t.begin_epoch()
+	var seat: MatchSeat = t.seats[0]
+	check(seat.hand.size() == MatchSim.HAND_SIZE, "si pesca fino a 3")
+	check(not t.all_chosen(), "si aspetta la scelta della persona")
+	seat.hand.assign([&"rotta", &"raccolto", &"seme"])
+	check(t.choose(0, 0) != "", "una carta dell'Atto III resta coperta nell'Atto I")
+	seat.resources = PackedInt32Array([0, 0, 0, 0])
+	check(t.choose(0, 2) != "", "senza Materia il Seme non si gioca")
+	var before: int = seat.deck_size()
+	check(t.purge(0, 1) == "" and seat.deck_size() == before - 1, "una carta debole si toglie dal mazzo")
+	check(t.purge(0, 0) != "", "una sola carta tolta per Epoca")
+	seat.resources = PackedInt32Array([1, 0, 0, 0])
+	check(t.choose(0, 1) == "" and t.all_chosen(), "scelta valida: tutti pronti")
+	t.resolve()
+	check(seat.resources[CardData.Res.MATTER] == 0 and seat.discard.has(&"seme"), "la carta si paga e va negli scarti")
+	check(is_equal_approx(g.gardeners[0].care, 4.0), "il Seme moltiplica le occasioni di vita")
+	check(t.choose(0, 0) != "", "dopo la risoluzione non si gioca più")
+
+	# IA Equilibratrice: nel primo Atto non guarda; poi sale per gradi e pota solo chi è in testa alla firma.
+	seat.signature = 40.0
+	while g.steps_done < t.epoch_end_step():
+		g.step()
+	t.close_epoch()
+	check(t.alert == MatchSim.Alert.HIDDEN, "Atto I: l'IA è invisibile anche con una firma enorme")
+	t.epoch = 3
+	t.resolved = true
+	seat.signature = 26.0
+	t.close_epoch()
+	check(t.alert == MatchSim.Alert.ALARM and seat.quarantined, "Atto II: firma alta, allarme e quarantena")
+	t.epoch = 4
+	t.resolved = true
+	seat.signature = 20.0
+	seat.deflect = true
+	t.close_epoch()
+	check(t.alert == MatchSim.Alert.PRUNE and t.pruned_gardener == -1 and seat.signature < 20.0, "la Deviazione ferma la Potatura")
+	seat.deflect = false
+	seat.signature = 30.0
+	t.resolved = true
+	t.close_epoch()
+	check(t.pruned_gardener == 0 and seat.pruned and not t.seats[1].pruned, "la Potatura colpisce solo chi ha la firma più alta")
+
+	# Eredità: tratti (al massimo 2), cicatrici (al massimo 3), echi di materia; chi eredita rende l'IA più paziente.
+	var legacy: Array[Dictionary] = m.legacy_out()
+	check(legacy.size() == 4, "un'eredità per giardiniere")
+	for row: Dictionary in legacy:
+		check((row["imprints"] as Array).size() >= 1 and (row["imprints"] as Array).size() <= 2, "1 o 2 tratti")
+		check((row["scars"] as Array).size() <= 3, "al massimo 3 cicatrici")
+	var winner: int = rows[0]["id"]
+	check(legacy[winner]["losses"] == 0 and legacy[rows[3]["id"]]["losses"] == 1, "si contano le sconfitte di fila")
+	var g2 := GalaxySim.new(load(GALAXY_PATH), 3, 1, RaiderMemory.new())
+	for i: int in 4:
+		g2.add_gardener("G%d" % i, true, Color.WHITE)
+	legacy[rows[3]["id"]]["losses"] = 2
+	var next := MatchSim.new(g2, legacy)
+	check(next.patience >= 4.0, "ogni tratto ereditato alza la soglia dell'IA (%.0f)" % next.patience)
+	check(next.seats[winner].imprints.size() >= 1, "i tratti passano al ciclo dopo")
+	check(g2.gardeners[rows[3]["id"]].care > 1.0, "due sconfitte di fila: mondo-rifugio")
 	return true

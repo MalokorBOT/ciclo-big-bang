@@ -121,6 +121,16 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   dei pericoli e mostra asteroide e cometa in arrivo, lampo e onda dell'impatto, corpo deviato, brillamento, supernova
   vicina, campo magnetico che cede, bolla dello scudo, cometa del giocatore. Poche mesh e shader `shaders/fx_*.gdshader`
   senza texture (niente GPUParticles: su WebGL2 costano e non hanno scie); suoni `assets/audio/fx_*.mp3`.
+- Partita a carte (documento di specifica, sezioni 8 e 9): `systems/match_sim.gd` (`MatchSim`) mette sopra la galassia
+  una partita di 8 Epoche in 4 Atti (`EPOCH_SHARE`: metà del ciclo nelle prime due Epoche, poi sempre meno). Ogni
+  Epoca: evento cosmico uguale per tutti e produzione di Materia, Biomassa, Energia, Dati; una carta a testa scelta
+  insieme (`choose`, `pass_turn`, `purge`); `resolve()`; la galassia avanza fino a `epoch_end_step()`; `close_epoch()`
+  aggiorna l'IA Equilibratrice (`threat_index` dalla firma più alta: Invisibile, Osservazione, Allarme con quarantena,
+  Potatura su chi è in testa alla firma) e a fine Atto offre il bottino (1 carta su 3, a volte una maledetta).
+  `legacy_out()` dà tratti, cicatrici ed echi di materia per il ciclo dopo. Carte: `data/card_data.gd`, elenco e numeri
+  in `systems/card_catalog.gd`, posto al tavolo in `systems/match_seat.gd`. Le carte agiscono con `GalaxySim.command`;
+  con `MatchSim` i bot non agiscono più da soli (`GalaxySim.bots_enabled = false`). Non è ancora collegata a `Cosmos`
+  né allo schermo: per ora si prova con `tests/match_report.gd -- 12 1 2` (partite, seme, cicli di fila).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

@@ -20,6 +20,8 @@ var doctrine_ready_at: int = 0
 var ship_ready_at: int = 0
 ## Interventi rimasti (come quelli del giocatore nel sistema che osserva).
 var energy: float = 3.0
+## Quanto cura il suo sistema in questo momento: moltiplica le occasioni che la vita ha di accendersi lì.
+var care: float = 1.0
 var ships_sent: int = 0
 var saves: int = 0
 

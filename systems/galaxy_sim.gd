@@ -120,6 +120,8 @@ var gardeners: Array[GardenerState] = []
 ## Ogni decisione presa da un giardiniere, con il passo in cui è stata presa. Stesso seme + stesso registro = stessa
 ## galassia su ogni dispositivo: è la base per giocare in più persone (si scambiano solo i comandi, non lo stato).
 var command_log: Array[Dictionary] = []
+## Falso nella partita a carte: lì anche i bot agiscono solo giocando carte (vedi MatchSim).
+var bots_enabled: bool = true
 
 
 func _init(p_config: GalaxyConfig, p_universe_seed: int, p_cycle_index: int, p_memory: RaiderMemory) -> void:
@@ -293,7 +295,8 @@ func step() -> void:
 	_land_ships()
 	if steps_done % 10 == 0:
 		_expand()
-		_bots()
+		if bots_enabled:
+			_bots()
 		_disasters()
 		_contacts()
 	_trade_and_war()
@@ -338,7 +341,8 @@ func _spark_life() -> void:
 			continue
 		var w: float = window_of(s)
 		# Un sistema curato da un giardiniere ha più occasioni: è il suo lavoro.
-		var care: float = HOME_SPARK_BONUS if _home_of(s.index) >= 0 else 1.0
+		var keeper_home: int = _home_of(s.index)
+		var care: float = HOME_SPARK_BONUS * gardeners[keeper_home].care if keeper_home >= 0 else 1.0
 		if w > 0.6 and _rng.randf() < config.spark_chance * care * (w - 0.6) / 0.4:
 			_birth(s, Genome.random(_rng), false)
 
