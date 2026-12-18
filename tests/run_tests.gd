@@ -931,6 +931,10 @@ func test_light_years() -> bool:
 		g.ship_lost.connect(func(_system: int, _species: int) -> void: n["lost"] += 1)
 		while not g.ended:
 			g.step()
+		# Le funzioni collegate tengono la galassia in vita: si staccano, o resta memoria occupata all'uscita.
+		for sig: Signal in [g.ship_launched, g.colonized, g.ship_lost]:
+			for c: Dictionary in sig.get_connections():
+				sig.disconnect(c["callable"])
 	check(nearest_min > 2000.0 and nearest_max < 40000.0, "anni luce: tra un sistema e il più vicino ci sono da %d a %d anni luce" % [roundi(nearest_min), roundi(nearest_max)])
 	check(n["launched"] > 10 and n["wrong_time"] == 0, "anni luce: %d navi partite, ognuna con il tempo di viaggio giusto" % n["launched"])
 	check(n["landed"] > 5 and n["early"] == 0, "anni luce: %d navi arrivate, nessuna prima del tempo (%d viaggi inutili)" % [n["landed"], n["lost"]])
