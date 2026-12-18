@@ -974,8 +974,9 @@ func _process(delta: float) -> void:
 	if not playing:
 		_peek = false
 	_board.visible = playing and not _peek and not _intro.visible and not _big_bang.is_playing()
-	_top_box.get_parent().visible = not _board.visible
-	_match_bar.get_parent().get_parent().visible = not _board.visible
+	# Quando gioca una persona il vecchio pannello si vede solo se guarda il sistema solare (non durante il Big Bang).
+	_top_box.get_parent().visible = not playing or _peek
+	_match_bar.get_parent().get_parent().visible = not playing or _peek
 	_match_bar.visible = not playing
 	_back_button.visible = playing and _peek and not _intro.visible
 	get_viewport().disable_3d = _board.visible

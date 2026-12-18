@@ -11,10 +11,10 @@ signal reset_requested
 const OPTIONS_PATH: String = "user://opzioni.cfg"
 const HOW_TO: Array[String] = [
 	"Scegli una stella: curi tutto il suo sistema, pianeti e lune. Su uno di loro proverà a nascere la vita: sarà la tua stirpe.",
-	"Ogni Epoca giochi una carta: accendi la vita, falla crescere, proteggila, mandala in altri sistemi.",
-	"Poi passano milioni di anni e leggi che cosa è cambiato.",
+	"Ogni turno fai una mossa: accendi la vita, falla crescere, falla studiare, mandala in una casella vicina.",
+	"Poi passano milioni di anni e lo vedi sulla plancia: le caselle si riempiono, le navi partono.",
 	"Non crescere troppo in fretta: un'IA osserva e pota chi fa più rumore.",
-	"Dopo 8 Epoche le stelle si spengono. Vince chi ha lasciato più vita. Poi un nuovo Big Bang, e ricominci con quello che hai imparato.",
+	"Dopo 8 turni le stelle si spengono. Vince chi ha lasciato più vita. Poi un nuovo Big Bang, e ricominci con quello che hai imparato.",
 ]
 
 var background: MenuBackground
@@ -105,7 +105,7 @@ func _build_home(holder: Control) -> void:
 func _build_new_game(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"new")
 	_button(page, "Da solo, contro tre rivali", func() -> void: play_requested.emit(), true)
-	_text(page, "Una partita: 8 Epoche, una carta per Epoca.", 13, UiTheme.DIM)
+	_text(page, "Una partita: 8 turni, una mossa per turno.", 13, UiTheme.DIM)
 	var friends: Button = _button(page, "Con gli amici (in arrivo)", func() -> void: pass)
 	friends.disabled = true
 	_text(page, "Le regole sono già pronte, manca la rete.", 13, UiTheme.DIM)
