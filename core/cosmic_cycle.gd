@@ -484,6 +484,12 @@ func _on_cycle_ended(summary: Dictionary) -> void:
 	_start_cycle()
 
 
+## Butta via il ciclo in corso e ne comincia uno nuovo (Nuova partita dal menu): l'eredità resta com'era.
+func restart_cycle() -> void:
+	autoplay = true
+	_start_cycle()
+
+
 ## Cancella memoria ed eredità e riparte dal ciclo 0.
 func reset_everything() -> void:
 	SaveManager.erase()

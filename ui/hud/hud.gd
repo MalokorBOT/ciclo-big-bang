@@ -67,7 +67,7 @@ var _map: GalaxyMap
 var _galaxy_label: Label
 var _top_box: VBoxContainer
 var _map_button: Button
-var _intro: ColorRect
+var _intro: MainMenu
 var _speed_before_intro: float = 1.0
 var _hazard_label: Label
 var _log_label: Label
@@ -432,7 +432,7 @@ func set_planets(names: PackedStringArray, parents: PackedInt32Array = PackedInt
 		var b: Button = _button(_focus_row, short, focus_requested.emit.bind(i))
 		b.custom_minimum_size.x = 42.0
 		_focus_buttons[i] = b
-	_button(_focus_row, " ? ", open_intro)
+	_button(_focus_row, "Menu", open_intro)
 	_build_moon_row()
 	_mark_focus()
 
@@ -872,53 +872,25 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 # ---------------- Schermata iniziale ----------------
 
 func _build_intro() -> void:
-	# Sfondo scuro a tutto schermo: ferma i tocchi e copre l'HUD dietro.
-	_intro = ColorRect.new()
-	_intro.color = Color(0.01, 0.01, 0.04, 0.93)
-	_intro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Il menu principale copre tutto lo schermo e ferma i tocchi. Chiede, Hud esegue.
+	_intro = MainMenu.new()
 	add_child(_intro)
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	panel.custom_minimum_size = Vector2(PANEL_WIDTH - 20.0, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.07, 0.08, 0.14)
-	style.border_color = Color("e8c46a")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
-	panel.add_theme_stylebox_override("panel", style)
-	_intro.add_child(panel)
-	var pad := MarginContainer.new()
-	for side: String in ["left", "top", "right", "bottom"]:
-		pad.add_theme_constant_override("margin_" + side, 18)
-	panel.add_child(pad)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
-	pad.add_child(col)
-	var title: Label = _label(col, 28)
-	title.text = "Il Ciclo del Big Bang"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var text: Label = _label(col, 17)
-	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	text.text = "\n\n".join(PackedStringArray([
-		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei un giardiniere: scegli una stella e curi la vita che ci nasce.",
-		"Il ciclo si gioca in 8 Epoche. A ogni Epoca esce un evento cosmico, i tuoi mondi producono Materia, Biomassa, Energia e Dati, e giochi una carta. Poi il tempo scorre: prima miliardi di anni, alla fine pochi milioni.",
-		"Tre giardinieri rivali scelgono la loro carta insieme a te. Vince chi lascia più vita.",
-		"Un'IA osserva. Chi cresce troppo in fretta alza la sua firma: prima l'allarme, poi la Potatura.",
-		"Quando le stelle sono spente arriva un nuovo Big Bang, e ti porti dietro tratti e cicatrici.",
-	]))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	col.add_child(row)
-	var play: Button = _button(row, "Gioca", func() -> void:
+	_intro.play_requested.connect(func() -> void:
+		if Cosmos.is_universal():
+			Sim.set_mode(SimClock.Mode.LOCAL)
+		elif not Cosmos.autoplay:
+			# C'era già una partita: se ne comincia una nuova, da un nuovo Big Bang.
+			Cosmos.restart_cycle()
 		ask_start = true
 		Cosmos.take_seat()
 		close_intro()
 		begin_start_choice())
-	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play.theme_type_variation = UiTheme.SELECTED_BUTTON
-	_button(row, "Azzera memoria", func() -> void:
+	_intro.resume_requested.connect(close_intro)
+	_intro.watch_requested.connect(func() -> void:
+		if not Cosmos.is_universal():
+			Sim.set_mode(SimClock.Mode.UNIVERSAL)
+		close_intro())
+	_intro.reset_requested.connect(func() -> void:
 		reset_requested.emit()
 		toast("Eredità e memoria azzerate.", 4.0))
 	open_intro()

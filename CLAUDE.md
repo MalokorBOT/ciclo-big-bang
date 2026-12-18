@@ -145,6 +145,12 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   rivela). `MatchBar` la usa per la mano e, ingrandita sopra la plancia, per la carta toccata. Illustrazioni in
   `assets/cards/card_<ramo>_<id>_front.webp` (Ludo, origine in `assets/cards/ORIGINE.md`); senza file la carta mostra
   una sfumatura del colore del ramo. Dopo ogni Epoca `Cosmos.epoch_report` dice che cosa è cambiato.
+- Menu principale: `ui/main_menu/main_menu.gd` (`MainMenu`, a pagine: casa, nuova partita, come si gioca, opzioni) ha
+  preso il posto della schermata iniziale (`Hud._intro`; `open_intro`/`close_intro` restano). Chiede con i segnali
+  `play_requested`, `resume_requested`, `watch_requested`, `reset_requested`; Hud esegue. Sfondo
+  `ui/main_menu/menu_background.gd` (`MenuBackground`): galassia di cubetti, ogni tocco è un Big Bang (solo grafica).
+  Volume salvato in `user://opzioni.cfg`. "Con gli amici" è spento finché non si decide la rete.
+  `Cosmos.restart_cycle()` ricomincia il ciclo in corso. `tests/menu_shot.tscn -- cartella` fa le catture.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
