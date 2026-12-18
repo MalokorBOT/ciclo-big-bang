@@ -27,6 +27,7 @@ const TESTS: Array[String] = [
 	"test_galaxy_bond_and_contact",
 	"test_galaxy_raider_learns_hybrids",
 	"test_galaxy_system_data",
+	"test_plate_model_matches_topology",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -444,4 +445,24 @@ func test_galaxy_system_data() -> bool:
 	check(sim.species_born == 0, "sistemi: durante il recupero del passato la vita non nasce da sola")
 	var placed: int = sim.seed_life(Genome.random(SimRandom.make(3, "test")), 3)
 	check(placed == 3 and sim.dominant_genome() != null, "sistemi: i coloni arrivati dalla galassia vengono posati sulle placche migliori")
+	return true
+
+
+func test_plate_model_matches_topology() -> bool:
+	check(PlateMeshBuilder.uses_model(), "placche: il modello di Blender si carica con tutte e 20 le placche")
+	var meshes: Array[ArrayMesh] = PlateMeshBuilder.meshes()
+	var verts: PackedVector3Array = PlateTopology.vertices()
+	var aligned: int = 0
+	var max_radius: float = 0.0
+	for i: int in PlateTopology.PLATE_COUNT:
+		var face: Vector3i = PlateTopology.FACES[i]
+		var center: Vector3 = ((verts[face.x] + verts[face.y] + verts[face.z]) / 3.0).normalized()
+		var box: AABB = meshes[i].get_aabb()
+		if box.get_center().normalized().dot(center) > 0.97:
+			aligned += 1
+		var points: PackedVector3Array = meshes[i].surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for point: Vector3 in points:
+			max_radius = maxf(max_radius, point.length())
+	check(aligned == PlateTopology.PLATE_COUNT, "placche: ogni mesh sta sulla faccia giusta dell'icosaedro (%d/20)" % aligned)
+	check(max_radius > 0.99 and max_radius < 1.08, "placche: il raggio esterno resta vicino a 1 (massimo %.3f)" % max_radius)
 	return true

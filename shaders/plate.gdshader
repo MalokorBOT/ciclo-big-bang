@@ -37,7 +37,11 @@ void vertex() {
 void fragment() {
 	vec3 p = local_pos * 4.0 + vec3(seed);
 	float rock = noise(p) * 0.6 + noise(p * 2.7) * 0.4;
-	vec3 color = base_color * (0.75 + 0.5 * rock);
+	// Rilievo della mesh: 0 nei bacini, 1 sulle cime. Con le placche lisce resta a metà.
+	float h = clamp((length(local_pos) - 0.985) / 0.06, 0.0, 1.0);
+	vec3 lowland = base_color * vec3(0.62, 0.64, 0.72);
+	vec3 highland = mix(base_color, vec3(0.86, 0.82, 0.76), 0.45);
+	vec3 color = mix(lowland, highland, smoothstep(0.15, 0.85, h + (rock - 0.5) * 0.25)) * (0.8 + 0.4 * rock);
 
 	// Crepe: compaiono man mano che l'integrità cala.
 	float crack_noise = abs(noise(p * 1.8 + 7.0) - 0.5) * 2.0;
@@ -46,7 +50,9 @@ void fragment() {
 
 	// Vita: macchie del colore del genoma che pulsano.
 	float patch_noise = noise(p * 1.3 + 3.0);
-	float life = smoothstep(1.0 - life_amount, 1.0 - life_amount * 0.55, patch_noise) * step(0.001, life_amount);
+	// La vita parte dai bacini e sale: le cime restano spoglie più a lungo.
+	float life_field = clamp(patch_noise + (0.5 - h) * 0.35, 0.0, 1.0);
+	float life = smoothstep(1.0 - life_amount, 1.0 - life_amount * 0.55, life_field) * step(0.001, life_amount);
 	float pulse = 0.75 + 0.25 * sin(TIME * life_pulse + patch_noise * 6.0);
 	color = mix(color, life_color * pulse, life * 0.85);
 
@@ -56,7 +62,7 @@ void fragment() {
 	color = mix(color, vec3(0.16, 0.02, 0.22), corrupt);
 
 	ALBEDO = color;
-	ROUGHNESS = 0.9;
+	ROUGHNESS = mix(0.7, 0.95, h);
 
 	vec3 glow = vec3(1.0, 0.35, 0.08) * heat * heat * (0.6 + 0.8 * rock) * 2.2;
 	glow += vec3(1.0, 0.45, 0.1) * cracks * (0.4 + heat) * 1.5;

@@ -40,3 +40,6 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   su più cicli), `tests/galaxy_tour.tscn -- cartella` (catture), `tests/visual_tour.tscn` (video).
 - Universo condiviso: lo stato si ricava dall'ora reale e dal seme (stesso risultato su ogni dispositivo); lì si
   osserva soltanto: gli interventi del giocatore non sono sincronizzati (serve un server: fuori scope).
+- Asset: le placche dei pianeti sono `assets/models/planet_plates.glb`, rigenerate con
+  `blender --background --python tools/blender/build_plates.py` (Blender: `Z:\Blender Foundation\Blender 5.3\blender.exe`).
+  Se cambia `PlateTopology`, prima `tools/blender/export_topology.gd`. `tests/planet_shot.tscn -- cartella` fa i primi piani.

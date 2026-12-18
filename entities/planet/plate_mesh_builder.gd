@@ -1,9 +1,11 @@
 class_name PlateMeshBuilder
 extends RefCounted
-## Costruisce le 20 mesh delle placche (graybox): una per faccia dell'icosaedro,
-## curvata sulla sfera di raggio 1 e spessa fino al raggio INNER_RADIUS.
-## Le mesh definitive arriveranno da Blender con gli stessi nomi: "Plate_00" ... "Plate_19",
-## origine al centro del pianeta, raggio esterno 1.
+## Fornisce le 20 mesh delle placche, una per faccia dell'icosaedro.
+## Quelle definitive vengono da Blender (tools/blender/build_plates.py -> assets/models/planet_plates.glb):
+## oggetti "Plate_00" ... "Plate_19", origine al centro del pianeta, raggio esterno circa 1, con rilievo.
+## Se il file manca o è incompleto si usano le placche lisce costruite qui (graybox).
+
+const MODEL_PATH: String = "res://assets/models/planet_plates.glb"
 
 const SUBDIVISIONS: int = 4
 const INNER_RADIUS: float = 0.84
@@ -19,9 +21,32 @@ static func plate_name(index: int) -> String:
 
 static func meshes() -> Array[ArrayMesh]:
 	if _cache.is_empty():
+		_cache = _load_model()
+	if _cache.is_empty():
 		for i: int in PlateTopology.PLATE_COUNT:
 			_cache.append(_build(i))
 	return _cache
+
+
+## Vero se le placche in uso vengono dal modello di Blender.
+static func uses_model() -> bool:
+	return not _load_model().is_empty()
+
+
+static func _load_model() -> Array[ArrayMesh]:
+	var found: Array[ArrayMesh] = []
+	if not ResourceLoader.exists(MODEL_PATH):
+		return found
+	var scene: PackedScene = load(MODEL_PATH)
+	var root: Node = scene.instantiate()
+	for i: int in PlateTopology.PLATE_COUNT:
+		var node := root.find_child(plate_name(i), true, false) as MeshInstance3D
+		if node == null or not node.mesh is ArrayMesh:
+			found.clear()
+			break
+		found.append(node.mesh as ArrayMesh)
+	root.free()
+	return found
 
 
 static func _build(index: int) -> ArrayMesh:
