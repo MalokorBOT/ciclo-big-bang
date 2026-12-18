@@ -1,0 +1,26 @@
+class_name PlanetData
+extends Resource
+## Dati di un pianeta a placche. Unità: UA, masse e raggi terrestri, kelvin, anni.
+
+@export var display_name: String = "Pianeta"
+@export var base_color: Color = Color("8a7f72")
+
+@export_group("Orbita")
+@export var semi_major_axis_au: float = 1.0
+@export_range(0.0, 0.9) var eccentricity: float = 0.02
+## Anomalia media al tempo zero (radianti).
+@export var phase_at_epoch: float = 0.0
+
+@export_group("Corpo")
+@export var mass_earth: float = 1.0
+@export var radius_earth: float = 1.0
+@export_range(0.0, 1.0) var albedo: float = 0.3
+## Riscaldamento dovuto all'atmosfera, aggiunto alla temperatura di equilibrio.
+@export var greenhouse_k: float = 30.0
+@export var obliquity_deg: float = 23.0
+
+@export_group("Variazioni lente (cicli tipo Milankovitch)")
+@export var eccentricity_amplitude: float = 0.05
+@export var eccentricity_period_years: float = 95000.0
+@export var obliquity_amplitude_deg: float = 6.0
+@export var obliquity_period_years: float = 41000.0

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="StarData" format=3]
+
+[ext_resource type="Script" path="res://data/star_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Helia"
+mass_solar = 1.0
+luminosity_solar = 1.0
+temperature_k = 5772.0
+radius_solar = 1.0

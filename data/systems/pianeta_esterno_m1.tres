@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="PlanetData" format=3]
+
+[ext_resource type="Script" path="res://data/planet_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Tesse"
+base_color = Color(0.42, 0.5, 0.58, 1)
+semi_major_axis_au = 1.06
+eccentricity = 0.05
+phase_at_epoch = 2.4
+mass_earth = 1.1
+radius_earth = 1.05
+albedo = 0.3
+greenhouse_k = 30.0
+obliquity_deg = 24.0
+eccentricity_amplitude = 0.05
+eccentricity_period_years = 95000.0
+obliquity_amplitude_deg = 6.0
+obliquity_period_years = 41000.0

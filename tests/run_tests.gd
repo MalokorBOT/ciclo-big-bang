@@ -11,7 +11,18 @@ const TESTS: Array[String] = [
 	"test_universal_is_shared",
 	"test_universal_jump",
 	"test_seeded_random",
+	"test_orbit_math",
+	"test_temperature",
+	"test_plate_topology",
+	"test_system_data_loads",
+	"test_cycle_runs_and_is_repeatable",
+	"test_close_orbit_breaks_plates",
+	"test_nudge_changes_climate",
+	"test_raider_memory_evolves_within_limits",
+	"test_save_roundtrip",
 ]
+
+const SYSTEM_PATH: String = "res://data/systems/sistema_m1.tres"
 
 var passed: int = 0
 var failed: int = 0
@@ -126,4 +137,134 @@ func test_seeded_random() -> bool:
 	check(differs_stream and differs_seed, "seme: flusso o seme diverso = sequenza diversa")
 	var first: int = SimRandom.make(42, "genoma").randi()
 	check(first == 3251436266, "seme: primo valore fisso su ogni piattaforma (%d)" % first)
+	return true
+
+
+# ---------------- Sistema solare ----------------
+
+func _run_cycle(universe_seed: int, cycle_index: int, memory: RaiderMemory) -> SolarSystemSim:
+	var data: SystemData = load(SYSTEM_PATH)
+	var sim := SolarSystemSim.new(data, universe_seed, cycle_index, memory)
+	var max_steps: int = ceili(data.cycle.cycle_years / SimClock.STEP_YEARS) + 10
+	for i: int in max_steps:
+		sim.step()
+		if sim.phase == SolarSystemSim.Phase.ENDED:
+			break
+	return sim
+
+
+func test_orbit_math() -> bool:
+	check(is_equal_approx(OrbitMath.period_years(1.0, 1.0), 1.0), "orbita: 1 UA attorno a 1 massa solare = 1 anno")
+	var mars: float = OrbitMath.period_years(1.524, 1.0)
+	check(absf(mars - 1.881) / 1.881 < 0.01, "orbita: periodo a 1,524 UA = %.3f anni (atteso 1,881 entro l'1%%)" % mars)
+	var worst: float = 0.0
+	for e: float in [0.0, 0.1, 0.5, 0.85]:
+		for k: int in 16:
+			var m: float = TAU * k / 16.0
+			var ea: float = OrbitMath.eccentric_anomaly(m, e)
+			worst = maxf(worst, absf(ea - e * sin(ea) - m))
+	check(worst < 1.0e-6, "orbita: equazione di Keplero risolta (errore massimo %s)" % str(worst))
+	var peri: Vector2 = OrbitMath.position_au(1.0, 0.2, 0.0)
+	var apo: Vector2 = OrbitMath.position_au(1.0, 0.2, PI)
+	check(is_equal_approx(peri.length(), 0.8) and is_equal_approx(apo.length(), 1.2), "orbita: perielio 0,8 UA e afelio 1,2 UA con e = 0,2")
+	return true
+
+
+func test_temperature() -> bool:
+	var earth: float = RadiationMath.equilibrium_temperature_k(RadiationMath.flux(1.0, 1.0), 0.3)
+	check(absf(earth - 255.0) < 2.0, "temperatura: pianeta tipo Terra = %.1f K (attesi circa 255)" % earth)
+	var far: float = RadiationMath.equilibrium_temperature_k(RadiationMath.flux(1.0, 4.0), 0.3)
+	check(is_equal_approx(far, earth / 2.0), "temperatura: a distanza quadrupla la temperatura dimezza")
+	return true
+
+
+func test_plate_topology() -> bool:
+	var ok: bool = PlateTopology.centroids().size() == 20
+	for a: int in PlateTopology.PLATE_COUNT:
+		var n: PackedInt32Array = PlateTopology.neighbors(a)
+		ok = ok and n.size() == 3
+		for b: int in n:
+			ok = ok and PlateTopology.neighbors(b).has(a)
+	check(ok, "placche: 20 placche, ognuna con 3 vicine reciproche")
+	return true
+
+
+func test_system_data_loads() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	check(data != null and data.star != null and data.planets.size() == 2 and data.cycle != null, "dati: il sistema M1 ha una stella, 2 pianeti e un ciclo")
+	return true
+
+
+func test_cycle_runs_and_is_repeatable() -> bool:
+	var a: SolarSystemSim = _run_cycle(7, 0, RaiderMemory.new())
+	var b: SolarSystemSim = _run_cycle(7, 0, RaiderMemory.new())
+	check(a.phase == SolarSystemSim.Phase.ENDED, "ciclo: arriva alla fine da solo (%d passi)" % a.steps_done)
+	check(str(a.summary()) == str(b.summary()), "ciclo: stesso seme = stesso risultato %s" % str(a.summary()))
+	var lost: int = a.plates_lost
+	check(lost > 0, "ciclo: il collasso della stella stacca placche (%d su 40)" % lost)
+	return true
+
+
+func test_close_orbit_breaks_plates() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var sim := SolarSystemSim.new(data, 3, 0, RaiderMemory.new())
+	sim.planets[0].axis_offset_au = -0.52  # porta il pianeta interno a 0,22 UA
+	for i: int in 1500:
+		sim.step()
+	check(sim.planets[0].attached_plates() < 20, "stress: a 0,22 UA dalla stella le placche cedono (ne restano %d)" % sim.planets[0].attached_plates())
+	check(sim.planets[1].attached_plates() == 20, "stress: il pianeta esterno resta intatto")
+	return true
+
+
+func test_nudge_changes_climate() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var sim := SolarSystemSim.new(data, 3, 0, RaiderMemory.new())
+	for i: int in 400:
+		sim.step()
+	var before: float = sim.planets[1].mean_temperature_k
+	var done: bool = sim.nudge_orbit(1, -1.0)
+	sim.step()
+	var after: float = sim.planets[1].mean_temperature_k
+	check(done and after > before + 1.0, "giardiniere: avvicinare l'orbita scalda il pianeta (%.1f -> %.1f K)" % [before, after])
+	sim.nudge_orbit(1, -1.0)
+	sim.nudge_orbit(1, -1.0)
+	check(not sim.nudge_orbit(1, -1.0), "giardiniere: finita l'energia non si può più intervenire")
+	return true
+
+
+func test_raider_memory_evolves_within_limits() -> bool:
+	var memory := RaiderMemory.new()
+	var start: Dictionary = memory.to_dict()
+	for cycle: int in 5:
+		var sim: SolarSystemSim = _run_cycle(11, cycle, memory)
+		sim.raider.learn(sim.summary())
+	var within: bool = true
+	for key: String in RaiderMemory.LIMITS:
+		var r: Vector2 = RaiderMemory.LIMITS[key]
+		var v: float = memory.get(key)
+		within = within and v >= r.x and v <= r.y
+	check(within, "AI: dopo 5 cicli tutti i parametri sono nei limiti")
+	var changed: bool = false
+	for key: String in RaiderMemory.LIMITS:
+		changed = changed or not is_equal_approx(float(start[key]), float(memory.get(key)))
+	check(changed and memory.cycles_seen == 5, "AI: la memoria è cambiata dopo 5 cicli (tolleranza %.2f -> %.2f)" % [start["tolerance_biomass"], memory.tolerance_biomass])
+	check(memory.history.size() == 5, "AI: ricorda i 5 cicli")
+	return true
+
+
+func test_save_roundtrip() -> bool:
+	var path: String = "user://test_save.json"
+	var memory := RaiderMemory.new()
+	memory.tolerance_biomass = 3.3
+	memory.aggression = 0.77
+	memory.cycles_seen = 4
+	memory.remember({"cycle": 3, "peak_biomass": 2.5})
+	var legacy: Dictionary = SaveManager.new_legacy()
+	legacy["cycles_completed"] = 4
+	check(SaveManager.save(memory, legacy, path), "salvataggio: file scritto")
+	var loaded: Dictionary = SaveManager.load_or_new(path)
+	var m: RaiderMemory = loaded["memory"]
+	check(is_equal_approx(m.tolerance_biomass, 3.3) and is_equal_approx(m.aggression, 0.77) and m.cycles_seen == 4 and m.history.size() == 1, "salvataggio: la memoria dell'AI torna identica")
+	check(int(loaded["legacy"]["cycles_completed"]) == 4, "salvataggio: l'eredità del giocatore torna identica")
+	SaveManager.erase(path)
 	return true

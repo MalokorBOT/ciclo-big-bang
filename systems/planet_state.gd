@@ -1,0 +1,73 @@
+class_name PlanetState
+extends RefCounted
+## Stato vivo di un pianeta durante un ciclo. Solo dati: lo aggiornano i sistemi.
+
+const PLATES: int = PlateTopology.PLATE_COUNT
+
+var data: PlanetData
+## Spostamento dell'orbita deciso dal giocatore (UA).
+var axis_offset_au: float = 0.0
+
+# --- Orbita e clima, ricalcolati a ogni passo ---
+var semi_major_axis_au: float = 1.0
+var eccentricity: float = 0.0
+var obliquity_rad: float = 0.0
+var mean_flux: float = 1.0
+var mean_temperature_k: float = 288.0
+## Escursione termica tra perielio e afelio (K).
+var seasonal_swing_k: float = 0.0
+## Forza della finestra di vita, 0..1 (massimo tra le placche).
+var window_strength: float = 0.0
+
+# --- Stato per placca ---
+var integrity: PackedFloat32Array = PackedFloat32Array()
+var temperature_k: PackedFloat32Array = PackedFloat32Array()
+var corruption: PackedFloat32Array = PackedFloat32Array()
+var suitability: PackedFloat32Array = PackedFloat32Array()
+var detached: PackedByteArray = PackedByteArray()
+## Calore aggiunto dalle colonie (emissione), in kelvin.
+var life_heat_k: PackedFloat32Array = PackedFloat32Array()
+var colonies: Array[Colony] = []
+
+# --- Storia della vita su questo pianeta ---
+var life_ever_born: bool = false
+var life_alive: bool = false
+
+
+func _init(p_data: PlanetData) -> void:
+	data = p_data
+	integrity.resize(PLATES)
+	temperature_k.resize(PLATES)
+	corruption.resize(PLATES)
+	suitability.resize(PLATES)
+	detached.resize(PLATES)
+	life_heat_k.resize(PLATES)
+	colonies.resize(PLATES)
+	integrity.fill(0.3)
+	semi_major_axis_au = data.semi_major_axis_au
+	eccentricity = data.eccentricity
+	obliquity_rad = deg_to_rad(data.obliquity_deg)
+
+
+func total_biomass() -> float:
+	var total: float = 0.0
+	for c: Colony in colonies:
+		if c != null:
+			total += c.biomass
+	return total
+
+
+func colonized_plates() -> int:
+	var count: int = 0
+	for c: Colony in colonies:
+		if c != null:
+			count += 1
+	return count
+
+
+func attached_plates() -> int:
+	var count: int = 0
+	for i: int in PLATES:
+		if detached[i] == 0:
+			count += 1
+	return count

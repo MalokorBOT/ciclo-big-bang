@@ -12,6 +12,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 
 DisplayAdapter="*res://core/display_adapter.gd"
 Sim="*res://core/sim.gd"
+Cosmos="*res://core/cosmic_cycle.gd"
 
 [display]
 

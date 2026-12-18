@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="PlanetData" format=3]
+
+[ext_resource type="Script" path="res://data/planet_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Ardea"
+base_color = Color(0.62, 0.45, 0.34, 1)
+semi_major_axis_au = 0.74
+eccentricity = 0.03
+phase_at_epoch = 0.6
+mass_earth = 0.8
+radius_earth = 0.95
+albedo = 0.5
+greenhouse_k = 15.0
+obliquity_deg = 12.0
+eccentricity_amplitude = 0.03
+eccentricity_period_years = 70000.0
+obliquity_amplitude_deg = 4.0
+obliquity_period_years = 33000.0
