@@ -10,6 +10,7 @@ var _wait: int = 0
 var _shots: Dictionary[String, bool] = {}
 var _cycle_done: bool = false
 var _was_running: bool = false
+var _cards: int = 0
 
 
 func _ready() -> void:
@@ -27,6 +28,7 @@ func _ready() -> void:
 	Cosmos.cycle_finished.connect(func(_s: Dictionary, _b: Dictionary, _a: Dictionary) -> void: _cycle_done = true)
 	# Come premere "Gioca".
 	_hud.ask_start = true
+	Cosmos.tutorial = args.size() > 1 and args[1] == "tutorial"
 	Cosmos.take_seat()
 	_hud.close_intro()
 	_hud.begin_start_choice()
@@ -78,6 +80,13 @@ func _process(_delta: float) -> void:
 			_wait = 0
 		return
 	if m.ended:
+		return
+	if _board.coach_modal():
+		if _wait == 25:
+			_shot("0_guida_%d" % _cards)
+			_cards += 1
+			_board.coach_next()
+			_wait = 0
 		return
 	var pick: StringName = _board.suggested_move()
 	if not seat.specials.is_empty() and m.move_refusal(0, seat.specials[0]) == "" and not MatchSim.MOVES.has(seat.specials[0]):

@@ -4,6 +4,7 @@ extends Control
 ## tutto lo schermo; dietro ha MenuBackground. Non decide niente: chiede con i segnali, Hud esegue.
 
 signal play_requested
+signal tutorial_requested
 signal resume_requested
 signal watch_requested
 signal reset_requested
@@ -98,6 +99,7 @@ func _build_home(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"home")
 	_resume = _button(page, "Continua", func() -> void: resume_requested.emit(), true)
 	_button(page, "Nuova partita", func() -> void: _show(&"new"), true)
+	_button(page, "Tutorial: impara giocando", func() -> void: tutorial_requested.emit())
 	_button(page, "Come si gioca", func() -> void: _show(&"how"))
 	_button(page, "Opzioni", func() -> void: _show(&"options"))
 

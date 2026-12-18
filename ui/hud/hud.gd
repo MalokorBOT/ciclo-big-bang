@@ -344,6 +344,7 @@ func _build_board() -> void:
 	add_child(_board)
 	_board.start_chosen.connect(_on_start_chosen)
 	_board.menu_requested.connect(open_intro)
+	_board.tutorial_finished.connect(_on_tutorial_finished)
 	_board.peek_requested.connect(func() -> void:
 		_peek = true
 		set_map_open(false))
@@ -910,16 +911,9 @@ func _build_intro() -> void:
 	# Il menu principale copre tutto lo schermo e ferma i tocchi. Chiede, Hud esegue.
 	_intro = MainMenu.new()
 	add_child(_intro)
-	_intro.play_requested.connect(func() -> void:
-		if Cosmos.is_universal():
-			Sim.set_mode(SimClock.Mode.LOCAL)
-		elif not Cosmos.autoplay:
-			# C'era già una partita: se ne comincia una nuova, da un nuovo Big Bang.
-			Cosmos.restart_cycle()
-		ask_start = true
-		Cosmos.take_seat()
-		close_intro()
-		begin_start_choice())
+	# La prima partita è sempre guidata; poi il tutorial si rifà dal suo pulsante.
+	_intro.play_requested.connect(func() -> void: _start_match(not _tutorial_done()))
+	_intro.tutorial_requested.connect(func() -> void: _start_match(true))
 	_intro.resume_requested.connect(close_intro)
 	_intro.watch_requested.connect(func() -> void:
 		if not Cosmos.is_universal():
@@ -929,6 +923,32 @@ func _build_intro() -> void:
 		reset_requested.emit()
 		toast("Eredità e memoria azzerate.", 4.0))
 	open_intro()
+
+
+func _start_match(guided: bool) -> void:
+	if Cosmos.is_universal():
+		Sim.set_mode(SimClock.Mode.LOCAL)
+	elif not Cosmos.autoplay:
+		# C'era già una partita: se ne comincia una nuova, da un nuovo Big Bang.
+		Cosmos.restart_cycle()
+	Cosmos.tutorial = guided
+	ask_start = true
+	Cosmos.take_seat()
+	close_intro()
+	begin_start_choice()
+
+
+func _tutorial_done() -> bool:
+	var file := ConfigFile.new()
+	return file.load(MainMenu.OPTIONS_PATH) == OK and bool(file.get_value("gioco", "tutorial_fatto", false))
+
+
+func _on_tutorial_finished() -> void:
+	Cosmos.tutorial = false
+	var file := ConfigFile.new()
+	file.load(MainMenu.OPTIONS_PATH)
+	file.set_value("gioco", "tutorial_fatto", true)
+	file.save(MainMenu.OPTIONS_PATH)
 
 
 func open_intro() -> void:

@@ -48,6 +48,8 @@ var card_match: MatchSim
 var autoplay: bool = true
 ## Vero mentre l'Epoca si svolge: la galassia avanza fino alla fine dell'Epoca.
 var epoch_running: bool = false
+## Prima partita guidata: la plancia spiega dove toccare, e Accendi riesce quasi sempre (solo qui il caso è aiutato).
+var tutorial: bool = false
 ## Che cosa è successo al giocatore nell'Epoca appena chiusa, in frasi semplici (vuoto prima della prima).
 var epoch_report: PackedStringArray = []
 var _before: Dictionary = {}
@@ -192,6 +194,8 @@ func play_move(id: StringName, target: int = -1) -> String:
 	var why: String = card_match.choose_move(0, id, target)
 	if why == "":
 		_try_resolve()
+		if tutorial and id == &"seme":
+			galaxy.gardeners[0].care = 40.0
 		match_changed.emit()
 	return why
 

@@ -7,6 +7,8 @@ extends Control
 signal start_chosen(system: int)
 signal peek_requested
 signal menu_requested
+## La partita guidata è arrivata in fondo.
+signal tutorial_finished
 
 const RES_COLORS: Array[Color] = [Color("c9a86a"), Color("7fdc8a"), Color("ffd166"), Color("7cc4ff")]
 const ALERT_COLORS: Array[Color] = [Color("5b6a8c"), Color("ffe08a"), Color("ff9d5c"), Color("ff5c5c")]
@@ -61,6 +63,10 @@ var _origin: Vector2 = Vector2.ZERO
 var _text_top: float = 0.0
 var _dust := PackedVector3Array()
 var _area := Rect2()
+## Guida: quante schede iniziali sono state lette, se l'occhio è stato spiegato, se la fine è stata annunciata.
+var _coach_card: int = 0
+var _eye_told: bool = false
+var _coach_done: bool = false
 
 
 func _ready() -> void:
@@ -241,6 +247,97 @@ func suggested_move() -> StringName:
 	return &"raccolto"
 
 
+# ---------------- Guida (tutorial) ----------------
+
+## Vero mentre la guida mostra una scheda da leggere: un tocco qualsiasi va avanti.
+func coach_modal() -> bool:
+	if not Cosmos.tutorial or not _waiting():
+		return false
+	return _coach_card < 2 or (not _eye_told and Cosmos.card_match.alert >= MatchSim.Alert.WATCH)
+
+
+func coach_next() -> void:
+	if _coach_card < 2:
+		_coach_card += 1
+	else:
+		_eye_told = true
+
+
+func _button_top(id: StringName) -> Vector2:
+	for b: MoveButton in _moves:
+		if b.id == id:
+			return b.global_position - global_position + Vector2(b.size.x * 0.5, 4.0)
+	return Vector2(-1, -1)
+
+
+## Che cosa dice la guida adesso, e che cosa indica (x < 0 = niente).
+func _coach() -> Array:
+	var none := Vector2(-1, -1)
+	var m: MatchSim = Cosmos.card_match
+	if picking_start:
+		return ["Ogni esagono con una stella è una casella. Quella col bordo giallo sarà la tua: premi «Comincia qui». Puoi anche toccarne un'altra.", _sys_pos(_selected) if _selected >= 0 else none]
+	if m.ended:
+		return ["Partita finita: vince chi ha lasciato più vita. Adesso sai giocare.", none]
+	if Cosmos.epoch_running:
+		return ["Passano milioni di anni. Guarda le caselle: la vita nasce, cresce e viaggia.", none]
+	if m.loot_pending():
+		return ["", none]
+	if _coach_card == 0:
+		return ["Queste sono le tue risorse: servono per fare le mosse. A ogni turno le tue caselle te ne danno.", Vector2(size.x * 0.5, 118.0)]
+	if _coach_card == 1:
+		return ["Qui vedi chi ha lasciato più vita. Dopo 8 turni vince chi ne ha di più.", Vector2(40.0, 76.0)]
+	if coach_modal():
+		return ["L'IA si è accorta di te. Più la barra si riempie, più rischi che tagli la tua vita. «Nasconditi» la fa scendere.", Vector2(24.0, 160.0)]
+	if _target_move != &"":
+		var routes: PackedInt32Array = m.route_targets(0)
+		return ["Tocca una casella verde: la nave partirà verso quella.", _sys_pos(routes[0]) if not routes.is_empty() else none]
+	if _armed != &"":
+		return ["Tocca ancora lo stesso pulsante per confermare.", _button_top(_armed)]
+	var id: StringName = suggested_move()
+	var text: String = ""
+	match id:
+		&"seme":
+			text = "Tocca «Accendi»: provi a far nascere la vita nella tua casella." if m.epoch == 0 else "La vita non è ancora nata: è il caso. Riprova con «Accendi»."
+		&"nicchia":
+			text = "La tua casella si riempie del tuo colore: è la tua vita. Tocca «Cresci» per farla aumentare."
+		&"studio":
+			text = "Per mandare navi la tua stirpe deve svilupparsi. Tocca «Studia»."
+		&"rotta":
+			text = "Ora puoi espanderti: più caselle, più vita, più risorse. Tocca «Espandi»."
+		&"silenzio":
+			text = "L'IA ti sta guardando troppo. Tocca «Nasconditi»."
+		_:
+			text = "Per le altre mosse ti mancano risorse. Tocca «Raccogli»."
+	if _info != "":
+		text = _info + "\n" + text
+	return [text, _button_top(id)]
+
+
+func _draw_coach(pulse: float) -> void:
+	if not Cosmos.tutorial or Cosmos.card_match == null:
+		return
+	var said: Array = _coach()
+	var text: String = said[0]
+	var target: Vector2 = said[1]
+	if text == "":
+		return
+	var box := Rect2(8.0, _text_top - 2.0, size.x - 16.0, 94.0)
+	draw_rect(box, Color("141a2e"))
+	draw_rect(box, GOLD, false, 2.0)
+	var lines: int = _font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, box.size.x - 24.0, 15).y / _font.get_height(15)
+	draw_multiline_string(_font, box.position + Vector2(12, 50.0 - 10.0 * minf(lines, 4.0) + (8.0 if coach_modal() else 14.0)), text, HORIZONTAL_ALIGNMENT_CENTER, box.size.x - 24.0, 15, 4, INK)
+	if coach_modal():
+		_say(box.position + Vector2(0, box.size.y - 8.0), "Tocca per continuare", 11, Color(GOLD, 0.5 + 0.5 * pulse), false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+	if target.x < 0.0:
+		return
+	# Un anello sul punto da guardare e una freccia che rimbalza: sopra, o sotto se il punto è in cima allo schermo.
+	draw_arc(target, 15.0 + 5.0 * pulse, 0.0, TAU, 24, GOLD, 3.0, true)
+	var up: float = 1.0 if target.y < 130.0 else -1.0
+	var tip: Vector2 = target + Vector2(0, up * (24.0 + 8.0 * pulse))
+	draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-11, up * 18.0), tip + Vector2(11, up * 18.0)]), GOLD)
+	draw_rect(Rect2(tip.x - 4.0, minf(tip.y + up * 18.0, tip.y + up * 34.0), 8.0, 16.0), GOLD)
+
+
 # ---------------- Stato ----------------
 
 func _waiting() -> bool:
@@ -268,6 +365,9 @@ func _why_not(id: StringName) -> String:
 
 
 func _on_move(id: StringName) -> void:
+	if coach_modal():
+		coach_next()
+		return
 	if not _waiting() or id == &"":
 		return
 	_selected = -1
@@ -376,6 +476,9 @@ func _process(delta: float) -> void:
 		_seen_match = m
 		_seen_epoch = -99
 		_seen_species = PackedInt32Array()
+		_coach_card = 0
+		_eye_told = false
+		_coach_done = false
 		_fly.clear()
 		_pulses.clear()
 	if m.epoch != _seen_epoch:
@@ -408,6 +511,9 @@ func _process(delta: float) -> void:
 	_fly = _fly.filter(func(f: Dictionary) -> bool: return float(f["t"]) < 1.0)
 	for r: int in 4:
 		_bump[r] = maxf(_bump[r] - delta * 3.0, 0.0)
+	if Cosmos.tutorial and m.ended and not _coach_done:
+		_coach_done = true
+		tutorial_finished.emit()
 	_refresh_buttons(m)
 	_refresh_loot(m)
 	queue_redraw()
@@ -430,7 +536,7 @@ func _refresh_buttons(m: MatchSim) -> void:
 	_move_row.visible = not picking_start
 	var has_life: bool = m.galaxy.lineage_of(0) != null
 	var ids: Array[StringName] = [&"nicchia" if has_life else &"seme", &"studio", &"rotta", &"silenzio", &"raccolto"]
-	var hint: StringName = suggested_move() if waiting and _armed == &"" and _target_move == &"" else &""
+	var hint: StringName = suggested_move() if waiting and _armed == &"" and _target_move == &"" and not coach_modal() else &""
 	for i: int in 5:
 		_set_button(_moves[i], m, ids[i], waiting, hint)
 	var specials: Array[StringName] = []
@@ -497,6 +603,10 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	var m: MatchSim = Cosmos.card_match
 	if m == null:
+		return
+	if coach_modal():
+		coach_next()
+		accept_event()
 		return
 	var hex: Vector2i = HexGrid.from_point(click.position - _origin, _side)
 	if m.board.system_at.has(hex):
@@ -651,6 +761,8 @@ func _draw() -> void:
 		info = "\n".join(lines)
 	if info != "":
 		draw_multiline_string(_font, Vector2(14, _text_top + 52.0), info, HORIZONTAL_ALIGNMENT_CENTER, w - 28.0, 13, 3, INK)
+
+	_draw_coach(pulse)
 
 	# Le risorse che arrivano dalle caselle.
 	for f: Dictionary in _fly:

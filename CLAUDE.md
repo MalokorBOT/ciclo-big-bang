@@ -172,7 +172,10 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   una volta (`MatchSeat.specials`). Si vedono: risorse che volano dalle caselle (`tile_yields`), vita che riempie la
   casella, navi in viaggio, onde su nascite ed estinzioni. "Sistema" mostra il sistema solare (`Hud._peek`), con il 3D
   spento mentre la plancia è aperta (`Viewport.disable_3d`). La casella di partenza si sceglie sulla plancia.
-  `tests/board_shot.tscn -- cartella` gioca una partita dalla plancia e fa le catture. I bot usano ancora la mano di carte.
+  `tests/board_shot.tscn -- cartella` gioca una partita dalla plancia e fa le catture. Tutorial: `Cosmos.tutorial` (prima
+  partita, o pulsante Tutorial del menu; fatto = `gioco/tutorial_fatto` in `user://opzioni.cfg`): la plancia mostra un
+  fumetto con freccia (`BoardView._coach`), due schede iniziali e una sull'occhio, e Accendi riesce quasi sempre (solo lì
+  il caso è aiutato: `care = 40`). `tests/board_shot.tscn -- cartella tutorial` ne fa le catture. I bot usano ancora la mano di carte.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
