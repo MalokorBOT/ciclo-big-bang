@@ -44,7 +44,7 @@ func _process(_delta: float) -> void:
 		760:
 			_shot("superficie")
 			var views: Array = _world.get("_planet_views")
-			print("cubetti fini sotto la camera: ", (views[count / 2] as PlanetView).patch_voxels(), " · fps ", Engine.get_frames_per_second())
+			print("cubetti fini sotto la camera: ", (views[count / 2] as PlanetView).patch_voxels(), " · triangoli del terreno ", (views[count / 2] as PlanetView).triangle_count(), " · fps ", Engine.get_frames_per_second())
 		770: _world.call("_focus", count - 1)
 		970: _shot("pianeta_esterno")
 		980: _find_life()

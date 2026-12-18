@@ -43,12 +43,15 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   su più cicli), `tests/galaxy_tour.tscn -- cartella` (catture), `tests/visual_tour.tscn` (video).
 - Universo condiviso: lo stato si ricava dall'ora reale e dal seme (stesso risultato su ogni dispositivo); lì si
   osserva soltanto: gli interventi del giocatore non sono sincronizzati (serve un server: fuori scope).
-- Pianeti voxel: `entities/planet/voxel_planet_builder.gd` genera dal seme i cubetti (MultiMesh: 10 di raggio da
-  lontano, 22 da vicino); `shaders/voxel.gdshader` decide per cubetto mari, ghiacci, lava, vita e sgretolamento
-  leggendo lo stato delle 20 regioni della simulazione (le "placche" restano solo matematica, non si vedono).
-  `entities/creature/creature_builder.gd` costruisce gli esseri in cubetti dal genoma; si vedono scendendo con
-  "Superficie" (vista dall'alto). `tests/planet_shot.tscn -- cartella` fa i primi piani.
-  Da vicino (meno di 3 raggi) si aggiunge una zona fine sotto la camera (raggio 66, costruita a pezzi per fotogramma).
+- Pianeti voxel: `entities/planet/voxel_planet_builder.gd` genera dal seme i cubetti e ne tiene solo le facce visibili,
+  unite in una mesh sola (raggio 14 da lontano, 34 da vicino, costruito a pezzi per fotogramma). Dati per vertice:
+  `CUSTOM0` = quota, regione, due numeri a caso; `CUSTOM1` = centro del cubetto. `shaders/voxel.gdshader` decide
+  ghiacci, lava, vita, fondali e sgretolamento leggendo lo stato delle 20 regioni (le "placche" restano solo
+  matematica). Il mare è una sfera liscia a parte (`shaders/planet_sea.gdshader`: onde, riflesso, lastre di ghiaccio,
+  colore secondo il liquido), visibile solo nelle regioni bagnate. `shaders/atmosphere.gdshader`: aria azzurra di
+  giorno, rossa al tramonto, nubi con ombra. Da vicino (meno di 3 raggi) si aggiunge una zona fine sotto la camera
+  (raggio 96). `entities/creature/creature_builder.gd` costruisce gli esseri in cubetti dal genoma.
+  `tests/planet_shot.tscn -- cartella` fa i primi piani e stampa i triangoli.
 - Stelle: `systems/star_catalog.gd` (nane rosse, arancioni, gialle, stelle bianche, giganti blu e rosse, nane bianche,
   stelle di neutroni, buchi neri): massa, luce, durata, radiazione. I resti stellari non collassano più.
 - Vita non solo ad acqua: `systems/life_chemistry.gd`. Ogni genoma ha mezzo (acqua, metano, lava, aria, cristallo),

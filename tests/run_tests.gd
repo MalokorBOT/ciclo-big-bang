@@ -496,23 +496,40 @@ func test_voxel_planet_and_creatures() -> bool:
 	again.build()
 	var other := VoxelPlanetBuilder.new(43, 8)
 	other.build()
-	check(builder.count > 800 and builder.buffer == again.buffer and builder.buffer != other.buffer,
+	check(builder.count > 400 and builder.vertices == again.vertices and builder.voxel_data == again.voxel_data and builder.voxel_data != other.voxel_data,
 		"voxel: stesso seme = stesso pianeta, seme diverso = pianeta diverso (%d cubetti)" % builder.count)
 	var plates: Dictionary[int, int] = {}
-	var water: int = 0
+	var basins: int = 0
 	var max_radius: float = 0.0
-	for k: int in builder.count:
-		var o: int = k * VoxelPlanetBuilder.FLOATS_PER_VOXEL
-		plates[int(builder.buffer[o + 16])] = 1
-		water += int(builder.buffer[o + 18])
-		max_radius = maxf(max_radius, Vector3(builder.buffer[o + 3], builder.buffer[o + 7], builder.buffer[o + 11]).length())
-	check(plates.size() == 20 and water > 50 and water < builder.count / 2 and max_radius > 0.95 and max_radius < 1.15,
-		"voxel: tutte e 20 le regioni hanno cubetti, i bacini hanno acqua (%d), raggio massimo %.2f" % [water, max_radius])
+	for k: int in builder.vertices.size():
+		plates[int(builder.voxel_data[k * 4 + 1])] = 1
+		basins += int(builder.voxel_data[k * 4] < VoxelPlanetBuilder.SEA_SCALE * 0.5)
+		max_radius = maxf(max_radius, builder.vertices[k].length())
+	check(plates.size() == 20 and basins > 200 and basins < builder.vertices.size() * 3 / 4 and max_radius > 0.95 and max_radius < 1.2,
+		"voxel: tutte e 20 le regioni hanno cubetti, ci sono bacini per i mari (%d vertici), raggio massimo %.2f" % [basins, max_radius])
+	# Solo le facce che danno sul vuoto: mai più di tre per cubetto in media, e ogni faccia ha 4 vertici e 2 triangoli.
+	check(builder.faces < builder.count * 3 and builder.vertices.size() == builder.faces * 4 and builder.indices.size() == builder.faces * 6
+		and builder.mesh().get_surface_count() == 1, "voxel: %d facce visibili per %d cubetti, una mesh sola" % [builder.faces, builder.count])
 	var t0: int = Time.get_ticks_msec()
 	var fine := VoxelPlanetBuilder.new(42, PlanetView.FINE_RADIUS)
 	fine.build()
 	var ms: int = Time.get_ticks_msec() - t0
-	check(fine.count < 14000 and ms < 1500, "voxel: il pianeta da vicino ha %d cubetti, costruito in %d ms" % [fine.count, ms])
+	check(fine.faces * 2 < 60000 and ms < 2500, "voxel: il pianeta da vicino ha %d triangoli (erano 121.000 con cubetti più grossi), costruito in %d ms" % [fine.faces * 2, ms])
+	# La zona sotto la camera, costruita a pezzi, è la stessa a ogni richiesta e sta dentro la sua calotta.
+	var cap := VoxelPlanetBuilder.new(42, PlanetView.PATCH_RADIUS)
+	cap.begin(Vector3(0.3, 0.8, 0.5), PlanetView.PATCH_ANGLE)
+	var frames: int = 1
+	while not cap.step(PlanetView.PATCH_CELLS_PER_FRAME):
+		frames += 1
+	var inside: bool = true
+	for k: int in range(0, cap.vertices.size(), 97):
+		inside = inside and cap.vertices[k].normalized().dot(cap.cap_dir) > cos(PlanetView.PATCH_ANGLE + 0.05)
+	var cap_again := VoxelPlanetBuilder.new(42, PlanetView.PATCH_RADIUS)
+	cap_again.begin(Vector3(0.3, 0.8, 0.5), PlanetView.PATCH_ANGLE)
+	while not cap_again.step(1 << 30):
+		pass
+	check(cap.faces > 2000 and inside and frames > 3 and cap.vertices == cap_again.vertices,
+		"voxel: la zona fine ha %d triangoli, costruita in %d fotogrammi, sempre uguale" % [cap.faces * 2, frames])
 	var rng: RandomNumberGenerator = SimRandom.make(9, "esseri")
 	var shapes: Dictionary[int, int] = {}
 	var sessile: int = 0

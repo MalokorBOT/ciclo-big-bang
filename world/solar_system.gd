@@ -368,6 +368,10 @@ func _focus(planet: int) -> void:
 		_rig.min_distance = radius * SURFACE_VIEW_RADII
 		_rig.surface_radius = radius
 		_rig.focus_on(_planet_views[planet], maxf(PLANET_VIEW_DISTANCE, radius * 4.2), PLANET_LIFT)
+		# Si arriva dal lato illuminato, un po' di fianco: si vedono il giorno e il confine con la notte.
+		var to_star: Vector3 = -_planet_views[planet].global_position.normalized()
+		if to_star.length() > 0.5:
+			_rig.look_from((to_star + to_star.cross(Vector3.UP) * 0.7 + Vector3.UP * 0.45).normalized())
 
 
 ## Apre la vista di una regione del pianeta scelto (la più viva), o la chiude.

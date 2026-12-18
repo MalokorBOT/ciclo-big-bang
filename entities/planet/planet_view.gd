@@ -7,8 +7,10 @@ extends Node3D
 ##   PlanetView (Node3D)
 ##   ├── Spin (Node3D)                 rotazione del pianeta
 ##   │   ├── Core (MeshInstance3D)        nucleo incandescente, visibile dove mancano cubetti
-##   │   ├── Voxels (MultiMeshInstance3D) pianeta visto da lontano
-##   │   ├── VoxelsFine (MultiMeshInstance3D) pianeta visto da vicino (costruito al primo zoom)
+##   │   ├── Voxels (MeshInstance3D)      pianeta visto da lontano: solo le facce visibili dei cubetti
+##   │   ├── VoxelsFine (MeshInstance3D)  pianeta visto da vicino (costruito a pezzi al primo zoom)
+##   │   ├── VoxelsPatch (MeshInstance3D) zona sotto la camera, con cubetti ancora più piccoli
+##   │   ├── Sea (MeshInstance3D)         il mare: sfera liscia alla quota del liquido
 ##   │   └── Creatures (Node3D)           esseri e insediamenti, visibili da vicino
 ##   ├── Atmosphere (MeshInstance3D)   guscio trasparente, non ruota con il pianeta
 ##   └── Debris (Node3D)               cubetti che volano via quando una regione si stacca
@@ -16,19 +18,27 @@ extends Node3D
 const VOXEL_SHADER: Shader = preload("res://shaders/voxel.gdshader")
 const CORE_SHADER: Shader = preload("res://shaders/core.gdshader")
 const ATMOSPHERE_SHADER: Shader = preload("res://shaders/atmosphere.gdshader")
+const SEA_SHADER: Shader = preload("res://shaders/planet_sea.gdshader")
 const GIANT_SHADER: Shader = preload("res://shaders/gas_giant.gdshader")
 const RING_SHADER: Shader = preload("res://shaders/planet_ring.gdshader")
 const RING_SEGMENTS: int = 72
 const DEBRIS_LIFETIME: float = 5.0
 const SPIN_SPEED: float = 0.15
 ## Raggio in cubetti del pianeta lontano e di quello vicino.
-const COARSE_RADIUS: int = 10
-const FINE_RADIUS: int = 22
-## Zona sotto la camera: cubetti tre volte più piccoli, solo dove si guarda.
-const PATCH_RADIUS: int = 66
+const COARSE_RADIUS: int = 14
+const FINE_RADIUS: int = 34
+## Zona sotto la camera: cubetti quasi tre volte più piccoli, solo dove si guarda.
+const PATCH_RADIUS: int = 96
 const PATCH_ANGLE: float = 0.5
 const PATCH_DISTANCE: float = 3.0
-const PATCH_CELLS_PER_FRAME: int = 22000
+const PATCH_CELLS_PER_FRAME: int = 9000
+## Colori dei mari secondo il liquido: acqua, metano, ammoniaca, acido solforico (fondo e riva).
+const LIQUID_COLORS: Array[Array] = [
+	[Color(0.03, 0.2, 0.42), Color(0.12, 0.5, 0.6)],
+	[Color(0.13, 0.08, 0.04), Color(0.4, 0.27, 0.12)],
+	[Color(0.1, 0.3, 0.33), Color(0.45, 0.68, 0.62)],
+	[Color(0.33, 0.3, 0.05), Color(0.7, 0.66, 0.2)],
+]
 const PLATES: int = PlateTopology.PLATE_COUNT
 const MAX_CREATURES_PER_PLATE: int = 6
 ## Distanza della camera (in raggi del pianeta) sotto la quale compaiono gli esseri.
@@ -42,10 +52,14 @@ var civilization: float = 0.0
 var _spin: Node3D
 var _debris_root: Node3D
 var _creatures_root: Node3D
-var _coarse: MultiMeshInstance3D
-var _fine: MultiMeshInstance3D
+var _coarse: MeshInstance3D
+var _fine: MeshInstance3D
 var _fine_builder: VoxelPlanetBuilder
+var _fine_building: bool = false
 var _material: ShaderMaterial
+var _fine_material: ShaderMaterial
+var _sea: MeshInstance3D
+var _sea_material: ShaderMaterial
 var _core_material: ShaderMaterial
 var _atmosphere: MeshInstance3D
 var _atmosphere_material: ShaderMaterial
@@ -62,11 +76,13 @@ var _values: Dictionary[StringName, PackedFloat32Array] = {}
 var _life_colors := PackedColorArray()
 var _near_shown: bool = false
 var _patch_builder: VoxelPlanetBuilder
-var _patch: MultiMeshInstance3D
+var _patch: MeshInstance3D
 var _patch_material: ShaderMaterial
 var _patch_building: bool = false
 var _patch_ready: bool = false
 var _camera_dir := Vector3.UP
+var _patch_shown_dir := Vector3.UP
+var _patch_count: int = 0
 ## Gigante gassoso o di ghiaccio: una sfera di nubi al posto dei cubetti.
 var _giant: bool = false
 var _giant_material: ShaderMaterial
@@ -111,27 +127,43 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	core.material_override = _core_material
 	_spin.add_child(core)
 
-	_material = ShaderMaterial.new()
-	_material.shader = VOXEL_SHADER
-	_material.set_shader_parameter("base_color", state.data.base_color)
 	var builder := VoxelPlanetBuilder.new(_seed, COARSE_RADIUS)
-	_coarse = MultiMeshInstance3D.new()
-	_coarse.name = "Voxels"
-	_coarse.multimesh = builder.multimesh()
-	_coarse.material_override = _material
-	_spin.add_child(_coarse)
-	_material.set_shader_parameter("level_step", builder.level_step)
 	_fine_builder = VoxelPlanetBuilder.new(_seed, FINE_RADIUS)
 	_patch_builder = VoxelPlanetBuilder.new(_seed, PATCH_RADIUS)
-	_patch_material = ShaderMaterial.new()
-	_patch_material.shader = VOXEL_SHADER
-	_patch_material.set_shader_parameter("base_color", state.data.base_color)
-	_patch_material.set_shader_parameter("level_step", _patch_builder.level_step)
-	_patch = MultiMeshInstance3D.new()
+	_material = _voxel_material(builder)
+	_fine_material = _voxel_material(_fine_builder)
+	_patch_material = _voxel_material(_patch_builder)
+	_coarse = MeshInstance3D.new()
+	_coarse.name = "Voxels"
+	_coarse.mesh = builder.mesh()
+	_coarse.material_override = _material
+	_spin.add_child(_coarse)
+	_fine = MeshInstance3D.new()
+	_fine.name = "VoxelsFine"
+	_fine.material_override = _fine_material
+	_fine.visible = false
+	_spin.add_child(_fine)
+	_patch = MeshInstance3D.new()
 	_patch.name = "VoxelsPatch"
 	_patch.material_override = _patch_material
 	_patch.visible = false
 	_spin.add_child(_patch)
+
+	_sea = MeshInstance3D.new()
+	_sea.name = "Sea"
+	var sea_mesh := SphereMesh.new()
+	sea_mesh.radius = 1.0
+	sea_mesh.height = 2.0
+	sea_mesh.radial_segments = 96
+	sea_mesh.rings = 48
+	_sea.mesh = sea_mesh
+	_sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sea_material = ShaderMaterial.new()
+	_sea_material.shader = SEA_SHADER
+	_sea_material.set_shader_parameter("centroids", PlateTopology.centroids())
+	_sea_material.set_shader_parameter("seed", fmod(seed_offset, 40.0))
+	_sea.material_override = _sea_material
+	_spin.add_child(_sea)
 
 	_creature_material = CreatureBuilder.material()
 
@@ -147,6 +179,7 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_atmosphere_material = ShaderMaterial.new()
 	_atmosphere_material.shader = ATMOSPHERE_SHADER
 	_atmosphere_material.set_shader_parameter("seed", seed_offset)
+	_atmosphere_material.render_priority = 1  # dopo il mare, che è trasparente anche lui
 	_atmosphere.material_override = _atmosphere_material
 	add_child(_atmosphere)
 
@@ -159,6 +192,28 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	for i: int in PLATES:
 		_was_detached[i] = state.detached[i]
 	refresh()
+
+
+func _voxel_material(builder: VoxelPlanetBuilder) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = VOXEL_SHADER
+	mat.set_shader_parameter("base_color", state.data.base_color)
+	mat.set_shader_parameter("level_step", builder.level_step)
+	mat.set_shader_parameter("voxel_size", builder.voxel_size)
+	return mat
+
+
+## Il liquido che fa i mari di questo pianeta: 0 acqua, 1 metano, 2 ammoniaca, 3 acido solforico.
+func liquid_kind() -> int:
+	var t: float = state.mean_temperature_k
+	var d: PlanetData = state.data
+	if t < 160.0 and d.hydrocarbons > 0.15:
+		return 1
+	if t < 250.0 and d.ammonia > 0.15:
+		return 2
+	if t > 330.0 and d.sulfur > 0.15:
+		return 3
+	return 0
 
 
 ## Sfera di nubi con fasce, tempesta e, se ci sono, anelli.
@@ -235,19 +290,20 @@ func set_camera_distance(distance: float, camera_position: Vector3 = Vector3.ZER
 	if _giant:
 		return
 	_update_patch(camera_position)
+	# Da vicino si passa ai cubetti fini: si costruiscono a pezzi, e finché non sono pronti restano quelli grossi.
 	var near: bool = _camera_distance < 8.0
-	if near and _fine == null:
-		_fine = MultiMeshInstance3D.new()
-		_fine.name = "VoxelsFine"
-		_fine.multimesh = _fine_builder.multimesh()
-		_fine.material_override = _material
-		_spin.add_child(_fine)
+	if near and _fine.mesh == null:
+		if not _fine_building:
+			_fine_building = true
+			_fine_builder.begin()
+		if _fine_builder.step(PATCH_CELLS_PER_FRAME):
+			_fine_building = false
+			_fine.mesh = _fine_builder.mesh()
+	near = near and _fine.mesh != null
 	if near != _near_shown:
 		_near_shown = near
 		_fine.visible = near
 		_coarse.visible = not near
-		var builder_step: float = _fine_builder.level_step if near else 1.0 / (2.0 * COARSE_RADIUS * VoxelPlanetBuilder.RELIEF)
-		_material.set_shader_parameter("level_step", builder_step)
 	var close: bool = _camera_distance < CREATURE_DISTANCE
 	if close != _creatures_root.visible:
 		_creatures_root.visible = close
@@ -262,29 +318,44 @@ func _update_patch(camera_position: Vector3) -> void:
 	if not wanted:
 		if _patch.visible:
 			_patch.visible = false
-			_material.set_shader_parameter("patch_cos", 2.0)
+			_fine_material.set_shader_parameter("patch_cos", 2.0)
 		return
 	var offset: Vector3 = camera_position - global_position
 	if offset.length() < 0.001:
 		return
 	_camera_dir = (_spin.global_basis.orthonormalized().inverse() * offset).normalized()
-	if not _patch_building and (not _patch_ready or _camera_dir.dot(_patch_builder.patch_dir) < cos(0.13)):
-		_patch_builder.patch_begin(_camera_dir, PATCH_ANGLE)
+	if not _near_shown:
+		return
+	if not _patch_building and (not _patch_ready or _camera_dir.dot(_patch_shown_dir) < cos(0.13)):
+		_patch_builder.begin(_camera_dir, PATCH_ANGLE)
 		_patch_building = true
-	if _patch_building and _patch_builder.patch_step(PATCH_CELLS_PER_FRAME):
+	if _patch_building and _patch_builder.step(PATCH_CELLS_PER_FRAME):
 		_patch_building = false
 		_patch_ready = true
-		_patch.multimesh = _patch_builder.patch_multimesh()
-	if _patch_ready and not _patch_building or _patch.visible:
-		if not _patch.visible and _patch_ready:
-			_patch.visible = true
-		if _patch.visible and not _patch_building:
-			_material.set_shader_parameter("patch_dir", _patch_builder.patch_dir)
-			_material.set_shader_parameter("patch_cos", cos(PATCH_ANGLE - 0.04))
+		_patch_shown_dir = _patch_builder.cap_dir
+		_patch_count = _patch_builder.count
+		_patch.mesh = _patch_builder.mesh()
+		_patch.visible = true
+		_fine_material.set_shader_parameter("patch_dir", _patch_shown_dir)
+		_fine_material.set_shader_parameter("patch_cos", cos(PATCH_ANGLE - 0.04))
+	elif _patch_ready and not _patch.visible:
+		_patch.visible = true
+		_fine_material.set_shader_parameter("patch_cos", cos(PATCH_ANGLE - 0.04))
 
 
 func patch_voxels() -> int:
-	return _patch_builder.patch_count if _patch_ready and not _giant else 0
+	return _patch_count if _patch_ready and not _giant else 0
+
+
+## Triangoli disegnati adesso per il terreno di questo pianeta.
+func triangle_count() -> int:
+	if _giant:
+		return 0
+	var total: int = 0
+	for node: MeshInstance3D in [_coarse, _fine, _patch]:
+		if node.visible and node.mesh != null and node.mesh.get_surface_count() > 0:
+			total += node.mesh.surface_get_array_index_len(0) / 3
+	return total
 
 
 func _process(delta: float) -> void:
@@ -339,12 +410,25 @@ func refresh() -> void:
 		_values[&"p_link"][i] = 1.0 if state.linked[i] != 0 else 0.0
 		if colony != null:
 			_life_colors[i] = colony.genome.color()
-	for mat: ShaderMaterial in [_material, _patch_material]:
+	var liquid: Array = LIQUID_COLORS[liquid_kind()]
+	var sea: float = sea_level()
+	# Poco sopra la quota: copre gli spigoli dei cubetti sommersi.
+	var sea_radius: float = VoxelPlanetBuilder.level_radius(sea) + 0.6 * _fine_builder.voxel_size
+	for mat: ShaderMaterial in [_material, _fine_material, _patch_material]:
 		for key: StringName in _values:
 			mat.set_shader_parameter(key, _values[key])
 		mat.set_shader_parameter("p_life_color", _life_colors)
 		mat.set_shader_parameter("rain", state.rain)
 		mat.set_shader_parameter("sea_level", sea_level())
+		mat.set_shader_parameter("liquid_color", liquid[0])
+		mat.set_shader_parameter("sea_radius", sea_radius)
+	# Il mare: una sfera alla quota del liquido, visibile solo nelle regioni bagnate.
+	_sea.visible = sea > 0.02
+	_sea.scale = Vector3.ONE * sea_radius
+	for key: StringName in [&"p_water", &"p_ice", &"p_lava"]:
+		_sea_material.set_shader_parameter(key, _values[key])
+	_sea_material.set_shader_parameter("liquid_color", liquid[0])
+	_sea_material.set_shader_parameter("shallow_color", liquid[1])
 	_core_material.set_shader_parameter("heat", clampf(0.6 + hottest, 0.0, 1.0))
 	_atmosphere.visible = state.atmosphere > 0.02
 	_atmosphere_material.set_shader_parameter("density", state.atmosphere)
@@ -352,7 +436,7 @@ func refresh() -> void:
 	_atmosphere_material.set_shader_parameter("heat", clampf((state.mean_temperature_k - 310.0) / 80.0, 0.0, 1.0))
 	# La vita tinge l'aria: da azzurro pallido verso il verde-acqua.
 	var alive: float = clampf(state.total_biomass() / 6.0, 0.0, 1.0)
-	_atmosphere_material.set_shader_parameter("tint", Color(0.55, 0.72, 1.0).lerp(Color(0.5, 1.0, 0.85), alive))
+	_atmosphere_material.set_shader_parameter("tint", Color(0.5, 0.7, 1.0).lerp(Color(0.5, 0.95, 0.88), alive * 0.5))
 	if global_position.length() > 0.01:
 		_atmosphere_material.set_shader_parameter("star_direction", -global_position.normalized())
 	if _creatures_root.visible:
