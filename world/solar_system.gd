@@ -262,8 +262,10 @@ func _on_life_born(planet: int, _plate: int) -> void:
 		return
 	_sfx.play(&"life_born")
 	_hud.toast("È nata la vita su %s!" % Cosmos.sim.planets[planet].data.display_name, 6.0)
-	_slow_down()
-	_focus(planet)
+	# Solo la prima nascita del sistema ferma il gioco: le successive sono la stessa specie che riparte.
+	if Cosmos.sim.species_born <= 1:
+		_slow_down()
+		_focus(planet)
 
 
 func _on_raider_struck(planet: int, _plate: int) -> void:

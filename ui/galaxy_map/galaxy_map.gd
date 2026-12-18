@@ -118,7 +118,7 @@ func _process(delta: float) -> void:
 # ---------------- Disegno ----------------
 
 func _map_scale() -> float:
-	return maxf(minf(size.x, size.y - inset_top - inset_bottom), 120.0) / 225.0
+	return maxf(minf(size.x, size.y - inset_top - inset_bottom), 120.0) / 275.0
 
 
 func _map_center() -> Vector2:
