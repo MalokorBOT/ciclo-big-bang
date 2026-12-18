@@ -97,11 +97,11 @@ func _draw() -> void:
 	elif u > 0.18:
 		caption = "La materia vola via, ma non in modo uniforme."
 	var width: float = size.x - 40.0
-	draw_string(_font, Vector2(20.0, size.y * 0.86), caption, HORIZONTAL_ALIGNMENT_CENTER, width, 20, Color(1, 1, 1, fade))
+	draw_string(_font, Vector2(20.0, size.y * 0.24), caption, HORIZONTAL_ALIGNMENT_CENTER, width, 20, Color(1, 1, 1, fade))
 	if u > 0.18:
 		# Legenda: ogni elemento scritto nel suo colore.
 		var slot: float = minf(width / BigBangSim.Element.size(), 78.0)
 		var x: float = size.x * 0.5 - slot * BigBangSim.Element.size() * 0.5
 		for e: int in BigBangSim.Element.size():
-			draw_string(_font, Vector2(x + e * slot, size.y * 0.86 + 26.0), BigBangSim.ELEMENT_NAMES[e],
+			draw_string(_font, Vector2(x + e * slot, size.y * 0.24 + 26.0), BigBangSim.ELEMENT_NAMES[e],
 				HORIZONTAL_ALIGNMENT_CENTER, slot, 14, Color(BigBangSim.ELEMENT_COLORS[e], fade))

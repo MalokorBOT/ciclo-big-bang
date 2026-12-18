@@ -287,6 +287,7 @@ func refresh() -> void:
 	var sim: SolarSystemSim = Cosmos.sim
 	var g: GalaxySim = Cosmos.galaxy
 	var here: StarSystemState = Cosmos.current_system()
+	_cycle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_cycle_label.text = "Ciclo %d · %s (%s) · %s · luce %s × Sole" % [
 		Cosmos.cycle_index + 1, here.display_name, StarCatalog.kind_name(here.star_kind).to_lower(),
 		SolarSystemSim.PHASE_NAMES[sim.phase], ("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
