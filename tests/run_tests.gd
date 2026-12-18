@@ -23,7 +23,13 @@ const TESTS: Array[String] = [
 	"test_shared_universe_state_depends_only_on_time",
 	"test_shield_blocks_raider_and_score_counts_life",
 	"test_atmosphere",
+	"test_galaxy_is_repeatable_and_alive",
+	"test_galaxy_bond_and_contact",
+	"test_galaxy_raider_learns_hybrids",
+	"test_galaxy_system_data",
 ]
+
+const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
 
 const SYSTEM_PATH: String = "res://data/systems/sistema_m1.tres"
 
@@ -349,4 +355,93 @@ func test_atmosphere() -> bool:
 	var before: float = planet.atmosphere
 	AtmosphereSystem.strike(planet)
 	check(planet.atmosphere < before, "atmosfera: un colpo del Razziatore ne strappa una parte")
+	return true
+
+
+# ---------------- Galassia ----------------
+
+func _run_galaxy(universe_seed: int, cycle: int, memory: RaiderMemory) -> GalaxySim:
+	var g := GalaxySim.new(load(GALAXY_PATH), universe_seed, cycle, memory)
+	while not g.ended:
+		g.step()
+	return g
+
+
+func test_galaxy_is_repeatable_and_alive() -> bool:
+	var a: GalaxySim = _run_galaxy(100, 0, RaiderMemory.new())
+	var b: GalaxySim = _run_galaxy(100, 0, RaiderMemory.new())
+	check(str(a.summary()) == str(b.summary()), "galassia: stesso seme = stessa storia %s" % str(a.summary()))
+	check(a.species_born >= 2 and a.peak_region >= 2, "galassia: nascono più specie e almeno una si espande in una regione (%d specie, regione di %d)" % [a.species_born, a.peak_region])
+	check(a.living_systems() == 0, "galassia: a fine ciclo tutte le stelle sono collassate")
+	var contacts: int = 0
+	for s: int in 4:
+		var g: GalaxySim = _run_galaxy(100 + s, 0, RaiderMemory.new())
+		contacts += g.wars_started + g.trades_started
+	check(contacts > 0, "galassia: in 4 universi le specie si incontrano (%d tra scambi e guerre)" % contacts)
+	return true
+
+
+func test_galaxy_bond_and_contact() -> bool:
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	g.set_focus(0)
+	check(g.can_travel_to(3), "vincolo: senza vita il giocatore viaggia liberamente")
+	var genome: Genome = Genome.random(SimRandom.make(1, "test"))
+	var mine: int = g.focus_report(true, 4.0, genome)
+	check(g.bound and g.bound_system == 0 and not g.can_travel_to(3), "vincolo: alla nascita di una specie il giocatore resta bloccato nel sistema")
+	check(mine >= 0 and g.species[mine].witnessed, "vincolo: la specie nata è registrata come vista nascere dal giocatore")
+	# Un'altra specie in un sistema vicino: il contatto resta in attesa della scelta del giocatore.
+	var near: int = -1
+	for pair: Vector2i in g.neighbor_pairs:
+		if pair.x == 0 or pair.y == 0:
+			near = pair.y if pair.x == 0 else pair.x
+			break
+	if near < 0:
+		check(false, "contatto: il sistema 0 ha almeno un vicino")
+		return true
+	g.systems[0].tech = 0.9
+	var other: SpeciesState = g._birth(g.systems[near], Genome.random(SimRandom.make(2, "test")), false)
+	other.aggression = 0.1
+	g.systems[near].population = 0.5
+	for i: int in 20:
+		g.focus_report(true, 4.0, genome)
+		g.step()
+	check(g.pending_contact == Vector2i(mine, other.id), "contatto: l'approccio aspetta la decisione del giocatore")
+	var result: float = g.answer_contact(GalaxySim.Approach.TRADE)
+	check(result >= GalaxySim.TRADE_FROM and g.pending_contact.x < 0, "contatto: con una specie pacifica lo scambio apre una rotta (relazione %.2f)" % result)
+	g.focus_report(false, 0.0, null)
+	check(not g.bound and g.can_travel_to(3), "vincolo: con l'estinzione della specie il giocatore è di nuovo libero")
+	return true
+
+
+func test_galaxy_raider_learns_hybrids() -> bool:
+	var memory := RaiderMemory.new()
+	var made: Array[int] = []
+	for cycle: int in 4:
+		var g: GalaxySim = _run_galaxy(104, cycle, memory)
+		g.learn()
+		memory.cycles_seen += 1
+		made.append(g.raider_hybrids)
+	var within: bool = true
+	for key: String in RaiderMemory.LIMITS:
+		var r: Vector2 = RaiderMemory.LIMITS[key]
+		var v: float = memory.get(key)
+		within = within and v >= r.x and v <= r.y
+	check(within, "AI galattica: dopo 4 cicli tutti i parametri sono nei limiti")
+	check(made[0] == 0 and memory.hybrid_knowledge >= 1.0, "AI galattica: nel primo ciclo non crea ibridi, poi impara (conoscenza %.1f)" % memory.hybrid_knowledge)
+	check(made[2] + made[3] > 0, "AI galattica: nei cicli avanzati crea ibridi di studio (%s)" % str(made))
+	return true
+
+
+func test_galaxy_system_data() -> bool:
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	var data: SystemData = g.build_system_data(2)
+	var again: SystemData = g.build_system_data(2)
+	check(data.planets.size() == 2 and is_equal_approx(data.planets[1].semi_major_axis_au, again.planets[1].semi_major_axis_au), "sistemi: i dati di un sistema si ricostruiscono identici dal seme")
+	var sim := SolarSystemSim.new(data, g.systems[2].seed_value, 0, RaiderMemory.new())
+	sim.natural_abiogenesis = false
+	for i: int in 1500:
+		sim.step()
+	check(sim.species_born == 0, "sistemi: durante il recupero del passato la vita non nasce da sola")
+	var placed: int = sim.seed_life(Genome.random(SimRandom.make(3, "test")), 3)
+	check(placed == 3 and sim.dominant_genome() != null, "sistemi: i coloni arrivati dalla galassia vengono posati sulle placche migliori")
 	return true

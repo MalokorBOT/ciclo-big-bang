@@ -22,14 +22,21 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Asset definitivi (Blender, Tripo, Ludo) solo dopo la chiusura di M1.
 - Multiplayer fuori scope finché non viene deciso esplicitamente.
 
-## Mappa del codice (M1)
+## Mappa del codice (M1 + M2)
 
-- `data/` Resource: `StarData`, `PlanetData`, `CycleConfig`, `SystemData`, `Genome`, `RaiderMemory`; valori in `data/systems/*.tres`.
-- `systems/` matematica pura: `OrbitMath`, `RadiationMath`, `PlateTopology`, `ClimateSystem`, `PlateStressSystem`,
-  `AbiogenesisSystem`, `GenomeSystem`, `RaiderAISystem`, `SolarSystemSim` (un sistema per un ciclo, con i segnali).
-- `core/` autoload: `Sim` (orologio), `Cosmos` (ciclo cosmico, memoria AI, salvataggio), `DisplayAdapter`.
-- `entities/`, `world/`, `ui/` solo grafica: leggono lo stato, non lo calcolano.
-- Controlli: `tests/run_tests.gd` (test), `tests/compile_shaders.gd`, `tests/balance_report.gd -- 100` (bilanciamento su 100 semi),
-  `tests/visual_tour.tscn` (cattura video di un ciclo intero con `--write-movie`).
-- Universo condiviso: lo stato si ricava dall'ora reale e dal seme (stesso risultato su ogni dispositivo); gli interventi
-  del giocatore lì non sono sincronizzati (serve un server: fuori scope).
+- `data/` Resource: `StarData`, `PlanetData`, `CycleConfig`, `SystemData`, `Genome`, `RaiderMemory`, `GalaxyConfig`;
+  valori in `data/systems/*.tres` (sistema di prova M1) e `data/galaxy/galassia_m2.tres`.
+- `systems/` matematica pura. Scala del sistema: `OrbitMath`, `RadiationMath`, `PlateTopology`, `ClimateSystem`,
+  `PlateStressSystem`, `AbiogenesisSystem`, `GenomeSystem`, `AtmosphereSystem`, `RaiderAISystem`, `SolarSystemSim`.
+  Scala galattica: `GalaxySim` (14 sistemi a basso dettaglio: specie, regioni, scambi, guerre, sonde, ibridi,
+  Razziatore galattico) con `StarSystemState` e `SpeciesState`. I pianeti di ogni sistema si ricostruiscono dal seme.
+- `core/` autoload: `Sim` (orologio), `Cosmos` (ciclo cosmico: galassia + simulazione di dettaglio del solo sistema
+  osservato, viaggio, vincolo, memoria AI, salvataggio), `DisplayAdapter`.
+- Vincolo: il giocatore viaggia libero tra sistemi sterili; se una specie nasce nel sistema che osserva resta lì
+  finché la specie di quel sistema si estingue, la stella collassa o arriva il Big Bang.
+- `entities/`, `world/`, `ui/` solo grafica: leggono lo stato, non lo calcolano. `ui/galaxy_map` è la mappa galattica.
+- Controlli: `tests/run_tests.gd` (test), `tests/compile_shaders.gd`, `tests/balance_report.gd -- 100` (un sistema),
+  `tests/galaxy_report.gd -- 10 4` (galassia senza giocatore), `tests/galaxy_bot.tscn -- 4 giardiniere` (gioco intero
+  su più cicli), `tests/galaxy_tour.tscn -- cartella` (catture), `tests/visual_tour.tscn` (video).
+- Universo condiviso: lo stato si ricava dall'ora reale e dal seme (stesso risultato su ogni dispositivo); lì si
+  osserva soltanto: gli interventi del giocatore non sono sincronizzati (serve un server: fuori scope).

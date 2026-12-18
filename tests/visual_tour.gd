@@ -10,6 +10,7 @@ func _ready() -> void:
 	Cosmos.persistent = false
 	_world = (load("res://world/solar_system.tscn") as PackedScene).instantiate()
 	add_child(_world)
+	(_world.get_node("Hud") as Hud).close_intro()
 	Sim.set_speed(16.0)
 
 

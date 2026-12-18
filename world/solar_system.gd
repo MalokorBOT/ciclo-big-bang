@@ -1,6 +1,7 @@
 extends Node3D
-## Scena principale di M1: un sistema solare (stella + pianeti a placche) per ciclo cosmico.
+## Scena principale: il sistema solare che il giocatore sta guardando (stella + pianeti a placche).
 ## Legge la simulazione (autoload Cosmos) e la disegna; inoltra i comandi del giocatore.
+## La galassia attorno si vede dalla mappa dell'HUD.
 ##
 ## Albero:
 ##   SolarSystem (Node3D)
@@ -42,15 +43,46 @@ var _visual_years: float = 0.0
 
 func _ready() -> void:
 	Cosmos.big_bang.connect(_on_big_bang)
+	Cosmos.system_entered.connect(_on_system_entered)
+	Cosmos.system_ready.connect(_on_system_ready)
+	Cosmos.system_lost.connect(_on_system_lost)
+	Cosmos.colonists_arrived.connect(_on_colonists_arrived)
 	Cosmos.cycle_finished.connect(_hud.show_summary)
 	_hud.focus_requested.connect(_focus)
 	_hud.nudge_requested.connect(_on_nudge_requested)
 	_hud.purify_requested.connect(_on_purify_requested)
+	_hud.travel_requested.connect(_on_travel_requested)
+	_hud.approach_chosen.connect(_on_approach_chosen)
+	_hud.reset_requested.connect(Cosmos.reset_everything)
+	_hud.started.connect(func() -> void:
+		_sfx.play(&"big_bang")
+		_sfx.start_ambient())
 	_rig.tapped.connect(_on_tapped)
 	_on_big_bang(Cosmos.cycle_index)
+	_on_system_entered(Cosmos.view_index)
 
 
-func _on_big_bang(_cycle_index: int) -> void:
+## Nuovo ciclo: galassia nuova, quindi si ricollegano i suoi segnali.
+func _on_big_bang(cycle_index: int) -> void:
+	var g: GalaxySim = Cosmos.galaxy
+	g.life_born.connect(_on_galaxy_life_born)
+	g.star_collapsed.connect(_on_galaxy_star_collapsed)
+	g.colonized.connect(_on_galaxy_colonized)
+	g.contact_made.connect(_on_galaxy_contact_made)
+	g.contact_pending.connect(_on_galaxy_contact_pending)
+	g.conquered.connect(_on_galaxy_conquered)
+	g.probe_sent.connect(_on_galaxy_probe_sent)
+	g.hybrid_created.connect(_on_galaxy_hybrid_created)
+	g.raider_acted.connect(_on_galaxy_raider_acted)
+	g.bound_changed.connect(_on_galaxy_bound_changed)
+	_hud.set_map_open(false)
+	_hud.play_big_bang()
+	_sfx.play(&"big_bang")
+	_hud.toast("Ciclo %d · Fai nascere la vita e portala tra le stelle prima del collasso." % (cycle_index + 1), 7.0)
+
+
+## Il giocatore guarda un altro sistema: si ricostruiscono stella, orbite e pianeti.
+func _on_system_entered(_system: int) -> void:
 	for view: PlanetView in _planet_views:
 		view.queue_free()
 	for mesh: MeshInstance3D in _orbit_meshes:
@@ -62,9 +94,9 @@ func _on_big_bang(_cycle_index: int) -> void:
 	var names := PackedStringArray()
 	for i: int in sim.planets.size():
 		var view := PlanetView.new()
-		view.name = sim.planets[i].data.display_name
+		view.name = "Planet_%d" % i
 		_planets_root.add_child(view)
-		view.setup(sim.planets[i], i * 31.0 + sim.cycle_index * 7.0)
+		view.setup(sim.planets[i], i * 31.0 + (Cosmos.current_system().seed_value % 1000))
 		_planet_views.append(view)
 		names.append(sim.planets[i].data.display_name)
 		var orbit := MeshInstance3D.new()
@@ -78,11 +110,11 @@ func _on_big_bang(_cycle_index: int) -> void:
 
 	sim.life_born.connect(_on_life_born)
 	sim.life_extinct.connect(func(planet: int) -> void:
-		if not Cosmos.catching_up:
+		if not Cosmos.is_quiet():
 			_hud.toast("La vita su %s si è estinta." % sim.planets[planet].data.display_name))
 	sim.raider_struck.connect(_on_raider_struck)
 	sim.plate_detached.connect(func(planet: int, _plate: int) -> void:
-		if Cosmos.catching_up:
+		if Cosmos.is_quiet():
 			return
 		_sfx.play(&"plate_break")
 		if sim.phase != SolarSystemSim.Phase.COLLAPSE:
@@ -90,15 +122,36 @@ func _on_big_bang(_cycle_index: int) -> void:
 	sim.phase_changed.connect(_on_phase_changed)
 
 	_hud.set_planets(names)
-	_hud.play_big_bang()
-	_sfx.play(&"big_bang")
-	_hud.toast("Ciclo %d · Fai nascere la vita e tienila viva fino al collasso." % (sim.cycle_index + 1), 7.0)
 	_focus(-1)
 	_update_positions()
 	_refresh()
 
 
+func _on_system_ready(system: int) -> void:
+	var state: StarSystemState = Cosmos.galaxy.systems[system]
+	if state.has_life():
+		_hud.toast("%s: qui vivono i %s." % [state.display_name, Cosmos.galaxy.species[state.species_id].display_name], 5.0)
+	elif not Cosmos.is_universal():
+		_hud.toast("%s: sistema sterile. Se qui nasce una specie, resti vincolato a lei." % state.display_name, 6.0)
+
+
+func _on_system_lost(system: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	_sfx.play(&"star_collapse")
+	_hud.toast("La stella %s è collassata. Scegli un altro sistema dalla Galassia." % Cosmos.galaxy.systems[system].display_name, 8.0)
+	_hud.set_map_open(true)
+
+
+func _on_colonists_arrived(_system: int, species: int) -> void:
+	_sfx.play(&"probe")
+	_hud.toast("Sono arrivati i coloni dei %s." % Cosmos.galaxy.species[species].display_name, 5.0)
+	_spawn_ufo(species)
+
+
 func _process(delta: float) -> void:
+	if Cosmos.sim == null or _planet_views.size() != Cosmos.sim.planets.size():
+		return
 	if Sim.clock.mode == SimClock.Mode.UNIVERSAL:
 		# Universo condiviso: la posizione dipende solo dall'ora, uguale su ogni dispositivo.
 		_visual_years = Sim.clock.time_years * VISUAL_YEARS_PER_SIM_YEAR
@@ -128,7 +181,7 @@ func _refresh() -> void:
 	for i: int in _planet_views.size():
 		_planet_views[i].refresh()
 		_draw_orbit(i, sim.planets[i])
-	_hud.refresh(sim, Cosmos.legacy)
+	_hud.refresh()
 
 
 func _draw_orbit(index: int, p: PlanetState) -> void:
@@ -205,7 +258,7 @@ func _on_purify_requested() -> void:
 # ---------------- Eventi della simulazione ----------------
 
 func _on_life_born(planet: int, _plate: int) -> void:
-	if Cosmos.catching_up:
+	if Cosmos.is_quiet():
 		return
 	_sfx.play(&"life_born")
 	_hud.toast("È nata la vita su %s!" % Cosmos.sim.planets[planet].data.display_name, 6.0)
@@ -214,7 +267,7 @@ func _on_life_born(planet: int, _plate: int) -> void:
 
 
 func _on_raider_struck(planet: int, _plate: int) -> void:
-	if Cosmos.catching_up:
+	if Cosmos.is_quiet():
 		return
 	_sfx.play(&"raider_strike")
 	if Cosmos.sim.planets[planet].shield_steps > 0:
@@ -224,7 +277,8 @@ func _on_raider_struck(planet: int, _plate: int) -> void:
 
 
 func _on_phase_changed(phase: SolarSystemSim.Phase) -> void:
-	if not Cosmos.catching_up and phase == SolarSystemSim.Phase.COLLAPSE:
+	if not Cosmos.is_quiet() and phase == SolarSystemSim.Phase.COLLAPSE:
+		_sfx.play(&"star_collapse")
 		_hud.toast("La stella si gonfia: il sistema sta collassando.", 6.0)
 		_slow_down()
 		_focus(-1)
@@ -234,3 +288,135 @@ func _on_phase_changed(phase: SolarSystemSim.Phase) -> void:
 func _slow_down() -> void:
 	if Sim.clock.mode == SimClock.Mode.LOCAL and Sim.clock.speed > 1.0:
 		Sim.set_speed(1.0)
+
+
+# ---------------- Galassia ----------------
+
+func _on_travel_requested(system: int) -> void:
+	if Cosmos.travel_to(system):
+		_sfx.play(&"travel")
+		_hud.set_map_open(false)
+		_hud.toast("Viaggio verso %s..." % Cosmos.galaxy.systems[system].display_name, 3.0)
+
+
+func _on_approach_chosen(approach: GalaxySim.Approach) -> void:
+	var g: GalaxySim = Cosmos.galaxy
+	if g.pending_contact.x < 0:
+		return
+	var other: String = g.species[g.pending_contact.y].display_name
+	var result: float = g.answer_contact(approach)
+	var outcome: String = "si osservano a distanza"
+	if result >= GalaxySim.TRADE_FROM:
+		outcome = "nasce una rotta di scambio"
+	elif result <= GalaxySim.WAR_FROM:
+		outcome = "è guerra"
+	_hud.toast("%s con i %s: %s." % [GalaxySim.APPROACH_NAMES[approach], other, outcome], 6.0)
+
+
+func _species_name(id: int) -> String:
+	return Cosmos.galaxy.species[id].display_name
+
+
+func _system_name(index: int) -> String:
+	return Cosmos.galaxy.systems[index].display_name
+
+
+func _on_galaxy_life_born(system: int, species: int) -> void:
+	if Cosmos.is_quiet() or system == Cosmos.view_index:
+		return
+	_hud.map_flash(system, system, Color(0.45, 1.0, 0.55))
+	_hud.toast("Su %s è nata una specie: i %s." % [_system_name(system), _species_name(species)], 4.0)
+
+
+func _on_galaxy_star_collapsed(system: int) -> void:
+	if Cosmos.is_quiet() or system == Cosmos.view_index:
+		return
+	_hud.map_flash(system, system, Color(1.0, 0.6, 0.3))
+	_hud.toast("La stella %s è collassata." % _system_name(system), 4.0)
+
+
+func _on_galaxy_colonized(system: int, species: int, from_system: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	_hud.map_flash(from_system, system, Cosmos.galaxy.species[species].color)
+	if Cosmos.galaxy.species[species].witnessed:
+		_sfx.play(&"travel")
+		_hud.toast("La tua specie, i %s, colonizza %s!" % [_species_name(species), _system_name(system)], 6.0)
+	elif system != Cosmos.view_index:
+		_hud.toast("I %s colonizzano %s." % [_species_name(species), _system_name(system)], 4.0)
+
+
+func _on_galaxy_contact_made(a: int, b: int, relation: float) -> void:
+	if Cosmos.is_quiet():
+		return
+	if relation >= GalaxySim.TRADE_FROM:
+		_sfx.play(&"contact")
+		_hud.toast("I %s e i %s aprono una rotta di scambio." % [_species_name(a), _species_name(b)], 5.0)
+	elif relation <= GalaxySim.WAR_FROM:
+		_sfx.play(&"raider_strike")
+		_hud.toast("Guerra tra i %s e i %s." % [_species_name(a), _species_name(b)], 5.0)
+
+
+func _on_galaxy_contact_pending(own_species: int, other_species: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	_sfx.play(&"contact")
+	_slow_down()
+	_hud.toast("Primo contatto: i %s incontrano i %s. Scegli come si presentano." % [_species_name(own_species), _species_name(other_species)], 8.0)
+	_hud.set_map_open(true)
+
+
+func _on_galaxy_conquered(system: int, by_species: int) -> void:
+	if not Cosmos.is_quiet():
+		_hud.toast("I %s conquistano %s." % [_species_name(by_species), _system_name(system)], 5.0)
+
+
+func _on_galaxy_probe_sent(from_system: int, to_system: int, species: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	_hud.map_flash(from_system, to_system, Cosmos.galaxy.species[species].color)
+	if to_system == Cosmos.view_index:
+		_sfx.play(&"probe")
+		_hud.toast("Una sonda dei %s studia questo sistema." % _species_name(species), 5.0)
+		_spawn_ufo(species)
+
+
+func _on_galaxy_hybrid_created(system: int, by_species: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	_hud.toast("I %s hanno creato un ibrido su %s." % [_species_name(by_species), _system_name(system)], 5.0)
+	if system == Cosmos.view_index:
+		_spawn_ufo(by_species)
+
+
+func _on_galaxy_raider_acted(action: GalaxySim.RaiderAction, system: int, _strength: float) -> void:
+	if Cosmos.is_quiet():
+		return
+	_hud.map_flash(system, system, Color(0.75, 0.3, 1.0))
+	if action == GalaxySim.RaiderAction.HYBRID:
+		_hud.toast("Il Razziatore ha imparato: pianta un ibrido di studio su %s." % _system_name(system), 6.0)
+	elif system != Cosmos.view_index:
+		_sfx.play(&"raider_strike")
+		_hud.toast("Il Razziatore colpisce %s." % _system_name(system), 4.0)
+
+
+func _on_galaxy_bound_changed(bound: bool, system: int) -> void:
+	if Cosmos.is_quiet():
+		return
+	if bound:
+		_hud.toast("Una specie è nata sotto i tuoi occhi: resti vincolato a %s finché vive." % _system_name(system), 8.0)
+	else:
+		_hud.toast("Il vincolo con %s è sciolto: puoi viaggiare nella Galassia." % _system_name(system), 7.0)
+
+
+## Una sonda visibile attorno al pianeta più vivo del sistema.
+func _spawn_ufo(species: int) -> void:
+	if _planet_views.is_empty():
+		return
+	var target: int = 0
+	for i: int in _planet_views.size():
+		if Cosmos.sim.planets[i].total_biomass() > Cosmos.sim.planets[target].total_biomass():
+			target = i
+	var ufo := UfoView.new()
+	_planet_views[target].add_child(ufo)
+	ufo.setup(Cosmos.galaxy.species[species].color, randf() * TAU)

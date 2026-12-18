@@ -31,6 +31,8 @@ var steps_done: int = 0
 var luminosity: float = 1.0
 var star_radius_factor: float = 1.0
 var gardener_energy: float = GARDENER_ENERGY_MAX
+## Falso mentre si recupera il passato di un sistema appena raggiunto: lì la vita la decide la galassia.
+var natural_abiogenesis: bool = true
 
 # --- Statistiche del ciclo ---
 var peak_biomass: float = 0.0
@@ -110,7 +112,7 @@ func step() -> void:
 			plates_lost += 1
 			plate_detached.emit(pi, plate)
 		if not forming:
-			var born: int = AbiogenesisSystem.update(p, _rng_life)
+			var born: int = AbiogenesisSystem.update(p, _rng_life, natural_abiogenesis)
 			if born >= 0:
 				if first_life_step < 0:
 					first_life_step = steps_done
@@ -173,6 +175,70 @@ func purify(planet: int) -> bool:
 	gardener_energy -= 1.0
 	planet_purified.emit(planet)
 	return true
+
+
+## Porta nel sistema una specie che esiste già nella galassia (coloni, o vita nata prima dell'arrivo).
+func seed_life(genome: Genome, plates: int) -> int:
+	var placed: int = 0
+	for round: int in plates:
+		var best_planet: int = -1
+		var best_plate: int = -1
+		var best: float = -1.0
+		for pi: int in planets.size():
+			var p: PlanetState = planets[pi]
+			for plate: int in PlanetState.PLATES:
+				if p.detached[plate] == 0 and p.colonies[plate] == null and p.suitability[plate] > best:
+					best = p.suitability[plate]
+					best_planet = pi
+					best_plate = plate
+		if best_planet < 0:
+			break
+		var target: PlanetState = planets[best_planet]
+		target.colonies[best_plate] = Colony.new(genome.mutated(_rng_life, 0.03), 0.5, 1.0)
+		target.life_alive = true
+		target.life_ever_born = true
+		placed += 1
+	return placed
+
+
+## Toglie tutta la vita dal sistema (la specie è sparita a scala galattica).
+func clear_life() -> void:
+	for p: PlanetState in planets:
+		for plate: int in PlanetState.PLATES:
+			p.colonies[plate] = null
+		p.life_alive = false
+
+
+## Un colpo arrivato dalla scala galattica (Razziatore o guerra): corrompe le placche più vive.
+func galactic_strike(force: float) -> void:
+	var already: Array[Vector2i] = []
+	for k: int in 3:
+		var best := Vector2i(-1, -1)
+		var best_biomass: float = 0.0
+		for pi: int in planets.size():
+			if planets[pi].shield_steps > 0:
+				continue
+			for plate: int in PlanetState.PLATES:
+				var c: Colony = planets[pi].colonies[plate]
+				if c != null and c.biomass > best_biomass and not already.has(Vector2i(pi, plate)):
+					best_biomass = c.biomass
+					best = Vector2i(pi, plate)
+		if best.x < 0:
+			return
+		already.append(best)
+		planets[best.x].corruption[best.y] = minf(1.0, planets[best.x].corruption[best.y] + force)
+		AtmosphereSystem.strike(planets[best.x])
+		raider_struck.emit(best.x, best.y)
+
+
+## Genoma della colonia più grande del sistema, o null se non c'è vita.
+func dominant_genome() -> Genome:
+	var best: Colony = null
+	for p: PlanetState in planets:
+		for c: Colony in p.colonies:
+			if c != null and (best == null or c.biomass > best.biomass):
+				best = c
+	return best.genome if best != null else null
 
 
 func max_corruption(planet: int) -> float:

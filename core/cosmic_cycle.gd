@@ -1,33 +1,52 @@
 extends Node
-## Autoload "Cosmos": il ciclo cosmico. Big Bang -> sistema solare -> collasso -> nuovo Big Bang.
-## Possiede la simulazione del sistema corrente e ciò che sopravvive ai cicli
-## (memoria dell'AI, eredità del giocatore).
+## Autoload "Cosmos": il ciclo cosmico. Big Bang -> galassia -> collasso delle stelle -> nuovo Big Bang.
+## Possiede la galassia del ciclo, la simulazione di dettaglio del sistema osservato
+## e ciò che sopravvive ai cicli (memoria dell'AI, eredità del giocatore).
 
-## Un nuovo ciclo è iniziato. La scena ricostruisce pianeti e placche da `sim`.
+## Un nuovo ciclo è iniziato: galassia nuova.
 signal big_bang(cycle_index: int)
+## Il giocatore osserva un altro sistema: la scena ricostruisce stella e pianeti da `sim`.
+signal system_entered(system: int)
+## Il recupero del passato del sistema è finito: da qui gli eventi sono "dal vivo".
+signal system_ready(system: int)
+## La stella del sistema osservato è collassata.
+signal system_lost(system: int)
 ## Il ciclo è finito: riassunto e stato della memoria AI prima/dopo l'apprendimento.
 signal cycle_finished(summary: Dictionary, memory_before: Dictionary, memory_after: Dictionary)
+## Coloni o una guerra hanno raggiunto il sistema osservato.
+signal colonists_arrived(system: int, species: int)
 
-const DEFAULT_SYSTEM: String = "res://data/systems/sistema_m1.tres"
+const GALAXY_CONFIG: String = "res://data/galaxy/galassia_m2.tres"
+## Passi al massimo per fotogramma durante un recupero (per non bloccare il telefono).
+const CATCH_UP_STEPS_PER_FRAME: int = 240
+const GALAXY_CATCH_UP_PER_FRAME: int = 600
 
-var system_data: SystemData
+var config: GalaxyConfig
+var galaxy: GalaxySim
+## Simulazione di dettaglio del sistema osservato.
 var sim: SolarSystemSim
 var memory: RaiderMemory
 var legacy: Dictionary = {}
 var cycle_index: int = 0
 ## Se falso non scrive su disco (test).
 var persistent: bool = true
-## Vero mentre l'universo condiviso recupera i passi dall'inizio del ciclo in corso.
+## Vero mentre la simulazione di dettaglio recupera il passato del sistema appena raggiunto.
 var catching_up: bool = false
-
-## Passi al massimo per fotogramma durante il recupero (per non bloccare il telefono).
-const CATCH_UP_STEPS_PER_FRAME: int = 240
+## Vero mentre l'universo condiviso recupera i passi della galassia dall'inizio del ciclo.
+var galaxy_catching_up: bool = false
+## Sistema che il giocatore sta guardando. Nell'universo condiviso la galassia non lo sa
+## (galaxy.focus resta -1): così la sua storia è identica su ogni dispositivo.
+var view_index: int = -1
 
 var _local_memory: RaiderMemory
+## Punteggio dei sistemi già lasciati in questo ciclo.
+var _banked_score: float = 0.0
+var _last_system_summary: Dictionary = {}
+var _strike_buffer: float = 0.0
 
 
 func _ready() -> void:
-	system_data = load(DEFAULT_SYSTEM)
+	config = load(GALAXY_CONFIG)
 	var saved: Dictionary = SaveManager.load_or_new()
 	memory = saved["memory"]
 	legacy = saved["legacy"]
@@ -42,56 +61,194 @@ func is_universal() -> bool:
 	return Sim.clock.mode == SimClock.Mode.UNIVERSAL
 
 
+## Punteggio del ciclo: sistemi curati di persona più la vita delle specie viste nascere.
+func cycle_score() -> float:
+	return _banked_score + galaxy.score + (sim.score if sim != null else 0.0)
+
+
+func current_system() -> StarSystemState:
+	return galaxy.systems[view_index] if view_index >= 0 else null
+
+
+## Vero mentre si recupera il passato: gli eventi non vanno annunciati.
+func is_quiet() -> bool:
+	return catching_up or galaxy_catching_up
+
+
+# ---------------- Avanzamento ----------------
+
+func _on_stepped(_step: int, _time_years: float) -> void:
+	if is_universal() or galaxy == null:
+		return
+	galaxy.step()
+	_step_focus_live()
+
+
 ## Universo condiviso: lo stato dipende solo dall'ora reale e dal seme, quindi è uguale per tutti.
-## Il ciclo in corso si ricava dal tempo; i suoi passi si rieseguono dall'inizio (pochi fotogrammi).
 ## Qui il Razziatore non usa la memoria salvata sul dispositivo, che sarebbe diversa per ognuno.
 func _process(_delta: float) -> void:
-	if not is_universal():
+	if is_universal():
+		var wanted_cycle: int = floori(Sim.clock.time_years / config.cycle_years)
+		if wanted_cycle != cycle_index:
+			cycle_index = wanted_cycle
+			memory = RaiderMemory.new()
+			_start_cycle()
+		var target: int = floori((Sim.clock.time_years - cycle_index * config.cycle_years) / SimClock.STEP_YEARS)
+		var missing: int = target - galaxy.steps_done
+		galaxy_catching_up = missing > GALAXY_CATCH_UP_PER_FRAME
+		for i: int in mini(missing, GALAXY_CATCH_UP_PER_FRAME):
+			galaxy.step()
+			_step_focus_live()
+	_catch_up_focus()
+
+
+## Un passo "dal vivo" del sistema osservato, agganciato a quello della galassia.
+func _step_focus_live() -> void:
+	if sim == null or catching_up or view_index < 0:
 		return
-	var cycle_years: float = system_data.cycle.cycle_years
-	var wanted_cycle: int = floori(Sim.clock.time_years / cycle_years)
-	if sim == null or wanted_cycle != cycle_index:
-		cycle_index = wanted_cycle
-		memory = RaiderMemory.new()
-		_start_cycle()
-	var target: int = floori((Sim.clock.time_years - cycle_index * cycle_years) / SimClock.STEP_YEARS)
-	var missing: int = target - sim.steps_done
-	catching_up = missing > CATCH_UP_STEPS_PER_FRAME
-	for i: int in mini(missing, CATCH_UP_STEPS_PER_FRAME):
+	if sim.phase == SolarSystemSim.Phase.ENDED or sim.steps_done != galaxy.steps_done - 1:
+		return
+	var state: StarSystemState = galaxy.systems[view_index]
+	if is_universal():
+		# Solo da guardare: la vita del sistema la decide la galassia, uguale per tutti.
 		sim.step()
+		var seen_alive: bool = sim.dominant_genome() != null
+		if state.has_life() and not seen_alive:
+			sim.seed_life(galaxy.species[state.species_id].genome, 2)
+		elif not state.has_life() and seen_alive:
+			sim.clear_life()
+		return
+	# Guerre e colpi arrivati dalla galassia diventano corruzione sulle placche.
+	if state.corruption > 0.02:
+		_strike_buffer += state.corruption
+		state.corruption = 0.0
+	if _strike_buffer >= 0.25:
+		sim.galactic_strike(minf(_strike_buffer, 0.8))
+		_strike_buffer = 0.0
+	sim.step()
+	var alive: bool = false
+	for p: PlanetState in sim.planets:
+		alive = alive or p.life_alive
+	# Coloni arrivati mentre il giocatore guarda un sistema sterile.
+	if not alive and state.species_id >= 0 and not galaxy.species[state.species_id].witnessed:
+		if sim.seed_life(galaxy.species[state.species_id].genome, 2) > 0:
+			alive = true
+			colonists_arrived.emit(state.index, state.species_id)
+	galaxy.focus_report(alive, sim.total_biomass(), sim.dominant_genome())
+
+
+## Recupero del passato di un sistema appena raggiunto, un po' per fotogramma.
+func _catch_up_focus() -> void:
+	if not catching_up or sim == null:
+		return
+	for i: int in CATCH_UP_STEPS_PER_FRAME:
+		if sim.steps_done >= galaxy.steps_done or sim.phase == SolarSystemSim.Phase.ENDED:
+			break
+		sim.step()
+	if sim.steps_done >= galaxy.steps_done or sim.phase == SolarSystemSim.Phase.ENDED:
+		catching_up = false
+		var state: StarSystemState = galaxy.systems[view_index]
+		sim.natural_abiogenesis = not is_universal()
+		if state.species_id >= 0:
+			sim.seed_life(galaxy.species[state.species_id].genome, 1 + int(state.population * 6.0))
+		system_ready.emit(state.index)
+
+
+# ---------------- Viaggio ----------------
+
+## Sposta l'osservazione su un altro sistema. Falso se il giocatore è vincolato o la stella è collassata.
+func travel_to(index: int) -> bool:
+	if index == view_index or not galaxy.can_travel_to(index):
+		return false
+	_leave_focus()
+	_enter(index)
+	return true
+
+
+func _leave_focus() -> void:
+	if sim == null or view_index < 0:
+		return
+	var state: StarSystemState = galaxy.systems[view_index]
+	for i: int in mini(sim.planets.size(), state.axis_offsets.size()):
+		state.axis_offsets[i] = sim.planets[i].axis_offset_au
+	_banked_score += sim.score
+	_last_system_summary = sim.summary()
+
+
+func _enter(index: int) -> void:
+	var state: StarSystemState = galaxy.systems[index]
+	view_index = index
+	state.visited = true
+	galaxy.focus = -1 if is_universal() else index
+	sim = SolarSystemSim.new(galaxy.build_system_data(index), state.seed_value, cycle_index, memory)
+	for i: int in mini(sim.planets.size(), state.axis_offsets.size()):
+		sim.planets[i].axis_offset_au = state.axis_offsets[i]
+	sim.natural_abiogenesis = false
+	sim.cycle_ended.connect(_on_star_collapsed, CONNECT_DEFERRED)
+	sim.orbit_nudged.connect(func(_planet: int) -> void: legacy["orbit_nudges"] = int(legacy.get("orbit_nudges", 0)) + 1)
+	catching_up = true
+	_strike_buffer = 0.0
+	system_entered.emit(index)
+
+
+## Primo sistema del ciclo: uno dei più adatti alla vita tra quelli con la stella più longeva.
+func _home_system() -> int:
+	var best: int = 0
+	var best_value: float = -1.0
+	for s: StarSystemState in galaxy.systems:
+		var value: float = s.orbit_fit * float(s.collapse_step) / galaxy.total_steps
+		if value > best_value:
+			best_value = value
+			best = s.index
+	return best
+
+
+func _on_star_collapsed(summary: Dictionary) -> void:
+	_last_system_summary = summary
+	_banked_score += sim.score
+	sim.score = 0.0
+	system_lost.emit(view_index)
+
+
+# ---------------- Ciclo ----------------
+
+func _start_cycle() -> void:
+	galaxy = GalaxySim.new(config, Sim.universe_seed, cycle_index, memory)
+	galaxy.cycle_ended.connect(_on_cycle_ended, CONNECT_DEFERRED)
+	_banked_score = 0.0
+	_last_system_summary = {}
+	sim = null
+	view_index = -1
+	big_bang.emit(cycle_index)
+	_enter(_home_system())
 
 
 func _on_mode_changed(mode: SimClock.Mode) -> void:
 	catching_up = false
+	galaxy_catching_up = false
 	if mode == SimClock.Mode.UNIVERSAL:
-		cycle_index = -1  # forza la ricostruzione in _process
+		cycle_index = -1  # forza la ricostruzione in _process, in base all'ora
 	else:
 		memory = _local_memory
 		cycle_index = int(legacy.get("cycles_completed", 0))
 		_start_cycle()
 
 
-func _on_stepped(_step: int, _time_years: float) -> void:
-	if sim != null and not is_universal():
-		sim.step()
-
-
-func _start_cycle() -> void:
-	sim = SolarSystemSim.new(system_data, Sim.universe_seed, cycle_index, memory)
-	sim.cycle_ended.connect(_on_cycle_ended, CONNECT_DEFERRED)
-	sim.orbit_nudged.connect(func(_planet: int) -> void: legacy["orbit_nudges"] = int(legacy.get("orbit_nudges", 0)) + 1)
-	big_bang.emit(cycle_index)
-
-
 func _on_cycle_ended(summary: Dictionary) -> void:
 	if is_universal():
 		return  # il ciclo successivo parte da _process, in base all'ora
 	var before: Dictionary = memory.to_dict()
-	sim.raider.learn(summary)
+	_leave_focus()
+	summary["score"] = roundi(_banked_score + galaxy.score)
+	# Il Razziatore impara a due scale: dalle placche dell'ultimo sistema osservato e dalla galassia.
+	var seen: Dictionary = summary.duplicate()
+	seen.merge(_last_system_summary, true)
+	seen["score"] = summary["score"]
+	sim.raider.learn(seen)
+	galaxy.learn()
 	legacy["cycles_completed"] = int(legacy.get("cycles_completed", 0)) + 1
 	legacy["species_witnessed"] = int(legacy.get("species_witnessed", 0)) + int(summary.get("species_born", 0))
-	legacy["best_peak_biomass"] = maxf(float(legacy.get("best_peak_biomass", 0.0)), float(summary.get("peak_biomass", 0.0)))
-	legacy["best_score"] = maxi(int(legacy.get("best_score", 0)), int(summary.get("score", 0)))
+	legacy["best_score"] = maxi(int(legacy.get("best_score", 0)), int(summary["score"]))
 	if persistent:
 		SaveManager.save(memory, legacy)
 	cycle_finished.emit(summary, before, memory.to_dict())

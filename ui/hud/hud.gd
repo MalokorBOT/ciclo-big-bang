@@ -11,6 +11,12 @@ signal nudge_requested(direction: float)
 ## Il giocatore vuole ripulire il pianeta selezionato dalla corruzione.
 signal purify_requested
 signal reset_requested
+## Il giocatore vuole spostarsi su un altro sistema della galassia.
+signal travel_requested(system: int)
+## Il giocatore ha scelto come la sua specie si presenta a un'altra.
+signal approach_chosen(approach: GalaxySim.Approach)
+## Il giocatore ha chiuso la schermata iniziale (primo tocco: da qui l'audio può partire sul Web).
+signal started
 
 const TIME_CONTROLS: PackedScene = preload("res://ui/time_controls/time_controls.tscn")
 const BIG_BANG_SHADER: Shader = preload("res://shaders/big_bang.gdshader")
@@ -43,13 +49,25 @@ var _summary_label: Label
 var _summary_time: float = 0.0
 var _flash: ColorRect
 var _flash_material: ShaderMaterial
+var _map: GalaxyMap
+var _galaxy_label: Label
+var _top_box: VBoxContainer
+var _map_button: Button
+var _intro: ColorRect
+var _speed_before_intro: float = 1.0
 
 
 func _ready() -> void:
+	_map = GalaxyMap.new()
+	add_child(_map)
+	_map.travel_requested.connect(travel_requested.emit)
+	_map.approach_chosen.connect(approach_chosen.emit)
+	_map.close_requested.connect(set_map_open.bind(false))
 	_build_flash()
 	_build_top()
 	_build_bottom()
 	_build_summary()
+	_build_intro()
 
 
 # ---------------- Costruzione ----------------
@@ -65,11 +83,15 @@ func _build_top() -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_theme_constant_override("separation", 4)
 	margin.add_child(box)
+	_top_box = box
 
 	_cycle_label = _label(box, 22)
 	_cycle_bar = _bar(box, Color("e8c46a"))
 	_score_label = _label(box, 19)
 	_score_label.modulate = Color("9dffc7")
+	_galaxy_label = _label(box, 17)
+	_galaxy_label.modulate = Color("a8d4ff")
+	_galaxy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_raider_label = _label(box, 17)
 	_raider_label.modulate = Color("d9a3ff")
 	_raider_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -131,6 +153,7 @@ func _build_bottom() -> void:
 	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_planet_panel.visible = false
 
+	box.add_child(_map.info_panel)
 	box.add_child(TIME_CONTROLS.instantiate())
 
 
@@ -205,23 +228,63 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 func set_planets(names: PackedStringArray) -> void:
 	for child: Node in _focus_row.get_children():
 		child.queue_free()
+	_map_button = _button(_focus_row, "Galassia", func() -> void: set_map_open(true))
 	_button(_focus_row, "Sistema", func() -> void: focus_requested.emit(-1))
 	for i: int in names.size():
 		_button(_focus_row, names[i], focus_requested.emit.bind(i))
+	_button(_focus_row, " ? ", open_intro)
+
+
+## Apre o chiude la mappa galattica (al posto del pannello del pianeta).
+func set_map_open(open: bool) -> void:
+	if open:
+		_map.selected = Cosmos.view_index
+		_map.open()
+	else:
+		_map.close()
+	_focus_row.visible = not open
+	_planet_panel.visible = not open and selected_planet >= 0
+
+
+func map_flash(from_system: int, to_system: int, color: Color) -> void:
+	_map.flash(from_system, to_system, color)
 
 
 func select(planet: int) -> void:
 	selected_planet = planet
-	_planet_panel.visible = planet >= 0
+	_planet_panel.visible = planet >= 0 and not _map.visible
 
 
-func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
-	_cycle_label.text = "Ciclo %d · %s · stella %.2f × Sole" % [sim.cycle_index + 1, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
-	_cycle_bar.value = sim.progress()
-	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(sim.score), int(legacy.get("best_score", 0))]
+func refresh() -> void:
+	var sim: SolarSystemSim = Cosmos.sim
+	var g: GalaxySim = Cosmos.galaxy
+	var here: StarSystemState = Cosmos.current_system()
+	_cycle_label.text = "Ciclo %d · %s · %s · stella %.2f × Sole" % [
+		Cosmos.cycle_index + 1, here.display_name, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
+	_cycle_bar.value = g.progress()
+	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
+	var state: String = "libero di viaggiare"
+	if Cosmos.is_universal():
+		state = "universo condiviso, solo osservazione"
+	elif g.bound:
+		state = "vincolato a %s finché la specie vive" % g.systems[g.bound_system].display_name
+	_galaxy_label.text = "Galassia: sistemi vivi %d su %d · %s" % [g.living_systems(), g.systems.size(), state]
+	if here.hybrid_of >= 0:
+		_galaxy_label.text += " · qui c'è un ibrido dei %s" % g.species[here.hybrid_of].display_name
+	if here.infiltrated:
+		_galaxy_label.text += " · ibrido del Razziatore presente"
 	var memory: RaiderMemory = sim.raider.memory
-	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [memory.cycles_seen, sim.raider.last_thought]
-	_raider_bar.value = clampf(sim.raider.last_excess, 0.0, 1.0)
+	# Il Razziatore pensa a due scale: le placche di questo sistema e la galassia.
+	var local: bool = sim.raider.last_excess > 0.0 and sim.phase != SolarSystemSim.Phase.ENDED
+	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [
+		memory.cycles_seen, sim.raider.last_thought if local else g.raider_thought]
+	_raider_bar.value = clampf(maxf(sim.raider.last_excess if local else 0.0, g.raider_excess), 0.0, 1.0)
+	if g.pending_contact.x >= 0 and not _map.visible:
+		_map_button.modulate = Color("fff2b0")
+		_map_button.text = "Galassia (!)"
+	elif is_instance_valid(_map_button):
+		_map_button.modulate = Color.WHITE
+		_map_button.text = "Galassia"
 	if selected_planet < 0 or selected_planet >= sim.planets.size():
 		return
 	var p: PlanetState = sim.planets[selected_planet]
@@ -295,20 +358,97 @@ func play_big_bang() -> void:
 func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) -> void:
 	var lines: PackedStringArray = [
 		"Fine del ciclo %d · eredità %d" % [int(summary.get("cycle", 0)) + 1, int(summary.get("score", 0))],
-		"Specie nate: %d · estinzioni: %d" % [summary.get("species_born", 0), summary.get("extinctions", 0)],
-		"Picco di biomassa: %.1f · placche perse: %d" % [summary.get("peak_biomass", 0.0), summary.get("plates_lost", 0)],
+		"Specie nate: %d · sistemi vivi al massimo: %d" % [summary.get("species_born", 0), summary.get("peak_living", 0)],
+		"Regione più grande: %d sistemi · rotte di scambio: %d" % [summary.get("peak_region", 0), summary.get("trades", 0)],
+		"Guerre: %d · conquiste: %d · ibridi: %d" % [summary.get("wars", 0), summary.get("conquests", 0), summary.get("hybrids", 0)],
 		"",
-		"Il Razziatore ricorda:",
-		"  tolleranza %.2f > %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
+		"Il Razziatore ricorda (prima > dopo):",
+		"  sistemi vivi tollerati %.1f > %.1f" % [before.get("tolerance_systems", 0.0), after.get("tolerance_systems", 0.0)],
+		"  regione tollerata %.1f > %.1f" % [before.get("tolerance_region", 0.0), after.get("tolerance_region", 0.0)],
+		"  biomassa tollerata %.2f > %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
 		"  aggressività %.2f > %.2f" % [before.get("aggression", 0.0), after.get("aggression", 0.0)],
-		"  attenzione ogni %d > %d passi" % [int(before.get("patience_steps", 0.0)), int(after.get("patience_steps", 0.0))],
+		"  conoscenza degli ibridi %.1f > %.1f" % [before.get("hybrid_knowledge", 0.0), after.get("hybrid_knowledge", 0.0)],
 	]
+	if float(before.get("hybrid_knowledge", 0.0)) < 1.0 and float(after.get("hybrid_knowledge", 0.0)) >= 1.0:
+		lines.append("Dal prossimo ciclo creerà ibridi di studio.")
 	_summary_label.text = "\n".join(lines)
 	_summary_panel.visible = true
-	_summary_time = 9.0
+	_summary_time = 12.0
+
+
+# ---------------- Schermata iniziale ----------------
+
+func _build_intro() -> void:
+	# Sfondo scuro a tutto schermo: ferma i tocchi e copre l'HUD dietro.
+	_intro = ColorRect.new()
+	_intro.color = Color(0.01, 0.01, 0.04, 0.93)
+	_intro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_intro)
+	var panel := PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.custom_minimum_size = Vector2(PANEL_WIDTH - 20.0, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.07, 0.08, 0.14)
+	style.border_color = Color("e8c46a")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	panel.add_theme_stylebox_override("panel", style)
+	_intro.add_child(panel)
+	var pad := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		pad.add_theme_constant_override("margin_" + side, 18)
+	panel.add_child(pad)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	pad.add_child(col)
+	var title: Label = _label(col, 28)
+	title.text = "Il Ciclo del Big Bang"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var text: Label = _label(col, 17)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.text = "\n".join(PackedStringArray([
+		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
+		"1. Tocca un pianeta. Avvicina o allontana l'orbita finché la finestra di vita si apre.",
+		"2. Se nasce una specie resti vincolato al suo sistema finché vive. Proteggila dal Razziatore.",
+		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",
+		"4. Finché un sistema è sterile sei libero: dalla Galassia puoi viaggiare altrove.",
+		"Il Razziatore ricorda ogni ciclo. Il prossimo sarà più difficile.",
+	]))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	col.add_child(row)
+	var play: Button = _button(row, "Gioca", close_intro)
+	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(row, "Azzera memoria", func() -> void:
+		reset_requested.emit()
+		toast("Memoria del Razziatore ed eredità azzerate.", 4.0))
+	open_intro()
+
+
+func open_intro() -> void:
+	if _intro.visible and Sim.clock.speed == 0.0:
+		return
+	_speed_before_intro = maxf(Sim.clock.speed, 1.0)
+	_intro.visible = true
+	if not Cosmos.is_universal():
+		Sim.set_speed(0.0)
+
+
+func close_intro() -> void:
+	if not _intro.visible:
+		return
+	_intro.visible = false
+	if not Cosmos.is_universal():
+		Sim.set_speed(_speed_before_intro)
+	started.emit()
 
 
 func _process(delta: float) -> void:
+	if _map.visible:
+		_map.inset_top = _top_box.get_global_rect().end.y
+		_map.inset_bottom = _map.size.y - _map.info_panel.get_global_rect().position.y
 	if _toast_time > 0.0:
 		_toast_time -= delta
 		if _toast_time <= 0.0:

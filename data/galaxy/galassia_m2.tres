@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="GalaxyConfig" format=3]
+
+[ext_resource type="Script" path="res://data/galaxy_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+system_count = 14
+cycle_years = 960000.0

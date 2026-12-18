@@ -35,14 +35,14 @@ static func spark_chance(suitability: float) -> float:
 
 
 ## Aggiorna idoneità e finestra; restituisce la placca dove è nata la vita, o -1.
-static func update(planet: PlanetState, rng: RandomNumberGenerator) -> int:
+static func update(planet: PlanetState, rng: RandomNumberGenerator, allow_spark: bool = true) -> int:
 	var best: float = 0.0
 	var born: int = -1
 	for i: int in PlanetState.PLATES:
 		var s: float = suitability_of(planet, i)
 		planet.suitability[i] = s
 		best = maxf(best, s)
-		if planet.colonies[i] == null and born < 0 and rng.randf() < spark_chance(s):
+		if allow_spark and planet.colonies[i] == null and born < 0 and rng.randf() < spark_chance(s):
 			planet.colonies[i] = Colony.new(Genome.random(rng))
 			born = i
 	planet.window_strength = best
