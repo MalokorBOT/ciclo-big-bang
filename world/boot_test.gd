@@ -1,10 +1,10 @@
 extends Node3D
 ## Scena di prova dei Task 1–2: valida progetto, build Web e orologio della simulazione.
-## La sfera compie un giro ogni 30 giorni simulati: la sua posizione dipende solo dal tempo,
+## La sfera compie un giro ogni 30.000 anni simulati (30 secondi a x1): la sua posizione dipende solo dal tempo,
 ## quindi in modalità "Universo condiviso" è identica su ogni dispositivo.
 ## Verrà sostituita da world/solar_system.tscn al Task 3.
 
-const DAYS_PER_TURN: float = 30.0
+const YEARS_PER_TURN: float = 30000.0
 
 var _taps: int = 0
 var _steps_seen: int = 0
@@ -26,7 +26,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	_sphere.rotation.y = fposmod(Sim.clock.time_days, DAYS_PER_TURN) / DAYS_PER_TURN * TAU
+	_sphere.rotation.y = fposmod(Sim.clock.time_years, YEARS_PER_TURN) / YEARS_PER_TURN * TAU
 	_info.text = "Il Ciclo del Big Bang  v%s\n%d FPS · %s · %s\nPasso %d · seme %d · controllo %d\nTocchi: %d" % [
 		ProjectSettings.get_setting("application/config/version"),
 		Engine.get_frames_per_second(),

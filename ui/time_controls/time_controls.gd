@@ -4,7 +4,6 @@ extends PanelContainer
 ## Solo interfaccia: legge e comanda l'autoload Sim, non contiene logica di simulazione.
 
 const SPEED_LABELS: Array[String] = ["Pausa", "x1", "x4", "x16"]
-const DAYS_PER_YEAR: float = 365.25
 
 var _speed_buttons: Array[Button] = []
 
@@ -30,8 +29,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	var days: float = Sim.clock.time_days
-	_time_label.text = "Giorno %s · Anno %.2f" % [_thousands(floori(days)), days / DAYS_PER_YEAR]
+	_time_label.text = "%s dal Big Bang" % format_years(Sim.clock.time_years)
 
 
 func _toggle_mode() -> void:
@@ -45,6 +43,15 @@ func _refresh() -> void:
 	for i: int in _speed_buttons.size():
 		_speed_buttons[i].disabled = universal
 		_speed_buttons[i].set_pressed_no_signal(not universal and is_equal_approx(Sim.clock.speed, SimClock.SPEEDS[i]))
+
+
+## Testo leggibile per una durata in anni: "12.300 anni", "4,56 milioni di anni", "1,38 miliardi di anni".
+static func format_years(years: float) -> String:
+	if years < 1.0e6:
+		return "%s anni" % _thousands(floori(years))
+	if years < 1.0e9:
+		return ("%.2f milioni di anni" % (years / 1.0e6)).replace(".", ",")
+	return ("%.3f miliardi di anni" % (years / 1.0e9)).replace(".", ",")
 
 
 static func _thousands(value: int) -> String:

@@ -2,8 +2,9 @@ class_name SimClock
 extends RefCounted
 ## Orologio della simulazione. Matematica pura: nessun nodo, gira in headless.
 ##
-## Unità di tempo: GIORNI simulati.
-## - time_days: tempo continuo. Serve a ciò che si calcola direttamente dal tempo (orbite).
+## Unità di tempo: ANNI simulati. Scala cosmica: 1 secondo reale = 1000 anni.
+## - time_years: tempo continuo. Serve a ciò che si calcola direttamente dal tempo
+##   (evoluzione della stella, variazioni lente delle orbite).
 ## - step_index: numero di passi fissi già eseguiti. Serve ai sistemi "a passi"
 ##   (stress delle placche, vita, AI), così il risultato non dipende dagli FPS.
 ##
@@ -14,10 +15,10 @@ extends RefCounted
 
 enum Mode { LOCAL, UNIVERSAL }
 
-## Velocità base per tutti: 1 secondo reale = 1 giorno simulato.
-const BASE_DAYS_PER_SECOND: float = 1.0
-## Durata di un passo fisso della simulazione.
-const STEP_DAYS: float = 0.1
+## Velocità base per tutti: 1 secondo reale = 1000 anni simulati.
+const BASE_YEARS_PER_SECOND: float = 1000.0
+## Durata di un passo fisso della simulazione: 100 anni (10 passi al secondo a x1).
+const STEP_YEARS: float = 100.0
 ## Velocità disponibili in modalità LOCAL (0 = pausa).
 const SPEEDS: Array[float] = [0.0, 1.0, 4.0, 16.0]
 ## Un frame più lungo di così viene accorciato (LOCAL), per non far saltare il tempo dopo uno scatto.
@@ -31,7 +32,7 @@ const UNIVERSE_EPOCH_UNIX: float = 1797552000.0
 
 var mode: Mode = Mode.LOCAL
 var speed: float = 1.0
-var time_days: float = 0.0
+var time_years: float = 0.0
 var step_index: int = 0
 ## Vero se l'ultima advance() ha saltato dei passi invece di eseguirli.
 var jumped: bool = false
@@ -39,7 +40,7 @@ var jumped: bool = false
 
 ## Tempo simulato dell'universo condiviso a un dato istante reale.
 static func universal_time_at(unix_seconds: float) -> float:
-	return maxf(0.0, (unix_seconds - UNIVERSE_EPOCH_UNIX) * BASE_DAYS_PER_SECOND)
+	return maxf(0.0, (unix_seconds - UNIVERSE_EPOCH_UNIX) * BASE_YEARS_PER_SECOND)
 
 
 ## Fa avanzare l'orologio. Restituisce quanti passi fissi vanno eseguiti ora.
@@ -47,11 +48,11 @@ static func universal_time_at(unix_seconds: float) -> float:
 func advance(real_delta: float, unix_now: float) -> int:
 	jumped = false
 	if mode == Mode.UNIVERSAL:
-		time_days = universal_time_at(unix_now)
+		time_years = universal_time_at(unix_now)
 	else:
-		time_days += minf(maxf(real_delta, 0.0), MAX_FRAME_DELTA) * speed * BASE_DAYS_PER_SECOND
+		time_years += minf(maxf(real_delta, 0.0), MAX_FRAME_DELTA) * speed * BASE_YEARS_PER_SECOND
 
-	var target_step: int = floori(time_days / STEP_DAYS)
+	var target_step: int = floori(time_years / STEP_YEARS)
 	var backlog: int = target_step - step_index
 	if backlog < 0 or backlog > MAX_BACKLOG_STEPS:
 		step_index = target_step
@@ -79,4 +80,4 @@ func is_paused() -> bool:
 
 ## Tempo simulato corrispondente a un passo.
 static func time_of_step(step: int) -> float:
-	return step * STEP_DAYS
+	return step * STEP_YEARS

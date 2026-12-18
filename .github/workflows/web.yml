@@ -43,10 +43,19 @@ jobs:
           mkdir -p "$dest" && cp templates/* "$dest/"
           ls -la "$dest"
 
+      - name: Importa ed esegui i test della simulazione
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          ~/godot-cache/godot --headless --path . --import 2>&1 | tee import.log || true
+          ~/godot-cache/godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log
+          if grep -E '^[[:space:]]*(SCRIPT ERROR:|ERROR:|Parse Error:)' test.log; then exit 1; fi
+          grep -Eq '^Results: [1-9][0-9]* passed, 0 failed' test.log
+
       - name: Esporta la build Web
         run: |
           mkdir -p build/web
-          ~/godot-cache/godot --headless --path . --import || true
           ~/godot-cache/godot --headless --path . --export-release "Web" build/web/index.html
           test -f build/web/index.wasm
           ls -la build/web

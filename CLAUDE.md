@@ -4,6 +4,13 @@ Simulazione cosmologica in Godot 4.7.2 (GDScript tipizzato), renderer Compatibil
 Godot: `Z:\Claude\tools\godot\Godot_v4.7.2-stable_win64.exe` (console: `..._console.exe`).
 
 For any game-development task, load the `router` skill first and follow the skill it points to.
+Regola fissa per tutto il progetto: ogni task usa le skill di awesome-gamedev-agent-skills (plugin `gamedev`).
+Prima di scrivere codice si apre `gamedev:router`, poi la skill indicata (es. `godot-gdscript`,
+`godot-gdscript-headless-testing`, `godot-shaders`, `godot-3d-essentials`, `godot-resources`, `godot-export`),
+e si dice in una riga quali skill si stanno usando.
+
+Tempo: 1 secondo reale = 1000 anni simulati (`SimClock.BASE_YEARS_PER_SECOND`). Unità: anni.
+Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo dall'ora reale, uguale per tutti.
 
 ## Regole
 

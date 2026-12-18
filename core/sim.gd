@@ -1,16 +1,16 @@
 extends Node
 ## Autoload "Sim": unico punto in cui la simulazione avanza.
 ## Possiede l'orologio e avvisa gli altri moduli con i segnali qui sotto.
-## I sistemi in systems/ si collegano a `stepped`; le scene leggono `clock.time_days`.
+## I sistemi in systems/ si collegano a `stepped`; le scene leggono `clock.time_years`.
 
 ## Un passo fisso della simulazione è stato eseguito.
-signal stepped(step_index: int, time_days: float)
+signal stepped(step_index: int, time_years: float)
 ## La velocità è cambiata (solo modalità LOCAL). 0 = pausa.
 signal speed_changed(speed: float)
 ## Passaggio tra single player (LOCAL) e universo condiviso (UNIVERSAL).
 signal mode_changed(mode: SimClock.Mode)
 ## Il tempo è saltato senza eseguire i passi intermedi (cambio modalità, scheda riaperta).
-signal time_jumped(time_days: float)
+signal time_jumped(time_years: float)
 
 ## Seme dell'universo: stesso seme = stesso universo.
 var universe_seed: int = 20261218
@@ -21,7 +21,7 @@ func _process(delta: float) -> void:
 	var first_step: int = clock.step_index
 	var steps: int = clock.advance(delta, Time.get_unix_time_from_system())
 	if clock.jumped:
-		time_jumped.emit(clock.time_days)
+		time_jumped.emit(clock.time_years)
 	for i: int in steps:
 		var step: int = first_step + i + 1
 		stepped.emit(step, SimClock.time_of_step(step))
