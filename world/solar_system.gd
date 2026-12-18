@@ -10,6 +10,7 @@ extends Node3D
 ##   ├── Star (Node3D, star_view.gd)
 ##   ├── Orbits (Node3D)  > un MeshInstance3D per orbita
 ##   ├── Planets (Node3D) > un PlanetView per pianeta
+##   ├── HazardFx (Node3D, world/effects/hazard_fx.gd) scene dei pericoli e degli interventi, creato da codice
 ##   ├── Hud (CanvasLayer, hud.gd)
 ##   └── Sfx (Node, sfx.gd)
 
@@ -51,6 +52,7 @@ var _moon_rank := PackedInt32Array()
 @onready var _hud: Hud = $Hud
 @onready var _sfx: Sfx = $Sfx
 var _surface: SurfaceView
+var _fx: HazardFx
 var _surface_planet: int = -1
 
 
@@ -70,12 +72,15 @@ func _ready() -> void:
 			_hud.toast("Deviato: non colpirà nessuno.", 3.0))
 	_hud.comet_requested.connect(func() -> void:
 		if _selected >= 0 and Cosmos.sim.send_comet(_selected):
-			_sfx.play(&"plate_break")
 			_hud.toast("Una cometa porta acqua su %s." % Cosmos.sim.planets[_selected].data.display_name, 3.0))
 	_hud.surface_requested.connect(_on_surface_requested)
 	_hud.region_requested.connect(_on_region_requested)
 	_surface = SurfaceView.new()
 	add_child(_surface)
+	_fx = HazardFx.new()
+	_fx.name = "HazardFx"
+	add_child(_fx)
+	_fx.setup(_star, _rig, ($WorldEnvironment as WorldEnvironment).environment)
 	_hud.travel_requested.connect(_on_travel_requested)
 	_hud.approach_chosen.connect(_on_approach_chosen)
 	_hud.reset_requested.connect(Cosmos.reset_everything)
@@ -196,12 +201,16 @@ func _on_system_entered(_system: int) -> void:
 	sim.hazard_struck.connect(func(event: Dictionary, lost: float) -> void:
 		if Cosmos.is_quiet() or (lost <= 0.05 and (event["kind"] as int) != HazardSystem.Kind.IMPACT):
 			return
-		_sfx.play(&"plate_break")
+		# Lampo, onda e suono li fa HazardFx.
 		_hud.toast("%s. %s" % [HazardSystem.describe(sim, event),
 			"Persa molta vita." if lost > 1.0 else ("Qualche danno." if lost > 0.05 else "Nessuna vittima.")], 4.0))
 	_hud.set_planets(names, parents)
 	_focus(-1)
 	_update_positions()
+	var reach: float = 0.0
+	for view: PlanetView in _planet_views:
+		reach = maxf(reach, view.position.length())
+	_fx.bind(sim, _planet_views, reach)
 	_refresh()
 
 
@@ -247,6 +256,7 @@ func _process(delta: float) -> void:
 	for i: int in _planet_views.size():
 		_planet_views[i].civilization = tech
 		_planet_views[i].set_camera_distance(_rig.distance if i == _selected else 99.0, _rig.camera().global_position)
+	_fx.selected = _selected
 	_hud.set_surface_view(_surface.is_open())
 	_refresh_timer -= delta
 	if _refresh_timer <= 0.0:
@@ -455,7 +465,6 @@ func _on_nudge_requested(direction: float) -> void:
 
 func _on_purify_requested() -> void:
 	if _selected >= 0 and Cosmos.sim.purify(_selected):
-		_sfx.play(&"life_born")
 		_hud.toast("%s protetto." % Cosmos.sim.planets[_selected].data.display_name, 2.0)
 
 

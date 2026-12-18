@@ -13,6 +13,10 @@ var _beams: Node3D
 var _color: Color = Color(1.0, 0.9, 0.65)
 var _size: float = 1.0
 var _kind: int = StarCatalog.Kind.YELLOW_DWARF
+## Brillamento in corso, 0..1: la stella si accende per un attimo (solo aspetto, lo decide HazardFx).
+var _flare: float = 0.0
+var _base_brightness: float = 1.0
+var _base_energy: float = 1.6
 
 
 func _ready() -> void:
@@ -100,7 +104,27 @@ func refresh(luminosity: float, radius_factor: float) -> void:
 	var giant: float = clampf((radius_factor - 1.0) / 5.0, 0.0, 1.0)
 	_mesh.scale = Vector3.ONE * BASE_RADIUS * _size * radius_factor
 	_material.set_shader_parameter("giant", giant)
-	_material.set_shader_parameter("brightness", clampf(0.8 + 0.25 * luminosity, 0.6, 1.6))
+	_base_brightness = clampf(0.8 + 0.25 * luminosity, 0.6, 1.6)
 	# Anche attorno a un buco nero i pianeti devono vedersi: la luce non scende sotto un minimo.
-	_light.light_energy = clampf(1.1 + 0.5 * luminosity, 1.0, 4.0)
+	_base_energy = clampf(1.1 + 0.5 * luminosity, 1.0, 4.0)
+	_apply_flare()
 	_light.light_color = _color.lerp(Color.WHITE, 0.45).lerp(Color(1.0, 0.45, 0.25), giant)
+
+
+## Raggio della stella nel mondo, com'è disegnata adesso.
+func world_radius() -> float:
+	return _mesh.scale.x
+
+
+## Accende la stella per un brillamento (0 = normale, 1 = al massimo).
+func set_flare(amount: float) -> void:
+	amount = clampf(amount, 0.0, 1.0)
+	if is_equal_approx(amount, _flare):
+		return
+	_flare = amount
+	_apply_flare()
+
+
+func _apply_flare() -> void:
+	_material.set_shader_parameter("brightness", _base_brightness * (1.0 + 0.9 * _flare))
+	_light.light_energy = _base_energy * (1.0 + 1.2 * _flare)

@@ -223,6 +223,11 @@ func world_radius() -> float:
 	return scale.x
 
 
+## Direzione nel mondo (dal centro del pianeta) di una regione, per come il pianeta è girato adesso.
+func plate_direction(plate: int) -> Vector3:
+	return (_spin.global_basis.orthonormalized() * PlateTopology.centroids()[plate]).normalized()
+
+
 ## La camera dice quanto è vicina (distanza dal centro in unità del mondo). Da vicino il pianeta
 ## passa ai cubetti fini, rallenta la rotazione, dirada le nubi e mostra gli esseri.
 func set_camera_distance(distance: float, camera_position: Vector3 = Vector3.ZERO) -> void:

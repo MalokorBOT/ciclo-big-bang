@@ -114,6 +114,10 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   È lo schema per il multiplayer: si scambiano i comandi, non lo stato. Limiti noti: gli interventi dentro il sistema
   osservato (orbite, Devia, Proteggi, Cometa) non sono ancora comandi del registro, e la simulazione di dettaglio gira
   solo per il sistema che guarda il giocatore locale. Classifica: `GalaxySim.ranking()`, a schermo "Stirpi".
+- Eventi a schermo: `world/effects/hazard_fx.gd` (`HazardFx`, creato da `world/solar_system.gd`) ascolta i segnali
+  dei pericoli e mostra asteroide e cometa in arrivo, lampo e onda dell'impatto, corpo deviato, brillamento, supernova
+  vicina, campo magnetico che cede, bolla dello scudo, cometa del giocatore. Poche mesh e shader `shaders/fx_*.gdshader`
+  senza texture (niente GPUParticles: su WebGL2 costano e non hanno scie); suoni `assets/audio/fx_*.mp3`.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
