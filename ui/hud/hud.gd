@@ -641,7 +641,7 @@ func _build_intro() -> void:
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.text = "\n".join(PackedStringArray([
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
-		"1. Ogni sistema ha da 1 a 5 pianeti, ognuno con il suo clima: mari, ghiacci, piogge, lava.",
+		"1. Ogni sistema ha da 2 a 6 pianeti (rocciosi, giganti gassosi, lune), ognuno con il suo clima.",
 		"   La vita non è solo acqua: può nascere nel metano, nella lava, nei cristalli, tra le nubi.",
 		"   Tocca un pianeta e sposta la sua orbita per cambiare le condizioni; poi decide il caso.",
 		"   Con Superficie scendi su una regione: terreno, mari, e chi ci vive (produttori, pascolatori, predatori).",
