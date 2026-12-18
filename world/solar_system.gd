@@ -9,7 +9,8 @@ extends Node3D
 ##   ├── Star (Node3D, star_view.gd)
 ##   ├── Orbits (Node3D)  > un MeshInstance3D per orbita
 ##   ├── Planets (Node3D) > un PlanetView per pianeta
-##   └── Hud (CanvasLayer, hud.gd)
+##   ├── Hud (CanvasLayer, hud.gd)
+##   └── Sfx (Node, sfx.gd)
 
 ## Le orbite reali durano circa un anno: a 1000 anni al secondo sarebbero invisibili.
 ## Sullo schermo il moto orbitale è rallentato di questo fattore (un'orbita di 1 anno = 20 s a x1).
@@ -36,6 +37,7 @@ var _visual_years: float = 0.0
 @onready var _orbits_root: Node3D = $Orbits
 @onready var _planets_root: Node3D = $Planets
 @onready var _hud: Hud = $Hud
+@onready var _sfx: Sfx = $Sfx
 
 
 func _ready() -> void:
@@ -79,12 +81,16 @@ func _on_big_bang(_cycle_index: int) -> void:
 			_hud.toast("La vita su %s si è estinta." % sim.planets[planet].data.display_name))
 	sim.raider_struck.connect(_on_raider_struck)
 	sim.plate_detached.connect(func(planet: int, _plate: int) -> void:
-		if sim.phase != SolarSystemSim.Phase.COLLAPSE and not Cosmos.catching_up:
+		if Cosmos.catching_up:
+			return
+		_sfx.play(&"plate_break")
+		if sim.phase != SolarSystemSim.Phase.COLLAPSE:
 			_hud.toast("Una placca di %s si è staccata." % sim.planets[planet].data.display_name))
 	sim.phase_changed.connect(_on_phase_changed)
 
 	_hud.set_planets(names)
 	_hud.play_big_bang()
+	_sfx.play(&"big_bang")
 	_hud.toast("Big Bang · inizia il ciclo %d" % (sim.cycle_index + 1), 4.0)
 	_focus(-1)
 	_update_positions()
@@ -183,6 +189,7 @@ func _on_nudge_requested(direction: float) -> void:
 func _on_life_born(planet: int, _plate: int) -> void:
 	if Cosmos.catching_up:
 		return
+	_sfx.play(&"life_born")
 	_hud.toast("È nata la vita su %s!" % Cosmos.sim.planets[planet].data.display_name, 6.0)
 	_slow_down()
 	_focus(planet)
@@ -191,6 +198,7 @@ func _on_life_born(planet: int, _plate: int) -> void:
 func _on_raider_struck(planet: int, _plate: int) -> void:
 	if Cosmos.catching_up:
 		return
+	_sfx.play(&"raider_strike")
 	_hud.toast("Il Razziatore colpisce %s." % Cosmos.sim.planets[planet].data.display_name, 4.0)
 
 
