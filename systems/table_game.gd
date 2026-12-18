@@ -5,7 +5,7 @@ extends RefCounted
 ## Ogni azione passa da command(): stesso seme + stesso registro = stessa partita (è lo schema per giocare in rete).
 ## Solo matematica: niente nodi, niente grafica.
 
-enum Phase { SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
+enum Phase { ORDER, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
 enum Dev { GUARD, FINDING, TRAILS, PLENTY, MONOPOLY }
 
 const DEV_NAMES: Array[String] = ["Guardiano", "Scoperta", "Due sentieri", "Abbondanza", "Monopolio"]
@@ -34,7 +34,7 @@ var board: TableBoard
 var seed_used: int = 0
 var players: int = 4
 var names := PackedStringArray()
-var phase: Phase = Phase.SPOT
+var phase: Phase = Phase.ORDER
 var current: int = 0
 var turn: int = 0
 var winner: int = -1
@@ -65,6 +65,9 @@ var route_len := PackedInt32Array()
 var route_holder: int = -1
 var guard_holder: int = -1
 var order := PackedInt32Array()
+## Il tiro iniziale di ognuno (0 = non ha ancora tirato) e chi è ancora in gara per cominciare.
+var start_roll := PackedInt32Array()
+var contenders := PackedInt32Array()
 var setup_index: int = 0
 var last_spot: int = -1
 ## Il registro dei comandi accettati, e la cronaca in parole.
@@ -106,14 +109,12 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	TableBoard.shuffle(cards, _rng)
 	for c: int in cards:
 		deck.append(c)
-	# Chi comincia lo decide il caso; la seconda fondazione si fa in ordine inverso.
-	var first: int = _rng.randi_range(0, players - 1)
-	for i: int in players:
-		order.append((first + i) % players)
-	for i: int in players:
-		order.append(order[players - 1 - i])
-	current = order[0]
-	_say("Comincia %s." % names[current])
+	# Chi comincia lo decidono i dadi: tira ognuno, il più alto parte; a pari merito ritirano i pari.
+	for p: int in players:
+		start_roll.append(0)
+		contenders.append(p)
+	current = 0
+	_say("Ognuno tira i dadi: comincia chi fa di più.")
 
 
 static func replay(game_seed: int, commands: Array[Dictionary], player_names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"])) -> TableGame:
@@ -128,7 +129,7 @@ func command(cmd: Dictionary) -> String:
 	var why: String = _apply(cmd)
 	if why == "":
 		record.append(cmd.duplicate(true))
-		if phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= GOAL:
+		if phase != Phase.ORDER and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= GOAL:
 			winner = current
 			phase = Phase.OVER
 			_say("%s arriva a %d punti e vince." % [names[winner], points(winner)])
@@ -145,7 +146,7 @@ func actor() -> int:
 
 
 func digest() -> String:
-	return str([phase, current, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
+	return str([phase, current, start_roll, order, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
 		raider_hex, route_holder, guard_holder, dice]).md5_text()
 
 
@@ -294,6 +295,8 @@ func _apply(cmd: Dictionary) -> String:
 	if p != current:
 		return "Non è il tuo turno."
 	match verb:
+		"start_roll":
+			return _start_roll(p)
 		"spot":
 			return _setup_spot(p, at)
 		"trail":
@@ -319,6 +322,42 @@ func _apply(cmd: Dictionary) -> String:
 		"end":
 			return _end(p)
 	return "Comando sconosciuto."
+
+
+func _start_roll(p: int) -> String:
+	if phase != Phase.ORDER:
+		return "L'ordine è già deciso."
+	dice = Vector2i(_rng.randi_range(1, 6), _rng.randi_range(1, 6))
+	start_roll[p] = dice.x + dice.y
+	_say("%s tira %d." % [names[p], start_roll[p]])
+	for q: int in contenders:
+		if start_roll[q] == 0:
+			current = q
+			return ""
+	var top: int = 0
+	for q: int in contenders:
+		top = maxi(top, start_roll[q])
+	var tied := PackedInt32Array()
+	for q: int in contenders:
+		if start_roll[q] == top:
+			tied.append(q)
+	if tied.size() > 1:
+		contenders = tied
+		for q: int in tied:
+			start_roll[q] = 0
+		current = tied[0]
+		_say("Pari merito: ritirano i pari.")
+		return ""
+	# Si gioca in giro a partire da chi ha vinto; la seconda fondazione si fa in ordine inverso.
+	for i: int in players:
+		order.append((tied[0] + i) % players)
+	for i: int in players:
+		order.append(order[players - 1 - i])
+	current = order[0]
+	phase = Phase.SPOT
+	dice = Vector2i.ZERO
+	_say("Comincia %s." % names[current])
+	return ""
 
 
 func _setup_spot(p: int, v: int) -> String:
@@ -471,7 +510,7 @@ func _raid(p: int, hex: int, victim: int) -> String:
 
 
 func _build_trail(p: int, e: int) -> String:
-	if phase != Phase.MAIN:
+	if phase != Phase.MAIN and not (phase == Phase.ROLL and free_trails > 0):
 		return "Prima tira i dadi."
 	if trails_left[p] <= 0:
 		return "Hai finito i sentieri."
@@ -538,7 +577,8 @@ func _buy_dev(p: int) -> String:
 
 
 func _play_dev(p: int, kind: int, a: int, b: int) -> String:
-	if phase != Phase.MAIN and not (phase == Phase.ROLL and kind == Dev.GUARD):
+	# Una carta si può giocare anche prima di tirare i dadi.
+	if phase != Phase.MAIN and phase != Phase.ROLL:
 		return "Non puoi giocare questa carta adesso."
 	if kind < 0 or kind >= Dev.size():
 		return "Carta sconosciuta."

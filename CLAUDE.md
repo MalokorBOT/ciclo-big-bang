@@ -134,7 +134,7 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
 - Gioco da tavolo sul pianeta (deciso il 19 dic 2026: è IL gioco; la partita a Epoche, le carte e la vecchia plancia
   galattica sono state tolte dal progetto il 19 dic 2026). Meccaniche da gioco di coloni con dadi, ma nome, termini e grafica nostri. `systems/table_board.gd`
   (`TableBoard`: 19 caselle, 54 angoli, 72 lati, 9 approdi; terreni Selva, Prateria, Bassopiano, Calanchi, Vette,
-  Desolazione; risorse Biomassa, Fibre, Nutrienti, Argilla, Metalli), `systems/table_game.gd` (`TableGame`: fondazioni
+  Desolazione; risorse Biomassa, Fibre, Nutrienti, Argilla, Metalli), `systems/table_game.gd` (`TableGame`: tiro iniziale di ogni giocatore per decidere chi comincia, fondazioni
   a serpente, dadi, 7 con scarto e Razziatore, sentieri, avamposti, città, carte Guardiano/Scoperta/Due sentieri/
   Abbondanza/Monopolio, scambi con riserva, approdi e rivali, sentiero più lungo, guardia più grande, 10 punti; ogni
   azione passa da `command()` e va in `record`: stesso seme + stesso registro = stessa partita, `replay`),

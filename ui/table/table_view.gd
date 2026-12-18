@@ -91,12 +91,14 @@ func need() -> StringName:
 	if game.actor() != human:
 		return &"wait"
 	match game.phase:
+		TableGame.Phase.ORDER:
+			return &"start_roll"
 		TableGame.Phase.SPOT:
 			return &"spot"
 		TableGame.Phase.TRAIL:
 			return &"first_trail"
 		TableGame.Phase.ROLL:
-			return &"roll"
+			return &"trail" if game.free_trails > 0 else (&"pick" if _mode == &"pick" else &"roll")
 		TableGame.Phase.DISCARD:
 			return &"discard"
 		TableGame.Phase.RAIDER:
@@ -362,7 +364,7 @@ func _draw() -> void:
 func _draw_top(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
-	_say(Vector2(12, 30), "Fondazione" if setup else "Turno %d" % g.turn, 20, INK, true)
+	_say(Vector2(12, 30), "Chi comincia?" if g.phase == TableGame.Phase.ORDER else ("Fondazione" if setup else "Turno %d" % g.turn), 20, INK, true)
 	var who: int = g.actor()
 	_say(Vector2(12, 50), "Tocca a te" if who == human else "Gioca %s" % g.names[who], 13, COLORS[who])
 	_button(Rect2(size.x - 76.0, 8.0, 66.0, 34.0), "Menu", true, func() -> void: menu_requested.emit())
@@ -377,6 +379,8 @@ func _draw_top(what: StringName, pulse: float) -> void:
 		_say(rect.position + Vector2(8, 17), g.names[p], 13, COLORS[p], true)
 		_say(rect.position + Vector2(0, 22), str(g.points(p) if p == human else g.public_points(p)), 22, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 8.0)
 		var marks: String = "%d ris." % g.hand_total(p)
+		if g.phase == TableGame.Phase.ORDER:
+			marks = "tiro: %s" % (str(g.start_roll[p]) if g.start_roll[p] > 0 else ("—" if g.contenders.has(p) else "fuori"))
 		if g.route_holder == p:
 			marks += " · S"
 		if g.guard_holder == p:
@@ -513,8 +517,10 @@ func _message(what: StringName) -> String:
 			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
 		&"first_trail":
 			return "Ora un sentiero: tocca un lato verde accanto all'avamposto."
+		&"start_roll":
+			return "Ognuno tira i dadi: chi fa il numero più alto comincia. Tocca «Tira i dadi»."
 		&"roll":
-			return "Tocca «Tira i dadi»."
+			return "Tocca «Tira i dadi». Prima puoi giocare una carta."
 		&"discard":
 			var left: int = g.discard_need[human]
 			for n: int in _discard:
@@ -560,11 +566,15 @@ func _draw_buttons(what: StringName) -> void:
 	var g: TableGame = game
 	var top: float = _text_top + 70.0
 	var w: float = size.x - 16.0
+	if what == &"start_roll":
+		_button(Rect2(8.0, top, w, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
+		return
 	if what == &"roll":
-		var has_guard: bool = g.devs[human][TableGame.Dev.GUARD] > 0 and not g.dev_played
-		_button(Rect2(8.0, top, w if not has_guard else w * 0.62, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "roll"}), true)
-		if has_guard:
-			_button(Rect2(8.0 + w * 0.64, top, w * 0.36, 112.0), "Guardiano", true, play_dev.bind(TableGame.Dev.GUARD))
+		var playable: int = g.dev_total(human) - g.devs[human][TableGame.Dev.FINDING] - g.fresh[human][TableGame.Dev.FINDING]
+		var has_card: bool = playable > 0 and not g.dev_played
+		_button(Rect2(8.0, top, w if not has_card else w * 0.62, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "roll"}), true)
+		if has_card:
+			_button(Rect2(8.0 + w * 0.64, top, w * 0.36, 112.0), "Le tue carte", true, func() -> void: _panel = &"cards")
 		return
 	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over":
 		# Mentre giocano gli altri: le ultime mosse.

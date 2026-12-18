@@ -1272,6 +1272,17 @@ func test_table_board() -> bool:
 
 func test_table_rules() -> bool:
 	var g := TableGame.new(3)
+	check(g.phase == TableGame.Phase.ORDER and g.command({"p": g.current, "verb": "spot", "at": 0}) != "", "tavolo: prima ognuno tira i dadi")
+	var rolls: int = 0
+	while g.phase == TableGame.Phase.ORDER and rolls < 200:
+		check(g.command({"p": (g.current + 1) % 4, "verb": "start_roll"}) != "", "tavolo: si tira uno alla volta")
+		g.command({"p": g.current, "verb": "start_roll"})
+		rolls += 1
+	var top_roll: int = 0
+	for q: int in g.contenders:
+		top_roll = maxi(top_roll, g.start_roll[q])
+	check(rolls >= 4 and g.phase == TableGame.Phase.SPOT and g.start_roll[g.current] == top_roll, "tavolo: comincia chi ha tirato più alto")
+	check(g.order.size() == 8 and g.order[7] == g.order[0] and g.order[4] == g.order[3], "tavolo: seconda fondazione in ordine inverso")
 	var p: int = g.current
 	check(g.command({"p": (p + 1) % 4, "verb": "spot", "at": 0}) != "", "tavolo: fuori turno non si gioca")
 	check(g.command({"p": p, "verb": "spot", "at": 0}) == "", "tavolo: si fonda il primo avamposto")
@@ -1279,7 +1290,7 @@ func test_table_rules() -> bool:
 	check(not g.spot_free(near), "tavolo: non si fonda accanto a un altro avamposto")
 	check(g.command({"p": p, "verb": "trail", "at": g.setup_edges()[0]}) == "", "tavolo: il sentiero parte dall'avamposto")
 	# Le fondazioni le finiscono i bot; poi si controllano le regole del turno.
-	while g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL:
+	while g.phase <= TableGame.Phase.TRAIL:
 		g.command(TableBot.next_command(g, g.actor()))
 	var placed: int = 0
 	var cards: int = 0
@@ -1312,7 +1323,7 @@ func test_table_rules() -> bool:
 		check(g.command({"p": p, "verb": "build_city", "at": spot}) == "" and g.public_points(p) == before + 1, "tavolo: la città vale un punto in più")
 	# Il sentiero più lungo: cinque lati di fila danno 2 punti.
 	var lone := TableGame.new(11)
-	while lone.phase == TableGame.Phase.SPOT or lone.phase == TableGame.Phase.TRAIL:
+	while lone.phase <= TableGame.Phase.TRAIL:
 		lone.command(TableBot.next_command(lone, lone.actor()))
 	var me: int = lone.current
 	lone.command({"p": me, "verb": "roll"})
