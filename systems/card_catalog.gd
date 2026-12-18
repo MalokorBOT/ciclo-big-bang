@@ -10,17 +10,17 @@ const B_ANO: int = CardData.Branch.ANOMALY
 ## id, titolo, ramo, tier, [materia, biomassa, energia, dati], firma, testo, bandiere (p = debole, s = cicatrice, c = maledetta).
 const TACTICAL: Array[Array] = [
 	[&"raccolto", "Raccolto", B_BIO, 1, [0, 0, 0, 0], 0, "+1 Materia, +2 Biomassa.", "p"],
-	[&"seme", "Seme", B_BIO, 1, [1, 0, 0, 0], 0, "Il mondo che curi ha quattro volte più occasioni di accendere la vita in quest'Epoca. Se la vita c'è già, cresce.", ""],
+	[&"seme", "Seme", B_BIO, 1, [1, 0, 0, 0], 0, "Il sistema che curi ha quattro volte più occasioni di accendere la vita in quest'Epoca. Se la vita c'è già, cresce.", ""],
 	[&"pressione", "Pressione", B_BIO, 1, [0, 1, 0, 0], 1, "La tua stirpe passa alla direttiva Crescita.", ""],
-	[&"nicchia", "Nicchia", B_BIO, 2, [0, 2, 0, 0], 1, "Ogni tuo mondo guadagna popolazione; direttiva Equilibrio.", ""],
+	[&"nicchia", "Nicchia", B_BIO, 2, [0, 2, 0, 0], 1, "Ogni tuo sistema guadagna popolazione; direttiva Equilibrio.", ""],
 	[&"adattamento", "Adattamento", B_BIO, 2, [0, 1, 0, 1], 0, "L'evento di quest'Epoca e della prossima non ti danneggia.", ""],
 	[&"scudo", "Scudo", B_TEC, 2, [0, 0, 2, 0], -1, "Niente danni da evento o sabotaggio in quest'Epoca; la Potatura ti colpisce la metà.", ""],
 	[&"sonda", "Sonda", B_TEC, 2, [0, 0, 1, 0], 1, "+3 Dati. Vedi quanto è vicina l'IA.", ""],
-	[&"studio", "Studio", B_TEC, 2, [0, 0, 0, 2], 2, "Direttiva Scienza; lo sviluppo dei tuoi mondi sale.", ""],
+	[&"studio", "Studio", B_TEC, 2, [0, 0, 0, 2], 2, "Direttiva Scienza; lo sviluppo dei tuoi sistemi sale.", ""],
 	[&"silenzio", "Silenzio", B_ANO, 2, [0, 0, 0, 1], 0, "La tua firma scende di 4.", ""],
-	[&"rotta", "Rotta", B_EXP, 3, [2, 0, 1, 0], 2, "Una nave parte verso il mondo libero più vicino.", ""],
+	[&"rotta", "Rotta", B_EXP, 3, [2, 0, 1, 0], 2, "Una nave parte verso il sistema libero più vicino.", ""],
 	[&"porto", "Porto", B_EXP, 3, [1, 0, 0, 0], 1, "+2 alla risorsa che hai di meno, +1 Dati; i vicini ti guardano meglio.", ""],
-	[&"sabotaggio", "Sabotaggio", B_ANO, 3, [0, 0, 1, 2], 3, "Il rivale in testa perde popolazione nel suo mondo migliore e 2 risorse.", ""],
+	[&"sabotaggio", "Sabotaggio", B_ANO, 3, [0, 0, 1, 2], 3, "Il rivale in testa perde popolazione nel suo sistema migliore e 2 risorse.", ""],
 	[&"deviazione", "Deviazione", B_TEC, 4, [0, 0, 3, 2], -1, "Se la Potatura cade su di te in quest'Epoca, la devii.", ""],
 	[&"arca", "Arca", B_EXP, 4, [4, 0, 3, 0], 2, "Lanci un'arca verso il prossimo Big Bang: +20% di eredità e un tratto in più.", ""],
 	[&"fornace", "Fornace maledetta", B_ANO, 2, [0, 0, 0, 0], 5, "+4 Energia, +2 Materia. L'IA la sente da lontano.", "c"],
@@ -35,8 +35,8 @@ const EVENTS: Array[Array] = [
 	[&"comete", "Pioggia di comete", 0, 1, "Dove la finestra di vita è aperta arrivano volatili: +2 Biomassa. Altrove solo detriti: +1 Materia."],
 	[&"nube", "Transito in una nube", 0, 1, "Meno luce: -1 Energia. La polvere porta materia nuova: la vita ha più occasioni di accendersi."],
 	[&"maree", "Maree", 0, 2, "Chi vive attorno a un resto stellare prende +2 Energia."],
-	[&"brillamento", "Brillamento UV", 0, 3, "I mondi con la finestra di vita stretta perdono popolazione e non danno Biomassa. Gli altri: +1 Energia."],
-	[&"supernova", "Supernova vicina", 1, 3, "I mondi vicini alla stella che muore perdono popolazione. Tutti: +2 Materia."],
+	[&"brillamento", "Brillamento UV", 0, 3, "I sistemi con la finestra di vita stretta perdono popolazione e non danno Biomassa. Gli altri: +1 Energia."],
+	[&"supernova", "Supernova vicina", 1, 3, "I sistemi vicini alla stella che muore perdono popolazione. Tutti: +2 Materia."],
 	[&"inversione", "Inversione magnetica", 1, 3, "Chi è molto sviluppato perde 1 Dati e un po' di popolazione."],
 	[&"congiunzione", "Congiunzione", 2, 3, "+1 Materia, e Rotta costa 1 Materia in meno."],
 ]
@@ -52,7 +52,7 @@ const IMPRINTS: Array[Array] = [
 ## Che cosa fa la carta, in poche parole: è quello che si legge sulla carta stessa.
 const SHORT: Dictionary[StringName, String] = {
 	&"raccolto": "Raccogli risorse", &"seme": "Accendi la vita", &"pressione": "Cresci più in fretta",
-	&"nicchia": "Più popolazione", &"adattamento": "Resisti agli eventi", &"scudo": "Proteggi i tuoi mondi",
+	&"nicchia": "Più popolazione", &"adattamento": "Resisti agli eventi", &"scudo": "Proteggi i tuoi sistemi",
 	&"sonda": "Studia l'IA", &"studio": "Più sviluppo", &"silenzio": "Nasconditi all'IA",
 	&"rotta": "Manda una nave", &"porto": "Scambia risorse", &"sabotaggio": "Colpisci chi è primo",
 	&"deviazione": "Ferma la Potatura", &"arca": "Salva la tua eredità", &"fornace": "Tante risorse, tanto rumore",

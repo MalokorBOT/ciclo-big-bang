@@ -42,6 +42,7 @@ const TESTS: Array[String] = [
 	"test_orbit_conservation",
 	"test_gardeners",
 	"test_match",
+	"test_hex",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1357,4 +1358,29 @@ func test_match() -> bool:
 	check(next.patience >= 4.0, "ogni tratto ereditato alza la soglia dell'IA (%.0f)" % next.patience)
 	check(next.seats[winner].imprints.size() >= 1, "i tratti passano al ciclo dopo")
 	check(g2.gardeners[rows[3]["id"]].care > 1.0, "due sconfitte di fila: mondo-rifugio")
+	return true
+
+
+func test_hex() -> bool:
+	check(HexGrid.distance(Vector2i(0, 0), Vector2i(2, -1)) == 2, "esagoni: distanza")
+	check(HexGrid.neighbors(Vector2i(0, 0)).size() == 6, "esagoni: sei vicini")
+	check(HexGrid.disk(4).size() == 61, "esagoni: 61 caselle in quattro anelli")
+	for hex: Vector2i in HexGrid.disk(3):
+		check(HexGrid.from_point(HexGrid.to_point(hex, 7.5), 7.5) == hex, "esagoni: centro e casella coincidono %s" % hex)
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	var board := HexGrid.new(g.systems)
+	var again := HexGrid.new(g.systems)
+	var seen: Dictionary[Vector2i, bool] = {}
+	var kinds: Dictionary[int, bool] = {}
+	for s: StarSystemState in g.systems:
+		check(not seen.has(board.hex_of[s.index]), "plancia: una casella per sistema (%s)" % s.display_name)
+		seen[board.hex_of[s.index]] = true
+		check(board.hex_of[s.index] == again.hex_of[s.index], "plancia: stessa galassia, stessa casella")
+		check(board.point_of(s.index).distance_to(s.position) <= board.hex_size * HexGrid.SQRT3 * 2.5, "plancia: %s resta vicino al suo posto vero" % s.display_name)
+		check(board.system_at[board.hex_of[s.index]] == s.index, "plancia: casella e sistema si ritrovano")
+		kinds[board.resource_of[s.index]] = true
+	check(kinds.size() >= 3, "plancia: almeno tre risorse diverse sul tavolo (%d)" % kinds.size())
+	check(kinds.has(CardData.Res.MATTER) and kinds.has(CardData.Res.BIOMASS), "plancia: ci sono sia Materia sia Biomassa")
+	for other: int in board.adjacent_systems(0):
+		check(HexGrid.distance(board.hex_of[0], board.hex_of[other]) == 1, "plancia: i vicini stanno a una casella")
 	return true

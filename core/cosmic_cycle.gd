@@ -257,13 +257,13 @@ func _make_report() -> PackedStringArray:
 	if had == "" and has != "":
 		lines.append("È nata la tua stirpe: i %s." % has)
 	elif had != "" and has == "":
-		lines.append("La tua stirpe, i %s, si è estinta. Cura un altro mondo." % had)
+		lines.append("La tua stirpe, i %s, si è estinta. Cura un altro sistema." % had)
 	elif has == "":
-		lines.append("Nel tuo sistema la vita non è ancora nata.")
+		lines.append("Nel tuo sistema, %s, la vita non è ancora nata." % galaxy.systems[galaxy.gardeners[0].home].display_name if galaxy.gardeners[0].home >= 0 else "Nel tuo sistema la vita non è ancora nata.")
 	else:
 		var before_worlds: int = _before.get("worlds", 0)
 		if now["worlds"] != before_worlds:
-			lines.append("I %s vivono su %d mondi (prima %d)." % [has, now["worlds"], before_worlds])
+			lines.append("I %s vivono in %d sistemi (prima %d)." % [has, now["worlds"], before_worlds])
 		var change: int = roundi((float(now["population"]) - float(_before.get("population", 0.0))) * 100.0)
 		if change != 0:
 			lines.append("Popolazione %s%d%%." % ["+" if change > 0 else "", change])

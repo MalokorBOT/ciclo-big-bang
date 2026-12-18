@@ -10,8 +10,8 @@ signal reset_requested
 
 const OPTIONS_PATH: String = "user://opzioni.cfg"
 const HOW_TO: Array[String] = [
-	"Scegli una stella. Lì proverà a nascere la vita: sarà la tua stirpe.",
-	"Ogni Epoca giochi una carta: accendi la vita, falla crescere, proteggila, mandala su altri mondi.",
+	"Scegli una stella: curi tutto il suo sistema, pianeti e lune. Su uno di loro proverà a nascere la vita: sarà la tua stirpe.",
+	"Ogni Epoca giochi una carta: accendi la vita, falla crescere, proteggila, mandala in altri sistemi.",
 	"Poi passano milioni di anni e leggi che cosa è cambiato.",
 	"Non crescere troppo in fretta: un'IA osserva e pota chi fa più rumore.",
 	"Dopo 8 Epoche le stelle si spengono. Vince chi ha lasciato più vita. Poi un nuovo Big Bang, e ricominci con quello che hai imparato.",

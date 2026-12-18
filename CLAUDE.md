@@ -151,6 +151,12 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   `ui/main_menu/menu_background.gd` (`MenuBackground`): galassia di cubetti, ogni tocco è un Big Bang (solo grafica).
   Volume salvato in `user://opzioni.cfg`. "Con gli amici" è spento finché non si decide la rete.
   `Cosmos.restart_cycle()` ricomincia il ciclo in corso. `tests/menu_shot.tscn -- cartella` fa le catture.
+- Plancia a esagoni (alla Catan): `systems/hex_grid.gd` (`HexGrid`, coordinate assiali, punta in alto, 4 anelli = 61
+  caselle). Ogni sistema va nella casella libera più vicina al suo posto vero (`hex_of`, `system_at`) e dà una risorsa
+  (`resource_of`: resti stellari Dati, stelle grandi Energia, nane metà Biomassa e metà Materia secondo la polvere).
+  `ui/galaxy_map` la disegna durante la partita (`board()`, `_spos`); nell'universo condiviso restano le posizioni vere.
+  Distanze in anni luce e tempi di viaggio restano quelli veri. Non ancora regole: la produzione non dipende dalla
+  casella e le navi non seguono i confini (`adjacent_systems` è pronto). Un giardiniere cura un sistema, non un pianeta.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

@@ -298,7 +298,7 @@ func refusal(gardener: int, hand_index: int) -> String:
 			if seat.quarantined:
 				return "Il tuo settore è in quarantena: niente rotte in quest'Epoca."
 			if _ship_target(gardener) < 0:
-				return "Nessun mondo libero raggiungibile: serve una stirpe sviluppata e popolosa."
+				return "Nessun sistema libero raggiungibile: serve una stirpe sviluppata e popolosa."
 		&"porto":
 			if seat.quarantined:
 				return "Il tuo settore è in quarantena: niente porti in quest'Epoca."
@@ -584,7 +584,7 @@ func _prune(gardener: int) -> void:
 		s.population *= 0.7 if seat.shield else 0.4
 		s.tech *= 0.9 if seat.shield else 0.8
 	seat.signature *= 0.5
-	log.append("  Potatura: l'IA colpisce i mondi di %s%s." % [galaxy.gardeners[gardener].display_name, " (lo scudo ne regge metà)" if seat.shield else ""])
+	log.append("  Potatura: l'IA colpisce i sistemi di %s%s." % [galaxy.gardeners[gardener].display_name, " (lo scudo ne regge metà)" if seat.shield else ""])
 
 
 ## Bottino di fine Atto: una carta su tre, una delle quali può essere maledetta.
