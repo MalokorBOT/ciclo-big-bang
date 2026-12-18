@@ -202,7 +202,7 @@ func select(planet: int) -> void:
 
 
 func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
-	_cycle_label.text = "Ciclo %d · %s · stella %.2f L☉" % [sim.cycle_index + 1, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
+	_cycle_label.text = "Ciclo %d · %s · stella %.2f × Sole" % [sim.cycle_index + 1, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
 	_cycle_bar.value = sim.progress()
 	var memory: RaiderMemory = sim.raider.memory
 	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [memory.cycles_seen, sim.raider.last_thought]
@@ -224,7 +224,7 @@ func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
 	else:
 		_planet_life.text = "Vita: nessuna, sistema sterile"
 	var charges: int = floori(sim.gardener_energy)
-	_energy_label.text = "Interventi: " + "●".repeat(charges) + "○".repeat(int(SolarSystemSim.GARDENER_ENERGY_MAX) - charges)
+	_energy_label.text = "Interventi: %d/%d" % [charges, int(SolarSystemSim.GARDENER_ENERGY_MAX)]
 	_closer_button.disabled = charges < 1
 	_farther_button.disabled = charges < 1
 
@@ -247,9 +247,9 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		"Picco di biomassa: %.1f · placche perse: %d" % [summary.get("peak_biomass", 0.0), summary.get("plates_lost", 0)],
 		"",
 		"Il Razziatore ricorda:",
-		"  tolleranza %.2f → %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
-		"  aggressività %.2f → %.2f" % [before.get("aggression", 0.0), after.get("aggression", 0.0)],
-		"  attenzione ogni %d → %d passi" % [int(before.get("patience_steps", 0.0)), int(after.get("patience_steps", 0.0))],
+		"  tolleranza %.2f > %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
+		"  aggressività %.2f > %.2f" % [before.get("aggression", 0.0), after.get("aggression", 0.0)],
+		"  attenzione ogni %d > %d passi" % [int(before.get("patience_steps", 0.0)), int(after.get("patience_steps", 0.0))],
 	]
 	_summary_label.text = "\n".join(lines)
 	_summary_panel.visible = true
