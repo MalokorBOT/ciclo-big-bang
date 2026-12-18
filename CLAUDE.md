@@ -12,7 +12,7 @@ e si dice in una riga quali skill si stanno usando.
 Tempo: 1 secondo reale = 1000 anni di gioco (`SimClock.BASE_YEARS_PER_SECOND`) = 10 milioni di anni veri
 (`SimClock.REAL_YEARS_PER_YEAR = 10000`): un ciclo dura 9,6 miliardi di anni veri e a schermo si mostrano gli anni veri
 (`SimClock.format_years`). Un passo della simulazione = 100 anni di gioco = 1 milione di anni veri.
-Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo dall'ora reale, uguale per tutti.
+Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente più Pausa/x1/x4/x16. Universo condiviso online: tempo dall'ora reale, uguale per tutti.
 
 ## Regole
 
@@ -129,8 +129,17 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   Potatura su chi è in testa alla firma) e a fine Atto offre il bottino (1 carta su 3, a volte una maledetta).
   `legacy_out()` dà tratti, cicatrici ed echi di materia per il ciclo dopo. Carte: `data/card_data.gd`, elenco e numeri
   in `systems/card_catalog.gd`, posto al tavolo in `systems/match_seat.gd`. Le carte agiscono con `GalaxySim.command`;
-  con `MatchSim` i bot non agiscono più da soli (`GalaxySim.bots_enabled = false`). Non è ancora collegata a `Cosmos`
-  né allo schermo: per ora si prova con `tests/match_report.gd -- 12 1 2` (partite, seme, cicli di fila).
+  con `MatchSim` i bot non agiscono più da soli (`GalaxySim.bots_enabled = false`).
+  `tests/match_report.gd -- 12 1 2` gioca partite tra soli bot (partite, seme, cicli di fila).
+- La partita È il gioco (deciso il 18 dic 2026: sostituisce il tempo reale). `Cosmos.card_match` nasce a ogni ciclo;
+  il tempo scorre solo mentre un'Epoca si svolge (`Cosmos.epoch_running`, da 4 a 10 secondi a schermo secondo
+  `epoch_pace()`), poi aspetta la carta del giocatore: `Cosmos.play_card`, `pass_epoch`, `purge_card`, `take_loot`,
+  segnale `match_changed`. Finché nessuno preme Gioca (`Cosmos.autoplay`, tolto da `take_seat()`) il posto del
+  giocatore lo gioca un bot, così test e catture scorrono da soli. A schermo `ui/match_bar/match_bar.gd` (`MatchBar`)
+  ha preso il posto dei pulsanti Pausa/x1/x4/x16: Epoca e Atto, evento, risorse, firma, mano, bottino. Sulla mappa
+  direttive e navi non si danno più a mano. L'eredità della partita si salva in `legacy["match"]`.
+  `tests/match_shot.tscn -- cartella` gioca una partita dall'interfaccia e fa le catture.
+  Non ancora carte: gli interventi dentro il sistema (orbita, Devia, Proteggi, Cometa) e la risposta ai contatti.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

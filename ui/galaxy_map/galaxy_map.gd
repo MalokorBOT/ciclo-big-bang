@@ -455,7 +455,10 @@ func _refresh_lineage(g: GalaxySim, s: StarSystemState) -> void:
 	var mine: SpeciesState = g.lineage_of(0) if me != null else null
 	var own_world: bool = mine != null and s.has_life() and s.species_id == mine.id
 	var free_world: bool = mine != null and not s.collapsed and s.species_id < 0 and not choosing_start
-	_doctrine_row.visible = own_world
+	# Nella partita a carte direttive e navi si decidono con le carte, non da qui.
+	var by_cards: bool = Cosmos.card_match != null
+	free_world = free_world and not by_cards
+	_doctrine_row.visible = own_world and not by_cards
 	_ship_button.visible = free_world
 	_lineage_label.visible = own_world or free_world
 	if own_world:

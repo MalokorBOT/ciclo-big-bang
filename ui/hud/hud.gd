@@ -22,7 +22,6 @@ signal approach_chosen(approach: GalaxySim.Approach)
 ## Il giocatore ha chiuso la schermata iniziale (primo tocco: da qui l'audio può partire sul Web).
 signal started
 
-const TIME_CONTROLS: PackedScene = preload("res://ui/time_controls/time_controls.tscn")
 const BIG_BANG_SHADER: Shader = preload("res://shaders/big_bang.gdshader")
 const PANEL_WIDTH: float = 540.0
 
@@ -90,6 +89,7 @@ var _trait_bars: Array[ProgressBar] = []
 var _window_box: VBoxContainer
 var _hazard_panel: PanelContainer
 var _details_open: bool = false
+var _match_bar: MatchBar
 var _details_button: Button
 var _pip_box: HBoxContainer
 var _pips: Array[Panel] = []
@@ -325,7 +325,8 @@ func _build_bottom() -> void:
 	_planet_panel.visible = false
 
 	box.add_child(_map.info_panel)
-	box.add_child(TIME_CONTROLS.instantiate())
+	_match_bar = MatchBar.new()
+	box.add_child(_match_bar)
 
 
 func _build_summary() -> void:
@@ -535,6 +536,9 @@ func refresh() -> void:
 		("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
 	_cycle_bar.value = g.progress()
 	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
+	if Cosmos.card_match != null:
+		# Nella partita conta una cosa sola: la vita lasciata dalla tua stirpe, misurata come per i rivali.
+		_score_label.text = "La tua eredità: %s · cicli vinti: %d" % [_thousands(roundi(Cosmos.card_match.score_of(0))), int(Cosmos.legacy.get("cycles_won", 0))]
 	var state: String = "libero di viaggiare"
 	if Cosmos.is_universal():
 		state = "universo condiviso, solo osservazione"
@@ -564,7 +568,7 @@ func refresh() -> void:
 	if g.pending_contact.x >= 0 and not _map.visible:
 		_map_button.modulate = Color("fff2b0")
 		_map_button.text = "Galassia (!)"
-	elif ship_ready and not _map.visible and is_instance_valid(_map_button):
+	elif ship_ready and Cosmos.card_match == null and not _map.visible and is_instance_valid(_map_button):
 		_map_button.modulate = Color("9dffd9")
 		_map_button.text = "Galassia · nave pronta"
 	elif is_instance_valid(_map_button):
@@ -826,6 +830,22 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 		for k: int in rows.size():
 			lines.append("  %d° %s · %s%s" % [k + 1, rows[k]["name"], _thousands(roundi(rows[k]["score"])),
 				(" · i %s" % rows[k]["species"]) if rows[k]["species"] != "" else ""])
+	var played: Dictionary = summary.get("match", {})
+	if not played.is_empty():
+		lines.append("")
+		var pruned: int = played.get("pruned", -1)
+		if pruned >= 0:
+			lines.append("L'IA ha potato %s." % ("i tuoi mondi" if pruned == 0 else "i mondi di %s" % Cosmos.RIVALS[pruned - 1][0]))
+		else:
+			lines.append("L'IA non ha potato nessuno (picco: %s)." % MatchSim.ALERT_NAMES[played.get("peak_alert", 0)].to_lower())
+		var mine: Array = Cosmos.legacy.get("match", [])
+		if not mine.is_empty():
+			var names: PackedStringArray = []
+			for id: Variant in mine[0]["imprints"] as Array:
+				names.append(CardCatalog.imprint_title(StringName(str(id))))
+			for id: Variant in mine[0]["scars"] as Array:
+				names.append(CardCatalog.card(StringName(str(id))).title)
+			lines.append("Ti porti nel prossimo ciclo: %s." % ", ".join(names))
 	if RaiderAISystem.enabled:
 		lines.append_array(PackedStringArray([
 		"",
@@ -876,18 +896,18 @@ func _build_intro() -> void:
 	var text: Label = _label(col, 17)
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.text = "\n\n".join(PackedStringArray([
-		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere: guardi, e ogni tanto dai una spinta.",
-		"Scegli una stella dalla Galassia. Può avere sei pianeti, uno solo o nessuno: decide il caos.",
-		"La vita nasce per caso, e non solo nell'acqua. Tu puoi spostare un'orbita, deviare un asteroide, proteggere un mondo o mandargli una cometa.",
-		"Se nasce una specie è la tua stirpe: dalla Galassia le dai una direttiva e decidi tu dove mandare le navi.",
-		"Tre giardinieri rivali fanno lo stesso con le loro. Vince chi lascia più vita.",
-		"Quando tutte le stelle sono spente: nuovo Big Bang.",
+		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei un giardiniere: scegli una stella e curi la vita che ci nasce.",
+		"Il ciclo si gioca in 8 Epoche. A ogni Epoca esce un evento cosmico, i tuoi mondi producono Materia, Biomassa, Energia e Dati, e giochi una carta. Poi il tempo scorre: prima miliardi di anni, alla fine pochi milioni.",
+		"Tre giardinieri rivali scelgono la loro carta insieme a te. Vince chi lascia più vita.",
+		"Un'IA osserva. Chi cresce troppo in fretta alza la sua firma: prima l'allarme, poi la Potatura.",
+		"Quando le stelle sono spente arriva un nuovo Big Bang, e ti porti dietro tratti e cicatrici.",
 	]))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
 	var play: Button = _button(row, "Gioca", func() -> void:
 		ask_start = true
+		Cosmos.take_seat()
 		close_intro()
 		begin_start_choice())
 	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -937,6 +957,7 @@ func close_intro() -> void:
 
 
 func _process(delta: float) -> void:
+	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _big_bang.is_playing()
 	if _choice_pending and not _big_bang.is_playing() and not _intro.visible:
 		_choice_pending = false
 		_map.choosing_start = true

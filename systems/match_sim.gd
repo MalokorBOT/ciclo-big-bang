@@ -34,7 +34,7 @@ const ALARM_AT: float = 12.0
 const PRUNE_AT: float = 18.0
 const HAND_SIZE: int = 3
 const HAND_SIZE_LATE: int = 4
-const MAX_RESOURCE: int = 12
+const MAX_RESOURCE: int = 9
 const PASS: int = -2
 
 var galaxy: GalaxySim
@@ -68,11 +68,16 @@ func _init(p_galaxy: GalaxySim, legacy: Array[Dictionary] = []) -> void:
 		seat.draw.assign(CardCatalog.START_DECK)
 		seat.resources = PackedInt32Array([2, 1, 1, 0])
 		var past: Dictionary = legacy[g.id] if g.id < legacy.size() else {}
-		for id: StringName in past.get("imprints", []) as Array:
-			seat.imprints.append(id)
-			patience += 1.0
-		for id: StringName in past.get("scars", []) as Array:
-			seat.draw.append(id)
+		# Dal file di salvataggio i nomi tornano come testo: si accettano solo quelli che esistono ancora.
+		for raw: Variant in past.get("imprints", []) as Array:
+			var id := StringName(str(raw))
+			if CardCatalog.imprint_title(id) != "":
+				seat.imprints.append(id)
+				patience += 1.0
+		for raw: Variant in past.get("scars", []) as Array:
+			var id := StringName(str(raw))
+			if CardCatalog.card(id) != null:
+				seat.draw.append(id)
 		var echo: Array = past.get("echo", [0, 0, 0, 0])
 		for r: int in 4:
 			seat.resources[r] += int(echo[r])
@@ -203,7 +208,10 @@ func _produce(seat: MatchSeat) -> void:
 		population += s.population
 		tech = maxf(tech, s.tech)
 		remnant = remnant or s.star_kind >= StarCatalog.Kind.WHITE_DWARF
-	var gain := PackedInt32Array([1 + mini(worlds.size(), 3), mini(4, roundi(population * 2.0)), 1 + roundi(tech * 2.0), roundi(tech * 3.0) + (1 if act() >= Act.CLADES else 0)])
+	# Poche risorse per Epoca: una carta costa da 1 a 7, e deve restare una scelta.
+	# Si gioca una carta sola per Epoca, quindi entrano 2-4 risorse per Epoca: Rotta, Sabotaggio e Arca vanno preparate.
+	var gain := PackedInt32Array([1 + (1 if worlds.size() >= 3 else 0), 1 if population > 0.0 else 0,
+		1 if tech > 0.3 else 0, 1 if tech > 0.6 else 0])
 	# Nel brodo non c'è ancora chi produce: arriva solo quello che cade dal cielo.
 	if worlds.is_empty():
 		gain[CardData.Res.BIOMASS] = 1 if act() == Act.BROTH else 0
