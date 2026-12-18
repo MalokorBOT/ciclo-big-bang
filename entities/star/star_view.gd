@@ -31,7 +31,7 @@ func _ready() -> void:
 	add_child(_mesh)
 	_light = OmniLight3D.new()
 	_light.name = "Light"
-	_light.omni_range = 60.0
+	_light.omni_range = 220.0
 	_light.omni_attenuation = 0.0
 	_light.light_energy = 1.6
 	add_child(_light)

@@ -38,19 +38,23 @@ static func spark_chance(suitability: float) -> float:
 
 
 ## Aggiorna idoneità e finestra; restituisce la placca dove è nata la vita, o -1.
-static func update(planet: PlanetState, rng: RandomNumberGenerator, allow_spark: bool = true) -> int:
+## refresh = false riusa l'idoneità calcolata prima: il clima cambia in milioni di anni, non serve rifarla a ogni passo.
+static func update(planet: PlanetState, rng: RandomNumberGenerator, allow_spark: bool = true, refresh: bool = true) -> int:
 	var best: float = -1.0
+	var best_plate: int = 0
 	var born: int = -1
 	for i: int in PlanetState.PLATES:
-		var s: float = suitability_of(planet, i)
+		var s: float = suitability_of(planet, i) if refresh else planet.suitability[i]
 		planet.suitability[i] = s
 		if s > best:
 			best = s
-			planet.window_medium = LifeChemistry.best_medium(planet, i)
+			best_plate = i
 		if allow_spark and planet.colonies[i] == null and born < 0 and rng.randf() < spark_chance(s):
 			var genome: Genome = Genome.random(rng)
 			LifeChemistry.adapt(genome, planet, i, rng)
 			planet.colonies[i] = Colony.new(genome)
 			born = i
+	if refresh:
+		planet.window_medium = LifeChemistry.best_medium(planet, best_plate)
 	planet.window_strength = maxf(best, 0.0)
 	return born

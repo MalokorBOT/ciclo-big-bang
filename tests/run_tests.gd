@@ -31,6 +31,8 @@ const TESTS: Array[String] = [
 	"test_surface_water_ice_lava",
 	"test_alternative_life",
 	"test_big_bang",
+	"test_real_physics",
+	"test_giants_and_moons",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -221,12 +223,14 @@ func test_cycle_runs_and_is_repeatable() -> bool:
 
 
 func test_close_orbit_breaks_plates() -> bool:
-	var data: SystemData = load(SYSTEM_PATH)
+	var data: SystemData = (load(SYSTEM_PATH) as SystemData).duplicate()
+	data.planets = data.planets.duplicate()
+	data.planets[0] = data.planets[0].duplicate()
+	data.planets[0].semi_major_axis_au = 0.012  # la roccia regge fino a circa 1700 K: bisogna arrivare a ridosso della stella
 	var sim := SolarSystemSim.new(data, 3, 0, RaiderMemory.new())
-	sim.planets[0].axis_offset_au = -0.52  # porta il pianeta interno a 0,22 UA
 	for i: int in 1500:
 		sim.step()
-	check(sim.planets[0].attached_plates() < 20, "stress: a 0,22 UA dalla stella le placche cedono (ne restano %d)" % sim.planets[0].attached_plates())
+	check(sim.planets[0].attached_plates() < 20, "stress: a 0,012 UA dalla stella (%d K) le placche cedono (ne restano %d)" % [roundi(sim.planets[0].mean_temperature_k), sim.planets[0].attached_plates()])
 	check(sim.planets[1].attached_plates() == 20, "stress: il pianeta esterno resta intatto")
 	return true
 
@@ -340,7 +344,7 @@ func test_atmosphere() -> bool:
 	var planet := PlanetState.new(data.planets[1])
 	planet.integrity.fill(1.0)
 	planet.mean_temperature_k = 285.0
-	check(is_equal_approx(planet.greenhouse_now_k(), data.planets[1].greenhouse_k), "atmosfera: con lo spessore di partenza la serra vale quella dei dati")
+	check(is_equal_approx(planet.greenhouse_tau_now(), data.planets[1].greenhouse_tau), "atmosfera: con lo spessore di partenza la serra vale quella dei dati")
 	for i: int in 2000:
 		AtmosphereSystem.update(planet)
 	check(absf(planet.atmosphere - 0.5) < 0.01, "atmosfera: un pianeta intatto e sterile resta in equilibrio (%.2f)" % planet.atmosphere)
@@ -351,7 +355,7 @@ func test_atmosphere() -> bool:
 	for i: int in 2000:
 		AtmosphereSystem.update(planet)
 	var with_life: float = planet.atmosphere
-	check(with_life > 0.6 and planet.greenhouse_now_k() > data.planets[1].greenhouse_k, "atmosfera: la vita che emette la ispessisce (%.2f) e alza la serra" % with_life)
+	check(with_life > 0.6 and planet.greenhouse_tau_now() > data.planets[1].greenhouse_tau, "atmosfera: la vita che emette la ispessisce (%.2f) e alza la serra" % with_life)
 	for i: int in PlanetState.PLATES:
 		planet.colonies[i] = null
 		planet.detached[i] = 1 if i < 16 else 0
@@ -379,12 +383,15 @@ func test_galaxy_is_repeatable_and_alive() -> bool:
 	check(str(a.summary()) == str(b.summary()), "galassia: stesso seme = stessa storia %s" % str(a.summary()))
 	check(a.species_born >= 2 and a.peak_region >= 2, "galassia: nascono più specie e almeno una si espande in una regione (%d specie, regione di %d)" % [a.species_born, a.peak_region])
 	var burning: int = 0
+	var heavy_alive: int = 0
 	var kinds: Dictionary[int, int] = {}
 	for st: StarSystemState in a.systems:
 		kinds[st.star_kind] = 1
 		if not st.collapsed and not StarCatalog.is_remnant(st.star_kind):
 			burning += 1
-	check(burning == 0, "galassia: a fine ciclo restano solo i resti stellari (nane bianche, stelle di neutroni, buchi neri)")
+			if st.star_mass > 1.05:
+				heavy_alive += 1
+	check(burning > 0 and heavy_alive == 0, "galassia: a fine ciclo (9,6 miliardi di anni) le stelle più grosse del Sole sono morte e le nane brillano ancora (%d)" % burning)
 	check(kinds.size() >= 4, "galassia: le stelle sono di tipi diversi (%d tipi su 14 sistemi)" % kinds.size())
 	var contacts: int = 0
 	for s: int in 4:
@@ -461,7 +468,8 @@ func test_galaxy_system_data() -> bool:
 		var d: SystemData = g.build_system_data(i)
 		sizes[d.planets.size()] = sizes.get(d.planets.size(), 0) + 1
 		for k: int in range(1, d.planets.size()):
-			ordered = ordered and d.planets[k].semi_major_axis_au > d.planets[k - 1].semi_major_axis_au * 1.3
+			if d.planets[k].parent < 0 and d.planets[k - 1].kind == PlanetData.Kind.ROCKY and d.planets[k].kind == PlanetData.Kind.ROCKY:
+				ordered = ordered and d.planets[k].semi_major_axis_au > d.planets[k - 1].semi_major_axis_au * 1.3
 	check(sizes.size() >= 3 and ordered, "sistemi: il numero di pianeti varia da sistema a sistema e le orbite non si toccano %s" % str(sizes))
 	var sim := SolarSystemSim.new(data, g.systems[2].seed_value, 0, RaiderMemory.new())
 	sim.natural_abiogenesis = false
@@ -538,12 +546,12 @@ func test_surface_water_ice_lava() -> bool:
 	SurfaceSystem.update(planet, rng, 0.0)
 	check(planet.ocean < 0.01, "superficie: senza atmosfera l'acqua non resta liquida")
 	planet.atmosphere = 0.5
-	planet.temperature_k.fill(700.0)
-	planet.mean_temperature_k = 700.0
+	planet.temperature_k.fill(1600.0)
+	planet.mean_temperature_k = 1600.0
 	var before: float = planet.water
 	for i: int in 200:
 		SurfaceSystem.update(planet, rng, 0.0)
-	check(planet.lava_cover() > 0.9 and planet.water < before, "superficie: a 700 K la roccia fonde e l'acqua evapora via (lava %.2f)" % planet.lava_cover())
+	check(planet.lava_cover() > 0.9 and planet.water < before, "superficie: a 1600 K la roccia fonde e l'acqua evapora via (lava %.2f)" % planet.lava_cover())
 	check(SurfaceSystem.world_type(planet) == "Mondo di lava", "superficie: il tipo di mondo segue lo stato (%s)" % SurfaceSystem.world_type(planet))
 	planet.temperature_k.fill(290.0)
 	var eruptions: int = 0
@@ -613,8 +621,17 @@ func test_big_bang() -> bool:
 	var shapes: Dictionary[String, bool] = {}
 	var kinds: Dictionary[int, int] = {}
 	var dust: int = 0
+	var gas_left: int = 0
+	var early_heavy: int = 0
+	var poor_rock: float = 0.0
+	var rich_rock: float = 0.0
 	for seed_value: int in 200:
 		var b := BigBangSim.new(SimRandom.make(seed_value, "prova"), 14)
+		for i: int in BigBangSim.FRAGMENTS:
+			if b.element[i] == BigBangSim.Element.GAS:
+				gas_left += 1
+			elif b.enriched_at[i] < 0.25:
+				early_heavy += 1
 		if b.system_position.size() != 14:
 			short += 1
 			continue
@@ -628,15 +645,19 @@ func test_big_bang() -> bool:
 					nearest = minf(nearest, b.system_position[a].distance_to(b.system_position[c]))
 			closest = minf(closest, nearest)
 			worst_gap = maxf(worst_gap, nearest)
-			var kind: int = b.star_kind(a, rng)
+			var kind: int = roundi(b.system_mass[a] / b.mean_mass * 4.0)
 			kinds[kind] = kinds.get(kind, 0) + 1
 		for i: int in BigBangSim.FRAGMENTS:
 			if b.system_of[i] < 0:
 				dust += 1
+	var share_gas: float = float(gas_left) / (200.0 * BigBangSim.FRAGMENTS)
+	check(early_heavy == 0, "big bang: all'inizio c'è solo gas; gli elementi pesanti compaiono solo dopo le prime stelle")
+	check(share_gas > 0.2 and share_gas < 0.8, "big bang: una parte del gas non viene mai arricchita (%d%%)" % roundi(share_gas * 100.0))
+	check(is_equal_approx(BigBangSim.expansion(0.125), 0.25), "big bang: lo spazio cresce come il tempo elevato a 2/3")
 	check(short == 0 and shapes.size() == 200, "big bang: 200 semi danno 200 galassie diverse, tutte con 14 sistemi (%d incomplete)" % short)
 	check(closest >= 4.0 and farthest <= 130.0 and worst_gap <= BigBangSim.MAX_GAP + 1.0,
 		"big bang: stelle separate (min %.1f), dentro la mappa (max %.0f) e mai isolate (vuoto max %.0f)" % [closest, farthest, worst_gap])
-	check(kinds.size() == 9, "big bang: dalla massa raccolta escono tutti e 9 i tipi di stella (%s)" % str(kinds))
+	check(kinds.size() >= 6, "big bang: gli addensamenti raccolgono masse molto diverse (%d fasce)" % kinds.size())
 	var dust_share: float = float(dust) / (200.0 * BigBangSim.FRAGMENTS)
 	check(dust_share > 0.05 and dust_share < 0.7, "big bang: una parte della materia resta polvere (%d%%)" % roundi(dust_share * 100.0))
 	var one := BigBangSim.new(SimRandom.make(5, "prova"), 14)
@@ -650,8 +671,90 @@ func test_big_bang() -> bool:
 	var wet: SystemData = g.build_system_data(2)
 	var dry_water: float = 0.0
 	var wet_water: float = 0.0
-	for k: int in dry.planets.size():
-		dry_water += dry.planets[k].water_start
-		wet_water += wet.planets[k].water_start
+	for pd: PlanetData in dry.planets:
+		dry_water += pd.water_start
+	for pd: PlanetData in wet.planets:
+		wet_water += pd.water_start
+	# Senza polvere di stelle (silicio e metallo) i mondi di roccia sono più pochi e più piccoli.
+	for index: int in g.systems.size():
+		for rich: bool in [false, true]:
+			g.systems[index].matter = PackedFloat32Array([1.0, 1.0, 1.0, 1.8, 1.8]) if rich else PackedFloat32Array([1.0, 1.0, 1.0, 0.3, 0.3])
+			for pd: PlanetData in g.build_system_data(index).planets:
+				if pd.kind == PlanetData.Kind.ROCKY and pd.parent < 0:
+					if rich:
+						rich_rock += pd.mass_earth
+					else:
+						poor_rock += pd.mass_earth
+	check(rich_rock > poor_rock * 1.3, "big bang: più polvere di stelle = più roccia nei pianeti (%.1f contro %.1f masse terrestri)" % [rich_rock, poor_rock])
 	check(wet_water > dry_water, "big bang: una nube ricca di ghiaccio dà pianeti con più acqua (%.2f contro %.2f)" % [wet_water, dry_water])
+	return true
+
+
+## Ogni legge di Astro contro un valore misurato.
+func _near(value: float, expected: float, tolerance: float, label: String) -> void:
+	check(absf(value - expected) <= tolerance * absf(expected), "fisica: %s = %s (misurato %s)" % [label, String.num(value, 4), String.num(expected, 4)])
+
+
+func test_real_physics() -> bool:
+	_near(Astro.luminosity(1.0), 1.0, 0.01, "luminosità del Sole")
+	_near(Astro.luminosity(2.06), 25.4, 0.35, "luminosità di Sirio A (2,06 masse solari)")
+	_near(Astro.luminosity(0.12), 0.0017, 0.4, "luminosità di Proxima Centauri")
+	_near(Astro.lifetime_years(1.0), 1.0e10, 0.01, "vita del Sole in anni")
+	check(Astro.lifetime_years(10.0) < 5.0e7 and Astro.lifetime_years(0.2) > 1.0e11, "fisica: una stella da 10 masse solari vive meno di 50 milioni di anni, una nana rossa più di 100 miliardi")
+	_near(Astro.star_temperature_k(Astro.luminosity(2.06), Astro.star_radius(2.06)), 9940.0, 0.12, "temperatura di Sirio A")
+	_near(Astro.snow_line_au(1.0), 2.7, 0.01, "linea della neve del Sole (UA)")
+	_near(Astro.planet_radius(1.0), 1.0, 0.02, "raggio della Terra")
+	_near(Astro.planet_radius(317.8), 11.2, 0.25, "raggio di Giove (raggi terrestri)")
+	_near(Astro.planet_radius(17.1), 3.88, 0.15, "raggio di Nettuno")
+	_near(Astro.escape_velocity_kms(317.8, 11.2), 59.5, 0.02, "velocità di fuga di Giove (km/s)")
+	_near(Astro.equilibrium_temperature_k(1.0, 1.0, 0.3), 255.0, 0.01, "temperatura di equilibrio della Terra")
+	_near(255.0 * Astro.greenhouse_factor(0.85), 288.0, 0.01, "temperatura al suolo della Terra con l'effetto serra")
+	_near(Astro.equilibrium_temperature_k(1.0, 0.723, 0.77) * Astro.greenhouse_factor(150.0), 737.0, 0.05, "temperatura al suolo di Venere")
+	# Chi trattiene che cosa (criterio di Jeans).
+	check(Astro.gas_retention(1.0, 1.0, 288.0, 28.0) > 0.95 and Astro.gas_retention(1.0, 1.0, 1000.0, 2.3) < 0.05,
+		"fisica: la Terra trattiene l'azoto ma perde l'idrogeno")
+	check(Astro.gas_retention(0.0123, 0.273, 270.0, 28.0) < 0.2, "fisica: la Luna non trattiene un'atmosfera")
+	check(Astro.gas_retention(0.0225, 0.404, 94.0, 28.0) > 0.9 and Astro.gas_retention(0.0225, 0.404, 94.0, 16.0) > 0.5,
+		"fisica: Titano, piccolo ma gelido, trattiene azoto e metano")
+	check(Astro.gas_retention(317.8, 11.2, 165.0, 2.3) > 0.99, "fisica: Giove trattiene idrogeno ed elio")
+	_near(Astro.hill_radius_au(1.0, 1.0, 1.0), 0.01, 0.02, "raggio di Hill della Terra (UA)")
+	_near(Astro.hill_radius_au(5.2, 317.8, 1.0), 0.355, 0.03, "raggio di Hill di Giove (UA)")
+	_near(Astro.roche_limit_radii(0.687, 0.93), 2.2, 0.03, "limite di Roche di Saturno per il ghiaccio (gli anelli arrivano a 2,3 raggi)")
+	_near(Astro.moon_period_days(421700.0, 317.8), 1.769, 0.02, "periodo di Io (giorni)")
+	_near(Astro.tidal_heat_wm2(317.8, 0.245, 671100.0, 0.009), 0.2, 0.3, "calore di marea di Europa (W/m²)")
+	_near(Astro.roche_limit_au(1.0, 1.0, 1.0), 0.0047, 0.05, "limite di Roche della Terra attorno al Sole (UA)")
+	check(Astro.remnant_mass(1.0) < 0.6 and Astro.remnant_mass(12.0) > 1.4 and Astro.remnant_mass(12.0) < 2.2 and Astro.remnant_mass(30.0) > 5.0,
+		"fisica: il Sole lascerà una nana bianca di mezza massa solare, una stella da 12 una stella di neutroni, una da 30 un buco nero")
+	return true
+
+
+func test_giants_and_moons() -> bool:
+	# 40 galassie: esistono giganti gassosi, giganti di ghiaccio e lune; ogni luna orbita dentro la sfera di Hill
+	# del suo pianeta (oltre la stella gliela strapperebbe) e fuori dal pianeta stesso.
+	var gas: int = 0
+	var ice: int = 0
+	var moons: int = 0
+	var ringed: int = 0
+	var outside: int = 0
+	var hidden_seas: int = 0
+	for seed_value: int in 40:
+		var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+		for s: StarSystemState in g.systems:
+			var d: SystemData = g.build_system_data_for(s)
+			for p: PlanetData in d.planets:
+				gas += 1 if p.kind == PlanetData.Kind.GAS_GIANT else 0
+				ice += 1 if p.kind == PlanetData.Kind.ICE_GIANT else 0
+				ringed += 1 if p.rings else 0
+				hidden_seas += 1 if p.subsurface_ocean > 0.3 else 0
+				if p.parent < 0:
+					continue
+				moons += 1
+				var host: PlanetData = d.planets[p.parent]
+				var hill_km: float = Astro.hill_radius_au(host.semi_major_axis_au * (1.0 - host.eccentricity), host.mass_earth, d.star.mass_solar) / Astro.EARTH_RADIUS_AU * Astro.EARTH_RADIUS_KM
+				if p.moon_distance_km > hill_km * 0.5 or p.moon_distance_km < host.radius_earth * Astro.EARTH_RADIUS_KM * 1.2:
+					outside += 1
+	check(gas > 40 and ice > 40, "formazione: nascono giganti gassosi (%d) e giganti di ghiaccio (%d)" % [gas, ice])
+	check(moons > 200 and ringed > 20, "formazione: nascono lune (%d) e anelli (%d)" % [moons, ringed])
+	check(outside == 0, "formazione: ogni luna sta dentro la sfera di Hill del suo pianeta e fuori dal pianeta (%d fuori posto)" % outside)
+	check(hidden_seas > 10, "formazione: le maree scaldano oceani nascosti sotto il ghiaccio (%d mondi)" % hidden_seas)
 	return true

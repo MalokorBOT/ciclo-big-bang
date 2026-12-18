@@ -5,18 +5,19 @@ extends RefCounted
 ## Uscite: campi "superficie" di PlanetState. Restituisce le placche dove c'è stata un'eruzione.
 ##
 ## Regole:
-## - sotto 263-278 K l'acqua è ghiaccio; sopra il punto di ebollizione è vapore e piano piano si perde;
-## - senza atmosfera (meno di 8%) l'acqua liquida non regge;
+## - sotto 263-278 K l'acqua è ghiaccio; sopra il punto di ebollizione (che sale con la pressione) è vapore e piano piano si perde;
+## - sotto i 6 millibar (punto triplo) l'acqua liquida non esiste: il ghiaccio passa direttamente a vapore;
 ## - piove dove c'è acqua liquida, aria e tepore;
-## - la roccia fonde tra 400 e 560 K, poi oltre i 530 K le placche si spezzano; i vulcani eruttano a caso, più spesso sui pianeti giovani e grossi:
+## - la roccia fonde tra 1200 e 1500 K; i vulcani eruttano a caso, più spesso sui corpi giovani, grossi o scaldati dalle maree:
 ##   la lava brucia la vita ma porta gas e acqua in superficie.
 
 const FREEZE_FROM_K: float = 263.0
 const FREEZE_TO_K: float = 278.0
 const BOIL_K: float = 373.0
-const MIN_ATMOSPHERE: float = 0.08
-const MELT_FROM_K: float = 400.0
-const MELT_TO_K: float = 560.0
+## Spessore che corrisponde a 6 millibar (pressione = spessore / (1 − spessore) bar).
+const MIN_ATMOSPHERE: float = 0.006
+const MELT_FROM_K: float = 1200.0
+const MELT_TO_K: float = 1500.0
 ## Quanto resta della lava a ogni passo, quando non è più alimentata.
 const LAVA_COOLING: float = 0.985
 ## Probabilità di eruzione per placca e per passo con vulcanismo 1 su un pianeta giovane.
@@ -30,6 +31,14 @@ const LAVA_DAMAGE: float = 0.03
 
 static func update(planet: PlanetState, rng: RandomNumberGenerator, youth: float) -> PackedInt32Array:
 	var erupted := PackedInt32Array()
+	if planet.data.is_giant():
+		# Un gigante non ha suolo: solo nubi e tempeste.
+		planet.ocean = 0.0
+		planet.ice_cover = 0.0
+		planet.rain = 0.6
+		return erupted
+	var pressure: float = planet.atmosphere / maxf(1.0 - planet.atmosphere, 0.01)
+	var boil: float = clampf(BOIL_K + 80.0 * log(maxf(pressure, 0.006)) / log(10.0), 275.0, 640.0)
 	var has_air: bool = planet.atmosphere >= MIN_ATMOSPHERE
 	var liquid_sum: float = 0.0
 	var ice_sum: float = 0.0
@@ -44,7 +53,7 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator, youth: float
 		count += 1
 		var t: float = planet.temperature_k[i]
 		var frozen: float = 1.0 - smoothstep(FREEZE_FROM_K, FREEZE_TO_K, t)
-		var vapor: float = smoothstep(BOIL_K - 25.0, BOIL_K + 10.0, t) if has_air else 1.0 - frozen
+		var vapor: float = smoothstep(boil - 25.0, boil + 10.0, t) if has_air else 1.0 - frozen
 		var liquid: float = (1.0 - frozen) * (1.0 - vapor)
 		planet.liquid[i] = planet.water * liquid
 		planet.ice[i] = planet.water * frozen
@@ -70,6 +79,8 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator, youth: float
 		return erupted
 	planet.ocean = liquid_sum / count
 	planet.ice_cover = ice_sum / count
+	# L'oceano nascosto esiste solo finché sopra c'è la crosta di ghiaccio.
+	planet.subsurface = planet.data.subsurface_ocean if planet.ice_cover > 0.5 * planet.water and planet.water > 0.05 else 0.0
 	# Il vapore sfugge nello spazio: un pianeta troppo caldo si asciuga.
 	planet.water = maxf(0.0, planet.water - VAPOR_LOSS * vapor_sum / count * planet.water)
 	var warm: float = smoothstep(268.0, 295.0, planet.mean_temperature_k)
@@ -84,8 +95,15 @@ static func wetness(planet: PlanetState, plate: int) -> float:
 
 ## Nome del tipo di mondo, dal suo stato attuale.
 static func world_type(planet: PlanetState) -> String:
+	var d: PlanetData = planet.data
+	if d.kind == PlanetData.Kind.GAS_GIANT:
+		return "Gigante gassoso rovente" if planet.mean_temperature_k > 700.0 else "Gigante gassoso"
+	if d.kind == PlanetData.Kind.ICE_GIANT:
+		return "Gigante di ghiaccio"
 	if planet.attached_plates() == 0:
 		return "Mondo distrutto"
+	if planet.subsurface > 0.3 and planet.ice_cover > planet.ocean:
+		return "Ghiaccio con oceano nascosto"
 	if planet.lava_cover() > 0.4:
 		return "Mondo di lava"
 	if planet.ice_cover > 0.25 and planet.ice_cover > planet.ocean:

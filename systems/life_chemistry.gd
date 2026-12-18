@@ -17,10 +17,10 @@ const ENERGY_NAMES: Array[String] = ["maree", "calore del sottosuolo", "luce del
 const MATERIAL_NAMES: Array[String] = ["silicio", "metallo", "carbonio", "diamante"]
 
 ## Temperatura ideale (K) del mezzo, quanto il gene la sposta, e larghezza della finestra di nascita.
-const MEDIUM_TEMP: Array[float] = [105.0, 230.0, 288.0, 330.0, 450.0]
-const MEDIUM_SPAN: Array[float] = [18.0, 110.0, 40.0, 50.0, 40.0]
-const MEDIUM_WIDTH: Array[float] = [20.0, 130.0, 22.0, 40.0, 40.0]
-const MEDIUM_TOLERANCE: Array[float] = [0.8, 3.0, 1.0, 1.3, 1.3]
+const MEDIUM_TEMP: Array[float] = [105.0, 230.0, 288.0, 310.0, 1400.0]
+const MEDIUM_SPAN: Array[float] = [18.0, 110.0, 40.0, 50.0, 120.0]
+const MEDIUM_WIDTH: Array[float] = [20.0, 130.0, 22.0, 45.0, 200.0]
+const MEDIUM_TOLERANCE: Array[float] = [0.8, 3.0, 1.0, 1.3, 4.0]
 ## La materia decide quanto il corpo sopporta, quanto in fretta cresce e quanto resiste ai danni.
 const MATERIAL_TOLERANCE: Array[float] = [1.4, 1.2, 1.0, 1.8]
 const MATERIAL_GROWTH: Array[float] = [0.7, 0.8, 1.0, 0.45]
@@ -47,17 +47,43 @@ static func material_of(g: Genome) -> int:
 	return _bucket(g.trait_value(Genome.Trait.MATERIAL), Matter.size())
 
 
-## Quanto mezzo c'è su una placca, 0..1.
-static func medium_available(planet: PlanetState, plate: int, medium: int) -> float:
+## Temperatura in cui vive davvero chi usa un certo mezzo su una regione (K). Non sempre è quella del suolo:
+## - sotto il ghiaccio, l'oceano nascosto sta attorno allo zero qualunque gelo ci sia sopra;
+## - la lava è a 1400 K anche su un mondo freddo;
+## - dentro un gigante la temperatura sale scendendo: se le nubi alte sono fredde, più giù c'è uno strato tiepido.
+const HIDDEN_OCEAN_K: float = 272.0
+const LAVA_K: float = 1400.0
+const GIANT_WARM_LAYER_K: float = 300.0
+
+
+static func habitat_temperature(planet: PlanetState, plate: int, medium: int) -> float:
 	var t: float = planet.temperature_k[plate]
 	match medium:
 		Medium.WATER:
-			return smoothstep(0.02, 0.2, planet.liquid[plate])
+			if planet.liquid[plate] < 0.02 and planet.subsurface > 0.05:
+				return HIDDEN_OCEAN_K
+		Medium.LAVA:
+			return maxf(t, LAVA_K)
+		Medium.AIR:
+			if planet.data.is_giant():
+				return maxf(t, GIANT_WARM_LAYER_K)
+	return t
+
+
+## Quanto mezzo c'è su una regione, 0..1.
+static func medium_available(planet: PlanetState, plate: int, medium: int) -> float:
+	if planet.data.is_giant():
+		return 1.0 if medium == Medium.AIR else 0.0
+	var t: float = planet.temperature_k[plate]
+	match medium:
+		Medium.WATER:
+			return maxf(smoothstep(0.02, 0.2, planet.liquid[plate]), 0.9 * planet.subsurface * smoothstep(0.05, 0.3, planet.water))
 		Medium.METHANE:
 			return (planet.data.hydrocarbons * smoothstep(70.0, 88.0, t) * (1.0 - smoothstep(125.0, 150.0, t))
 				* smoothstep(0.05, 0.2, planet.atmosphere))
 		Medium.LAVA:
-			return smoothstep(0.12, 0.5, planet.lava[plate])
+			# Serve un lago di lava che duri, non una colata: la roccia fusa è un posto instabile dove nascere.
+			return 0.7 * smoothstep(0.3, 0.75, planet.lava[plate])
 		Medium.AIR:
 			return smoothstep(0.45, 0.8, planet.atmosphere)
 		Medium.CRYSTAL:
@@ -65,12 +91,14 @@ static func medium_available(planet: PlanetState, plate: int, medium: int) -> fl
 	return 0.0
 
 
-## Quanta energia di un certo tipo arriva su una placca, 0..1.
+## Quanta energia di un certo tipo arriva su una regione, 0..1.
 static func energy_available(planet: PlanetState, plate: int, energy: int) -> float:
 	match energy:
 		Energy.LIGHT:
 			return clampf(planet.mean_flux, 0.0, 1.0)
 		Energy.HEAT:
+			if planet.data.is_giant():
+				return 0.35
 			return clampf(planet.data.volcanism * 0.7 + planet.lava[plate] * 0.6, 0.0, 1.0)
 		Energy.STORM:
 			return clampf(planet.atmosphere * (0.4 + 0.6 * planet.rain) * 1.3, 0.0, 1.0)
@@ -83,7 +111,7 @@ static func energy_available(planet: PlanetState, plate: int, energy: int) -> fl
 
 ## Quanto un mezzo è adatto alla nascita della vita su una placca adesso: quantità × temperatura giusta.
 static func medium_score(planet: PlanetState, plate: int, medium: int) -> float:
-	var dt: float = (planet.temperature_k[plate] - MEDIUM_TEMP[medium]) / MEDIUM_WIDTH[medium]
+	var dt: float = (habitat_temperature(planet, plate, medium) - MEDIUM_TEMP[medium]) / MEDIUM_WIDTH[medium]
 	return medium_available(planet, plate, medium) * exp(-dt * dt)
 
 
@@ -120,7 +148,7 @@ static func adapt(g: Genome, planet: PlanetState, plate: int, rng: RandomNumberG
 	g.genes[first + Genome.Trait.MEDIUM] = _center(medium, Medium.size())
 	g.genes[first + Genome.Trait.ENERGY] = _center(energy, Energy.size())
 	g.genes[first + Genome.Trait.TEMPERATURE_PREFERENCE] = clampf(
-		(planet.temperature_k[plate] - MEDIUM_TEMP[medium]) / MEDIUM_SPAN[medium], -1.0, 1.0)
+		(habitat_temperature(planet, plate, medium) - MEDIUM_TEMP[medium]) / MEDIUM_SPAN[medium], -1.0, 1.0)
 
 
 static func _weighted(weights: PackedFloat32Array, rng: RandomNumberGenerator, fallback: int) -> int:

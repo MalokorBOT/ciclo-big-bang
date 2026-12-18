@@ -16,6 +16,9 @@ extends Node3D
 const VOXEL_SHADER: Shader = preload("res://shaders/voxel.gdshader")
 const CORE_SHADER: Shader = preload("res://shaders/core.gdshader")
 const ATMOSPHERE_SHADER: Shader = preload("res://shaders/atmosphere.gdshader")
+const GIANT_SHADER: Shader = preload("res://shaders/gas_giant.gdshader")
+const RING_SHADER: Shader = preload("res://shaders/planet_ring.gdshader")
+const RING_SEGMENTS: int = 72
 const DEBRIS_LIFETIME: float = 5.0
 const SPIN_SPEED: float = 0.15
 ## Raggio in cubetti del pianeta lontano e di quello vicino.
@@ -64,6 +67,15 @@ var _patch_material: ShaderMaterial
 var _patch_building: bool = false
 var _patch_ready: bool = false
 var _camera_dir := Vector3.UP
+## Gigante gassoso o di ghiaccio: una sfera di nubi al posto dei cubetti.
+var _giant: bool = false
+var _giant_material: ShaderMaterial
+
+
+## Raggio sullo schermo per un raggio vero (in raggi terrestri): i giganti sono compressi, le lune restano visibili.
+static func display_radius(radius_earth: float) -> float:
+	var r: float = radius_earth if radius_earth <= 1.5 else 1.5 * pow(radius_earth / 1.5, 0.45)
+	return maxf(0.55 * r, 0.14)
 
 
 func setup(p_state: PlanetState, seed_offset: float) -> void:
@@ -77,6 +89,14 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_debris_root = Node3D.new()
 	_debris_root.name = "Debris"
 	add_child(_debris_root)
+	_creatures_root = Node3D.new()
+	_creatures_root.name = "Creatures"
+	_creatures_root.visible = false
+	_spin.add_child(_creatures_root)
+	scale = Vector3.ONE * display_radius(state.data.radius_earth)
+	if state.data.is_giant():
+		_setup_giant(seed_offset)
+		return
 
 	var core := MeshInstance3D.new()
 	core.name = "Core"
@@ -113,10 +133,6 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_patch.visible = false
 	_spin.add_child(_patch)
 
-	_creatures_root = Node3D.new()
-	_creatures_root.name = "Creatures"
-	_creatures_root.visible = false
-	_spin.add_child(_creatures_root)
 	_creature_material = CreatureBuilder.material()
 
 	_atmosphere = MeshInstance3D.new()
@@ -142,8 +158,59 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_was_detached.resize(PLATES)
 	for i: int in PLATES:
 		_was_detached[i] = state.detached[i]
-	scale = Vector3.ONE * 0.55 * state.data.radius_earth
 	refresh()
+
+
+## Sfera di nubi con fasce, tempesta e, se ci sono, anelli.
+func _setup_giant(seed_offset: float) -> void:
+	_giant = true
+	var d: PlanetData = state.data
+	var ball := MeshInstance3D.new()
+	ball.name = "Clouds"
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0 * (0.93 if d.kind == PlanetData.Kind.GAS_GIANT else 0.97)  # la rotazione veloce li schiaccia ai poli
+	sphere.radial_segments = 48
+	sphere.rings = 24
+	ball.mesh = sphere
+	_giant_material = ShaderMaterial.new()
+	_giant_material.shader = GIANT_SHADER
+	var base: Color = d.base_color
+	var gas: bool = d.kind == PlanetData.Kind.GAS_GIANT
+	_giant_material.set_shader_parameter("base_color", base)
+	_giant_material.set_shader_parameter("band_color", base.darkened(0.3 if gas else 0.12).lerp(Color(0.5, 0.3, 0.2), 0.25 if gas else 0.0))
+	_giant_material.set_shader_parameter("storm_color", Color.from_hsv(fposmod(base.h - 0.06, 1.0), minf(base.s + 0.35, 0.9), base.v * 0.9) if gas else base.lightened(0.35))
+	_giant_material.set_shader_parameter("bands", _rng.randf_range(7.0, 12.0) if gas else _rng.randf_range(3.0, 5.0))
+	_giant_material.set_shader_parameter("turbulence", _rng.randf_range(0.35, 0.8) if gas else _rng.randf_range(0.1, 0.3))
+	_giant_material.set_shader_parameter("seed", fmod(seed_offset, 50.0))
+	ball.material_override = _giant_material
+	_spin.add_child(ball)
+	if d.rings:
+		var ring := MeshInstance3D.new()
+		ring.name = "Rings"
+		ring.mesh = _ring_mesh(_rng.randf_range(1.35, 1.6), _rng.randf_range(2.1, 2.6))
+		var ring_material := ShaderMaterial.new()
+		ring_material.shader = RING_SHADER
+		ring_material.set_shader_parameter("tint", base.lerp(Color(0.9, 0.88, 0.82), 0.7))
+		ring_material.set_shader_parameter("seed", fmod(seed_offset, 20.0))
+		ring.material_override = ring_material
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_spin.add_child(ring)
+	refresh()
+
+
+static func _ring_mesh(inner: float, outer: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in RING_SEGMENTS:
+		var a0: float = TAU * i / RING_SEGMENTS
+		var a1: float = TAU * (i + 1) / RING_SEGMENTS
+		var d0 := Vector3(cos(a0), 0.0, sin(a0))
+		var d1 := Vector3(cos(a1), 0.0, sin(a1))
+		for corner: Array in [[d0, 0.0], [d1, 0.0], [d1, 1.0], [d0, 0.0], [d1, 1.0], [d0, 1.0]]:
+			st.set_uv(Vector2(corner[1], 0.0))
+			st.add_vertex((corner[0] as Vector3) * lerpf(inner, outer, corner[1]))
+	return st.commit()
 
 
 ## Quota del mare, 0..1, uguale su tutto il pianeta: dipende da quanta acqua c'è, liquida o ghiacciata.
@@ -160,6 +227,8 @@ func world_radius() -> float:
 ## passa ai cubetti fini, rallenta la rotazione, dirada le nubi e mostra gli esseri.
 func set_camera_distance(distance: float, camera_position: Vector3 = Vector3.ZERO) -> void:
 	_camera_distance = distance / maxf(world_radius(), 0.001)
+	if _giant:
+		return
 	_update_patch(camera_position)
 	var near: bool = _camera_distance < 8.0
 	if near and _fine == null:
@@ -210,7 +279,7 @@ func _update_patch(camera_position: Vector3) -> void:
 
 
 func patch_voxels() -> int:
-	return _patch_builder.patch_count if _patch_ready else 0
+	return _patch_builder.patch_count if _patch_ready and not _giant else 0
 
 
 func _process(delta: float) -> void:
@@ -227,13 +296,22 @@ func _process(delta: float) -> void:
 		if age >= DEBRIS_LIFETIME:
 			node.queue_free()
 			_debris.remove_at(i)
-	if _creatures_root.visible:
+	if _creatures_root.visible and not _giant:
 		_move_creatures(delta)
 
 
 ## Copia lo stato della simulazione nello shader. Chiamata qualche volta al secondo.
 func refresh() -> void:
 	if state == null:
+		return
+	if _giant:
+		_giant_material.set_shader_parameter("heat", smoothstep(700.0, 1500.0, state.mean_temperature_k))
+		_giant_material.set_shader_parameter("life", clampf(state.total_biomass() / 8.0, 0.0, 1.0))
+		var floating: Genome = state.dominant_genome()
+		if floating != null:
+			_giant_material.set_shader_parameter("life_color", floating.color())
+		if global_position.length() > 0.01:
+			_giant_material.set_shader_parameter("star_direction", -global_position.normalized())
 		return
 	var hottest: float = 0.0
 	for i: int in PLATES:
@@ -335,6 +413,8 @@ func creature_count() -> int:
 
 ## Allinea gli esseri visibili alle colonie: ne aggiunge, ne toglie, e cambia forma se il genoma è mutato.
 func _sync_creatures() -> void:
+	if _giant:
+		return
 	var counts := PackedInt32Array()
 	counts.resize(PLATES)
 	var huts := PackedInt32Array()

@@ -258,7 +258,12 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 		return "La stella è collassata. Qui non resta nulla."
 	var left: float = (s.collapse_step - g.steps_done) * SimClock.STEP_YEARS
 	var text: String = "%s di %.1f masse solari · " % [StarCatalog.kind_name(s.star_kind), s.star_mass]
-	text += "non collassa più.\n" if StarCatalog.is_remnant(s.star_kind) else "collassa tra %s.\n" % TimeControls.format_years(left)
+	if StarCatalog.is_remnant(s.star_kind):
+		text += "resto di una stella esplosa.\n"
+	elif s.collapse_step > g.total_steps:
+		text += "vivrà più dell'universo.\n"
+	else:
+		text += "muore tra %s.\n" % TimeControls.format_years(left)
 	text += BigBangSim.describe_matter(s.matter) + "\n"
 	if not s.has_life():
 		var open: bool = s.index != Cosmos.view_index and g.window_of(s) > 0.6

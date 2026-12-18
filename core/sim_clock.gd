@@ -2,7 +2,7 @@ class_name SimClock
 extends RefCounted
 ## Orologio della simulazione. Matematica pura: nessun nodo, gira in headless.
 ##
-## Unità di tempo: ANNI simulati. Scala cosmica: 1 secondo reale = 1000 anni.
+## Unità di tempo: ANNI di gioco. 1 secondo reale = 1000 anni di gioco = 10 milioni di anni veri (REAL_YEARS_PER_YEAR).
 ## - time_years: tempo continuo. Serve a ciò che si calcola direttamente dal tempo
 ##   (evoluzione della stella, variazioni lente delle orbite).
 ## - step_index: numero di passi fissi già eseguiti. Serve ai sistemi "a passi"
@@ -15,8 +15,11 @@ extends RefCounted
 
 enum Mode { LOCAL, UNIVERSAL }
 
-## Velocità base per tutti: 1 secondo reale = 1000 anni simulati.
+## Velocità base per tutti: 1 secondo reale = 1000 anni di gioco (10 milioni di anni veri).
 const BASE_YEARS_PER_SECOND: float = 1000.0
+## Scala cosmica: un "anno" interno del gioco vale 10.000 anni veri, così 1 secondo reale = 10 milioni di anni
+## e un ciclo intero dura 9,6 miliardi di anni, quanto vive una stella come il Sole. Sullo schermo si mostrano gli anni veri.
+const REAL_YEARS_PER_YEAR: float = 10000.0
 ## Durata di un passo fisso della simulazione: 100 anni (10 passi al secondo a x1).
 const STEP_YEARS: float = 100.0
 ## Velocità disponibili in modalità LOCAL (0 = pausa).
@@ -81,3 +84,23 @@ func is_paused() -> bool:
 ## Tempo simulato corrispondente a un passo.
 static func time_of_step(step: int) -> float:
 	return step * STEP_YEARS
+
+
+## Testo leggibile per una durata, in anni veri: "12.300 anni", "4,56 milioni di anni", "1,38 miliardi di anni".
+static func format_years(game_years: float) -> String:
+	var years: float = game_years * REAL_YEARS_PER_YEAR
+	if years < 1.0e6:
+		return "%s anni" % _thousands(floori(years))
+	if years < 1.0e9:
+		return ("%.1f milioni di anni" % (years / 1.0e6)).replace(".", ",")
+	return ("%.2f miliardi di anni" % (years / 1.0e9)).replace(".", ",")
+
+
+static func _thousands(value: int) -> String:
+	var text: String = str(value)
+	var out: String = ""
+	for i: int in text.length():
+		if i > 0 and (text.length() - i) % 3 == 0:
+			out += "."
+		out += text[i]
+	return out

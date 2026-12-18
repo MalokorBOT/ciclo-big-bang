@@ -19,9 +19,12 @@ const VISUAL_YEARS_PER_SIM_YEAR: float = 1.0 / 20000.0
 ## In single player accelerare il tempo accelera le orbite solo un po' (x4 = doppio, x16 = triplo),
 ## altrimenti a x16 i pianeti girerebbero troppo in fretta per guardarli.
 const PLANET_LIFT: float = 0.24
-## Compressione delle distanze sullo schermo: raggio = DISPLAY_SCALE · UA^DISPLAY_POWER.
-const DISPLAY_SCALE: float = 5.0
-const DISPLAY_POWER: float = 0.7
+## Distanze sullo schermo: le orbite vere vanno da 0,01 a 100 UA, quindi si usa una scala logaritmica.
+## Ogni raddoppio della distanza dalla stella sposta l'orbita di ORBIT_STEP unità.
+const ORBIT_STEP: float = 4.2
+## Le lune girano attorno al loro pianeta a questa distanza (in raggi del pianeta) più MOON_STEP per ogni luna.
+const MOON_FIRST: float = 2.9
+const MOON_STEP: float = 1.0
 const REFRESH_INTERVAL: float = 0.1
 const ORBIT_SEGMENTS: int = 96
 const SYSTEM_VIEW_DISTANCE: float = 15.0
@@ -35,6 +38,11 @@ var _orbit_meshes: Array[MeshInstance3D] = []
 var _refresh_timer: float = 0.0
 var _selected: int = -1
 var _visual_years: float = 0.0
+## Scala delle orbite del sistema che si sta guardando.
+var _inner_au: float = 1.0
+var _orbit_base: float = 2.0
+## Per ogni corpo: il numero d'ordine tra le lune del suo pianeta (0 per i pianeti).
+var _moon_rank := PackedInt32Array()
 
 @onready var _rig: CameraRig = $CameraRig
 @onready var _star: StarView = $Star
@@ -96,8 +104,20 @@ func _on_system_entered(_system: int) -> void:
 
 	var sim: SolarSystemSim = Cosmos.sim
 	_star.configure(sim.data.star)
+	_inner_au = 1000.0
+	for p: PlanetState in sim.planets:
+		_inner_au = minf(_inner_au, p.data.semi_major_axis_au * (1.0 - p.data.eccentricity) * 0.7)
+	_orbit_base = StarView.BASE_RADIUS * sim.data.star.display_size + 1.0 - ORBIT_STEP * 0.6
+	_moon_rank.resize(sim.planets.size())
+	var moons_of: Dictionary[int, int] = {}
 	var names := PackedStringArray()
+	var parents := PackedInt32Array()
 	for i: int in sim.planets.size():
+		var parent: int = sim.planets[i].data.parent
+		parents.append(parent)
+		_moon_rank[i] = moons_of.get(parent, 0) if parent >= 0 else 0
+		if parent >= 0:
+			moons_of[parent] = _moon_rank[i] + 1
 		var view := PlanetView.new()
 		view.name = "Planet_%d" % i
 		_planets_root.add_child(view)
@@ -136,7 +156,7 @@ func _on_system_entered(_system: int) -> void:
 		_sfx.play(&"plate_break")
 		_hud.toast("Eruzione su %s: lava, gas e acqua in superficie." % sim.planets[planet].data.display_name, 3.0))
 
-	_hud.set_planets(names)
+	_hud.set_planets(names, parents)
 	_focus(-1)
 	_update_positions()
 	_refresh()
@@ -194,9 +214,30 @@ func _update_positions() -> void:
 	var visual_years: float = _visual_years
 	for i: int in _planet_views.size():
 		var p: PlanetState = sim.planets[i]
+		if p.data.parent >= 0:
+			continue
+		# Il moto sullo schermo segue la terza legge di Keplero in proporzione, rallentato per le orbite più strette.
 		var period: float = OrbitMath.period_years(p.semi_major_axis_au, sim.data.star.mass_solar)
-		var anomaly: float = OrbitMath.mean_anomaly(visual_years, period, p.data.phase_at_epoch)
+		var shown_period: float = clampf(pow(maxf(period, 0.0001), 0.6), 0.6, 40.0)
+		var anomaly: float = OrbitMath.mean_anomaly(visual_years, shown_period, p.data.phase_at_epoch)
 		_planet_views[i].position = _orbit_basis(p) * _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, anomaly))
+	for i: int in _planet_views.size():
+		var p: PlanetState = sim.planets[i]
+		if p.data.parent < 0 or p.data.parent >= _planet_views.size():
+			continue
+		var parent_view: PlanetView = _planet_views[p.data.parent]
+		var r: float = _moon_distance(i)
+		# Le lune più vicine girano più in fretta (Keplero: periodo ∝ distanza^1,5).
+		var angle: float = p.data.phase_at_epoch + visual_years * 9.0 / pow(r / parent_view.world_radius(), 1.5)
+		var tilt := Basis(Vector3.RIGHT, deg_to_rad(p.data.inclination_deg * 2.0))
+		_planet_views[i].position = parent_view.position + tilt * Vector3(cos(angle) * r, 0.0, sin(angle) * r)
+		_orbit_meshes[i].position = parent_view.position
+
+
+## Distanza sullo schermo di una luna dal centro del suo pianeta.
+func _moon_distance(index: int) -> float:
+	var parent_view: PlanetView = _planet_views[Cosmos.sim.planets[index].data.parent]
+	return parent_view.world_radius() * (MOON_FIRST + MOON_STEP * _moon_rank[index]) + _planet_views[index].world_radius()
 
 
 func _refresh() -> void:
@@ -212,9 +253,15 @@ func _draw_orbit(index: int, p: PlanetState) -> void:
 	var mesh := _orbit_meshes[index].mesh as ImmediateMesh
 	mesh.clear_surfaces()
 	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	var basis: Basis = _orbit_basis(p)
-	for k: int in ORBIT_SEGMENTS + 1:
-		mesh.surface_add_vertex(basis * _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
+	if p.data.parent >= 0:
+		var r: float = _moon_distance(index)
+		var tilt := Basis(Vector3.RIGHT, deg_to_rad(p.data.inclination_deg * 2.0))
+		for k: int in 49:
+			mesh.surface_add_vertex(tilt * Vector3(cos(TAU * k / 48.0) * r, 0.0, sin(TAU * k / 48.0) * r))
+	else:
+		var basis: Basis = _orbit_basis(p)
+		for k: int in ORBIT_SEGMENTS + 1:
+			mesh.surface_add_vertex(basis * _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
 	mesh.surface_end()
 	# Il colore dell'orbita dice lo stato del pianeta anche da lontano.
 	var color := Color(0.4, 0.48, 0.62)
@@ -237,11 +284,11 @@ func _orbit_basis(p: PlanetState) -> Basis:
 
 
 ## Posizione sullo schermo di un punto del piano orbitale (UA), con le distanze compresse.
-static func _to_display(au: Vector2) -> Vector3:
+func _to_display(au: Vector2) -> Vector3:
 	var r: float = au.length()
-	if r < 0.0001:
+	if r < 0.000001:
 		return Vector3.ZERO
-	var d: float = DISPLAY_SCALE * pow(r, DISPLAY_POWER)
+	var d: float = _orbit_base + ORBIT_STEP * log(1.0 + r / _inner_au) / log(2.0)
 	return Vector3(au.x / r * d, 0.0, au.y / r * d)
 
 
@@ -256,14 +303,14 @@ func _focus(planet: int) -> void:
 		for p: PlanetState in Cosmos.sim.planets:
 			widest = maxf(widest, _to_display(Vector2(OrbitMath.apoapsis_au(p.semi_major_axis_au, p.eccentricity), 0.0)).length())
 		_rig.min_distance = SYSTEM_MIN_DISTANCE
-		_rig.max_distance = 60.0
+		_rig.max_distance = 140.0
 		_rig.surface_radius = 0.0
-		_rig.focus_on(_star, clampf(widest * 1.9, SYSTEM_VIEW_DISTANCE, 60.0))
+		_rig.focus_on(_star, clampf(widest * 1.9, SYSTEM_VIEW_DISTANCE, 130.0))
 	else:
 		var radius: float = _planet_views[planet].world_radius()
 		_rig.min_distance = radius * SURFACE_VIEW_RADII
 		_rig.surface_radius = radius
-		_rig.focus_on(_planet_views[planet], PLANET_VIEW_DISTANCE, PLANET_LIFT)
+		_rig.focus_on(_planet_views[planet], maxf(PLANET_VIEW_DISTANCE, radius * 4.2), PLANET_LIFT)
 
 
 ## Scende a guardare la superficie dall'alto, o risale alla vista del pianeta intero.
@@ -272,10 +319,14 @@ func _on_surface_requested() -> void:
 		return
 	var low: float = _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII
 	if _rig.wanted_distance() < low * 1.4:
-		_rig.focus_on(_planet_views[_selected], PLANET_VIEW_DISTANCE, PLANET_LIFT)
+		_rig.focus_on(_planet_views[_selected], maxf(PLANET_VIEW_DISTANCE, low / SURFACE_VIEW_RADII * 4.2), PLANET_LIFT)
 	else:
-		# Scendendo, la camera va sopra la regione con più vita (se c'è).
-		_rig.look_from(_planet_views[_selected].life_direction())
+		# Scendendo, la camera va sopra la regione con più vita; se non c'è vita, sul lato illuminato dalla stella.
+		var from: Vector3 = _planet_views[_selected].life_direction()
+		if from.length() < 0.5:
+			var away: Vector3 = _planet_views[_selected].global_position
+			from = (-away.normalized() + Vector3.UP * 0.35).normalized() if away.length() > 0.01 else Vector3.UP
+		_rig.look_from(from)
 		_rig.focus_on(_planet_views[_selected], low, PLANET_LIFT * 0.4)
 
 
@@ -299,8 +350,11 @@ func _on_nudge_requested(direction: float) -> void:
 	if _selected < 0:
 		return
 	if Cosmos.sim.nudge_orbit(_selected, direction):
+		var moved: PlanetState = Cosmos.sim.planets[_selected]
+		if moved.data.parent >= 0:
+			moved = Cosmos.sim.planets[moved.data.parent]
 		_hud.toast("Orbita di %s %s." % [
-			Cosmos.sim.planets[_selected].data.display_name,
+			moved.data.display_name,
 			"allontanata" if direction > 0.0 else "avvicinata"], 2.0)
 
 

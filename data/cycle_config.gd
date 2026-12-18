@@ -12,5 +12,9 @@ extends Resource
 ## Luminosità della stella a inizio e fine era stabile, come frazione di quella nominale.
 @export var luminosity_start: float = 0.78
 @export var luminosity_end: float = 1.22
+## Durata vera della sequenza principale della stella, in anni del gioco (0 = usa luminosity_start/end sul ciclo).
+@export var star_life_years: float = 0.0
+## Raggio (UA) a cui si gonfia la stella morente: i pianeti più vicini vengono inghiottiti. 0 = non si gonfia.
+@export var giant_radius_au: float = 0.0
 ## Moltiplicatore di luminosità al culmine del collasso.
 @export var collapse_luminosity_boost: float = 30.0

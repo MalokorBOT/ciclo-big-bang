@@ -34,8 +34,10 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator) -> void:
 			planet.colonies[i] = null
 			continue
 		var g: Genome = colony.genome
-		var temp: float = planet.temperature_k[i]
-		sensors[Genome.Sensor.HEAT] = clampf((temp - 288.0) / 50.0, -1.0, 1.0)
+		# La temperatura che conta è quella del posto in cui questa vita sta davvero (oceano nascosto, lava, strato tiepido).
+		var home: int = LifeChemistry.medium_of(g)
+		var temp: float = LifeChemistry.habitat_temperature(planet, i, home)
+		sensors[Genome.Sensor.HEAT] = clampf((temp - LifeChemistry.MEDIUM_TEMP[home]) / 50.0, -1.0, 1.0)
 		sensors[Genome.Sensor.LIGHT] = clampf(planet.mean_flux, 0.0, 2.0) - 1.0
 		sensors[Genome.Sensor.PLATE] = planet.integrity[i] * 2.0 - 1.0
 		sensors[Genome.Sensor.NEIGHBORS] = _neighbor_density(planet, i) * 2.0 - 1.0

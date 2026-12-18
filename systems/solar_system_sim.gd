@@ -17,8 +17,12 @@ signal cycle_ended(summary: Dictionary)
 enum Phase { FORMATION, STABLE, COLLAPSE, ENDED }
 
 const PHASE_NAMES: Array[String] = ["Formazione", "Era stabile", "Collasso", "Fine del ciclo"]
-## Spostamento dell'orbita per ogni intervento del giocatore (UA).
-const NUDGE_AU: float = 0.03
+## Spostamento dell'orbita per ogni intervento del giocatore: frazione della distanza di partenza.
+const NUDGE_FRACTION: float = 0.03
+## L'idoneità alla vita di ogni corpo si ricalcola ogni tanti passi (un passo = un milione di anni).
+const ABIOGENESIS_EVERY: int = 5
+## Raggio del Sole in UA.
+const SUN_RADIUS_AU: float = 0.00465
 const GARDENER_ENERGY_MAX: float = 3.0
 ## Passi per ricaricare un intervento (300 passi = 30.000 anni = 30 s a x1).
 const GARDENER_RECHARGE_STEPS: float = 300.0
@@ -32,6 +36,8 @@ var steps_done: int = 0
 ## Luminosità attuale della stella (solari) e raggio relativo a quello nominale.
 var luminosity: float = 1.0
 var star_radius_factor: float = 1.0
+## Raggio vero della stella adesso (UA): quando si gonfia inghiotte i pianeti più vicini.
+var star_radius_au: float = 0.005
 var gardener_energy: float = GARDENER_ENERGY_MAX
 ## Falso mentre si recupera il passato di un sistema appena raggiunto: lì la vita la decide la galassia.
 var natural_abiogenesis: bool = true
@@ -69,7 +75,12 @@ func _init(p_data: SystemData, universe_seed: int, p_cycle_index: int, memory: R
 		planets.append(PlanetState.new(pd))
 	_update_star()
 	for p: PlanetState in planets:
-		ClimateSystem.update(p, 0.0, luminosity, 1.0)
+		ClimateSystem.update(p, 0.0, luminosity, 1.0, parent_of(p), data.star.mass_solar)
+
+
+## Il pianeta attorno a cui gira una luna, o null.
+func parent_of(p: PlanetState) -> PlanetState:
+	return planets[p.data.parent] if p.data.parent >= 0 and p.data.parent < planets.size() else null
 
 
 func time_years() -> float:
@@ -111,18 +122,18 @@ func step() -> void:
 	for pi: int in planets.size():
 		var p: PlanetState = planets[pi]
 		p.shield_steps = maxi(0, p.shield_steps - 1)
-		ClimateSystem.update(p, time_years(), luminosity, formation_left)
-		var peri: float = OrbitMath.periapsis_au(p.semi_major_axis_au, p.eccentricity)
+		ClimateSystem.update(p, time_years(), luminosity, formation_left, parent_of(p), data.star.mass_solar)
 		p.radiation = clampf(data.star.radiation / (p.semi_major_axis_au * p.semi_major_axis_au), 0.0, 1.0)
-		p.tide = clampf(PlateStressSystem.tidal_stress(data.star.mass_solar, peri) / PlateStressSystem.STRENGTH, 0.0, 1.0)
-		for plate: int in PlateStressSystem.update(p, data.star.mass_solar, forming):
+		# Energia di marea per la vita: 1 con il calore di Io (2 W/m²).
+		p.tide = clampf(sqrt(p.tidal_flux / 2.0), 0.0, 1.0)
+		for plate: int in PlateStressSystem.update(p, data.star.mass_solar, forming, star_radius_au):
 			plates_lost += 1
 			plate_detached.emit(pi, plate)
 		for plate: int in SurfaceSystem.update(p, _rng_surface, 1.0 - 0.7 * u):
 			if not forming:
 				erupted.emit(pi, plate)
 		if not forming:
-			var born: int = AbiogenesisSystem.update(p, _rng_life, natural_abiogenesis)
+			var born: int = AbiogenesisSystem.update(p, _rng_life, natural_abiogenesis, (steps_done + pi) % ABIOGENESIS_EVERY == 0 or steps_done < 3)
 			if born >= 0:
 				if first_life_step < 0:
 					first_life_step = steps_done
@@ -165,9 +176,12 @@ func step() -> void:
 func nudge_orbit(planet: int, direction: float) -> bool:
 	if _ended or gardener_energy < 1.0 or planet < 0 or planet >= planets.size():
 		return false
+	# Spostare una luna vuol dire spostare il suo pianeta (e tutte le sue lune con lui).
+	if planets[planet].data.parent >= 0:
+		planet = planets[planet].data.parent
 	var p: PlanetState = planets[planet]
-	var wanted: float = clampf(p.axis_offset_au + signf(direction) * NUDGE_AU,
-		-ClimateSystem.MAX_AXIS_OFFSET_AU, ClimateSystem.MAX_AXIS_OFFSET_AU)
+	var limit: float = ClimateSystem.max_offset_au(p.data)
+	var wanted: float = clampf(p.axis_offset_au + signf(direction) * NUDGE_FRACTION * p.data.semi_major_axis_au, -limit, limit)
 	if is_equal_approx(wanted, p.axis_offset_au):
 		return false
 	p.axis_offset_au = wanted
@@ -293,6 +307,10 @@ func _update_star() -> void:
 	var cfg: CycleConfig = data.cycle
 	var u: float = progress()
 	var base: float = data.star.luminosity_solar * lerpf(cfg.luminosity_start, cfg.luminosity_end, u)
+	if cfg.star_life_years > 0.0:
+		# Stella vera: la luce cresce piano lungo tutta la sua vita, che può essere molto più lunga del ciclo.
+		base = data.star.luminosity_solar * (1.0 if data.star.remnant else Astro.brightening(time_years() / cfg.star_life_years))
+	var own_radius: float = SUN_RADIUS_AU * data.star.radius_solar
 	var collapse_start: float = 1.0 - cfg.collapse_fraction
 	if u > collapse_start:
 		var v: float = (u - collapse_start) / maxf(cfg.collapse_fraction, 0.0001)
@@ -304,9 +322,11 @@ func _update_star() -> void:
 					score += SCORE_SURVIVOR_BONUS
 		luminosity = base * (1.0 + (cfg.collapse_luminosity_boost - 1.0) * v * v)
 		star_radius_factor = 1.0 if data.star.remnant else 1.0 + 5.0 * v
+		star_radius_au = lerpf(own_radius, maxf(cfg.giant_radius_au, own_radius), v * v)
 	else:
 		luminosity = base
 		star_radius_factor = 1.0
+		star_radius_au = own_radius
 
 
 var _collapse_marked: bool = false

@@ -38,6 +38,9 @@ var _raider_bar: ProgressBar
 var _toast: Label
 var _toast_time: float = 0.0
 var _focus_row: HBoxContainer
+var _moon_row: HBoxContainer
+var _names := PackedStringArray()
+var _parents := PackedInt32Array()
 var _planet_panel: PanelContainer
 var _planet_title: Label
 var _planet_climate: Label
@@ -129,8 +132,15 @@ func _build_bottom() -> void:
 	_focus_row = HBoxContainer.new()
 	_focus_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_focus_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_focus_row.add_theme_constant_override("separation", 8)
+	_focus_row.add_theme_constant_override("separation", 6)
 	box.add_child(_focus_row)
+
+	_moon_row = HBoxContainer.new()
+	_moon_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_moon_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_moon_row.add_theme_constant_override("separation", 8)
+	_moon_row.visible = false
+	box.add_child(_moon_row)
 
 	_planet_panel = PanelContainer.new()
 	_planet_panel.custom_minimum_size = Vector2(PANEL_WIDTH, 0)
@@ -144,6 +154,7 @@ func _build_bottom() -> void:
 	col.add_theme_constant_override("separation", 4)
 	pad.add_child(col)
 	_planet_title = _label(col, 20)
+	_planet_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_planet_climate = _label(col, 16)
 	_air_label = _label(col, 16)
 	_surface_label = _label(col, 16)
@@ -243,17 +254,44 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 # ---------------- Aggiornamento ----------------
 
 ## Ricrea i pulsanti di inquadratura per i pianeti del ciclo corrente.
-func set_planets(names: PackedStringArray) -> void:
+func set_planets(names: PackedStringArray, parents: PackedInt32Array = PackedInt32Array()) -> void:
+	_names = names
+	_parents = parents
+	if _parents.size() != names.size():
+		_parents.resize(names.size())
+		_parents.fill(-1)
 	for child: Node in _focus_row.get_children():
 		child.queue_free()
 	_map_button = _button(_focus_row, "Galassia", func() -> void: set_map_open(true))
 	_button(_focus_row, "Sistema", func() -> void: focus_requested.emit(-1))
-	# Con tanti pianeti i pulsanti mostrano solo il numero romano (l'ultima parola del nome).
+	# Con tanti pianeti i pulsanti mostrano solo il numero romano (l'ultima parola del nome). Le lune hanno una riga loro.
 	for i: int in names.size():
+		if _parents[i] >= 0:
+			continue
 		var short: String = names[i].get_slice(" ", names[i].get_slice_count(" ") - 1) if names.size() > 2 else names[i]
 		var b: Button = _button(_focus_row, short, focus_requested.emit.bind(i))
-		b.custom_minimum_size.x = 44.0
+		b.custom_minimum_size.x = 38.0
 	_button(_focus_row, " ? ", open_intro)
+	_build_moon_row()
+
+
+## Riga delle lune del pianeta scelto (o del pianeta attorno a cui gira la luna scelta).
+func _build_moon_row() -> void:
+	for child: Node in _moon_row.get_children():
+		child.queue_free()
+	var root: int = selected_planet
+	if root >= 0 and root < _parents.size() and _parents[root] >= 0:
+		root = _parents[root]
+	var count: int = 0
+	if root >= 0 and root < _names.size():
+		for i: int in _names.size():
+			if _parents[i] != root:
+				continue
+			if count == 0:
+				_button(_moon_row, _names[root].get_slice(" ", _names[root].get_slice_count(" ") - 1), focus_requested.emit.bind(root))
+			count += 1
+			_button(_moon_row, "Luna %s" % _names[i].right(1), focus_requested.emit.bind(i))
+	_moon_row.visible = count > 0 and not _map.visible
 
 
 ## Apre o chiude la mappa galattica (al posto del pannello del pianeta).
@@ -280,6 +318,7 @@ func set_surface_view(low: bool) -> void:
 
 func select(planet: int) -> void:
 	selected_planet = planet
+	_build_moon_row()
 	_planet_panel.visible = planet >= 0 and not _map.visible
 
 
@@ -318,21 +357,39 @@ func refresh() -> void:
 	if selected_planet < 0 or selected_planet >= sim.planets.size():
 		return
 	var p: PlanetState = sim.planets[selected_planet]
-	_planet_title.text = "%s · %s · %.2f UA · ecc. %.2f" % [
-		p.data.display_name, SurfaceSystem.world_type(p), p.semi_major_axis_au, p.eccentricity]
+	var d: PlanetData = p.data
+	if d.parent >= 0 and d.parent < sim.planets.size():
+		_planet_title.text = "%s · %s · luna di %s, a %s km" % [
+			d.display_name, SurfaceSystem.world_type(p), sim.planets[d.parent].data.display_name, _thousands(roundi(d.moon_distance_km))]
+	else:
+		_planet_title.text = "%s · %s · %s UA · ecc. %.2f%s" % [
+			d.display_name, SurfaceSystem.world_type(p), _au_text(p.semi_major_axis_au), p.eccentricity, " · anelli" if d.rings else ""]
+	var body: String = ("Massa %s Terre · raggio %s · gravità %s g" % [_short(d.mass_earth), _short(d.radius_earth), _short(Astro.gravity(d.mass_earth, d.radius_earth))])
+	if d.is_giant():
+		_surface_label.text = "Nessuna superficie solida: nubi di %s, tempeste e fulmini." % _gas_text(d)
+		_planet_climate.text = "%s\nTemperatura alle nubi %d K (%d °C)" % [body, roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15)]
+		_air_label.text = "Più giù la pressione sale e fa più caldo: c'è uno strato tiepido."
 	var parts: PackedStringArray = []
-	if p.water < 0.03:
+	if d.is_giant():
+		pass
+	elif p.water < 0.03:
 		parts.append("Acqua: quasi nessuna")
 	else:
 		parts.append("Acqua: mari %d%% · ghiacci %d%%" % [roundi(p.ocean * 100.0), roundi(p.ice_cover * 100.0)])
 		parts.append("piogge %s" % _rain_name(p.rain))
 	var lava: int = roundi(p.lava_cover() * 100.0)
-	parts.append("lava %d%%" % lava if lava > 0 else "niente lava")
-	_surface_label.text = " · ".join(parts)
-	_planet_climate.text = "Temperatura media %d K (%d °C) · regioni integre %d/20" % [
-		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
-	_air_label.text = "Atmosfera: %s (%d%%) · effetto serra +%d K" % [
-		_air_name(p.atmosphere), roundi(p.atmosphere * 100.0), roundi(p.greenhouse_now_k())]
+	if not d.is_giant():
+		parts.append("lava %d%%" % lava if lava > 0 else "niente lava")
+		if p.subsurface > 0.3:
+			parts.append("oceano sotto il ghiaccio")
+		if p.tidal_flux > 0.05:
+			parts.append("scaldato dalle maree")
+		_surface_label.text = " · ".join(parts)
+		_planet_climate.text = "%s\nTemperatura media %d K (%d °C) · regioni integre %d/20" % [
+			body, roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
+		var gases: String = _gas_text(d)
+		_air_label.text = "Atmosfera: %s%s · effetto serra +%d K" % [
+			_air_name(p.atmosphere), " di %s" % gases if gases != "" and p.atmosphere >= 0.006 else "", roundi(p.greenhouse_now_k())]
 	_hint_label.text = _climate_hint(sim, selected_planet)
 	var open: bool = p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD
 	_window_label.text = "Finestra di vita: %s" % ("APERTA" if open else "chiusa")
@@ -355,6 +412,40 @@ func refresh() -> void:
 	_purify_button.disabled = (charges < 1 or (not dirty and not p.life_alive)
 		or (not dirty and p.shield_steps > SolarSystemSim.SHIELD_STEPS / 2))
 	_purify_button.modulate = Color("e0b0ff") if dirty else Color.WHITE
+
+
+## I gas principali dell'atmosfera, a parole.
+func _gas_text(d: PlanetData) -> String:
+	var total: float = 0.0
+	for g: float in d.gases:
+		total += g
+	if total <= 0.0:
+		return ""
+	var order: Array[int] = [0, 1, 2, 3, 4]
+	order.sort_custom(func(a: int, b: int) -> bool: return d.gases[a] > d.gases[b])
+	var names: PackedStringArray = []
+	for i: int in order:
+		if d.gases[i] / total > 0.08 and names.size() < 2:
+			names.append(Astro.GAS_NAMES[i])
+	return " e ".join(names)
+
+
+func _short(value: float) -> String:
+	return (("%.2f" if value < 10.0 else "%.0f") % value).replace(".", ",")
+
+
+func _au_text(au: float) -> String:
+	return (("%.3f" if au < 0.1 else "%.2f") % au).replace(".", ",")
+
+
+func _thousands(value: int) -> String:
+	var text: String = str(value)
+	var out: String = ""
+	for i: int in text.length():
+		if i > 0 and (text.length() - i) % 3 == 0:
+			out += "."
+		out += text[i]
+	return out
 
 
 func _rain_name(rain: float) -> String:
@@ -400,8 +491,16 @@ func _origin_text(p: PlanetState) -> String:
 ## Una riga che dice al giocatore cosa serve al pianeta adesso.
 func _climate_hint(sim: SolarSystemSim, planet: int) -> String:
 	var p: PlanetState = sim.planets[planet]
+	if p.data.is_giant():
+		if p.life_alive:
+			return "La vita galleggia tra le nubi, nello strato tiepido."
+		if p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD:
+			return "Tra le nubi la vita può nascere: ora è questione di caso."
+		return "Niente suolo e niente mari: qui può nascere solo vita che galleggia nell'aria."
 	if p.attached_plates() == 0:
 		return "Pianeta distrutto."
+	if p.subsurface > 0.3 and not p.life_alive and p.mean_temperature_k < 250.0:
+		return "Gelo in superficie, ma sotto il ghiaccio c'è un oceano liquido: lì la vita può nascere."
 	if sim.max_corruption(planet) >= 0.25:
 		return "Il Razziatore lo sta corrodendo: Proteggi."
 	if p.lava_cover() > 0.4:

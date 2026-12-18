@@ -10,6 +10,7 @@ extends RefCounted
 signal life_born(system: int, species: int)
 signal life_extinct(system: int, species: int)
 signal star_collapsed(system: int)
+signal star_reborn(system: int)
 signal colonized(system: int, species: int, from_system: int)
 ## kind: Approach scelto o risultante. a e b sono id di specie.
 signal contact_made(a: int, b: int, relation: float)
@@ -158,14 +159,25 @@ func _generate() -> void:
 		s.display_name = _make_name()
 		s.position = birth.system_position[i]
 		s.matter = birth.system_matter[i]
-		s.star_kind = birth.star_kind(i, _rng)
-		var info: Dictionary = StarCatalog.INFO[s.star_kind]
-		s.star_mass = _rng.randf_range(info["mass"][0], info["mass"][1])
-		s.orbit_fit = _rng.randf_range(0.55, 1.0)
+		# La massa raccolta dal collasso decide la stella: poca materia una nana, tanta una gigante.
+		var relative: float = birth.system_mass[i] / birth.mean_mass
+		# Sotto la media la massa scende piano (tante nane, ma non tutte minuscole); sopra sale in fretta (poche giganti).
+		var mass: float = clampf(0.85 * pow(relative, 2.2 if relative > 1.0 else 0.75) * _rng.randf_range(0.8, 1.25), 0.1, 45.0)
 		s.window_period = _rng.randf_range(1400.0, 3600.0)
 		s.window_phase = _rng.randf_range(0.0, TAU)
-		# Ogni tipo ha la sua durata: le giganti muoiono presto, le nane rosse quasi mai, i resti non collassano più.
-		s.collapse_step = int(total_steps * _rng.randf_range(info["life"][0], info["life"][1]))
+		if mass >= Astro.SUPERNOVA_MASS:
+			# Le stelle più grosse vivono pochi milioni di anni: sono già esplose. Resta una stella di neutroni o un buco nero.
+			s.star_kind = StarCatalog.remnant_kind(mass)
+			s.star_mass = Astro.remnant_mass(mass)
+			s.collapse_step = total_steps * 2
+		else:
+			s.star_kind = StarCatalog.kind_of_mass(mass)
+			s.star_mass = mass
+			# Vita vera della stella, più circa un decimo da gigante rossa. Sotto 0,9 masse solari dura più dell'universo.
+			var life_steps: float = Astro.lifetime_years(mass) * 1.1 / SimClock.REAL_YEARS_PER_YEAR / SimClock.STEP_YEARS
+			s.collapse_step = int(life_steps) if life_steps < total_steps else total_steps * 2
+		# Quanto il sistema offre alla vita lo dicono i suoi pianeti.
+		s.orbit_fit = clampf(0.3 + 0.7 * SystemFormation.habitability(build_system_data_for(s)), 0.3, 1.0)
 		systems.append(s)
 	for a: int in systems.size():
 		for b: int in range(a + 1, systems.size()):
@@ -181,108 +193,30 @@ func _make_name() -> String:
 
 
 ## Dati completi di un sistema per la simulazione di dettaglio. Stesso seme = stessi pianeti.
-## Ogni sistema ha da 1 a 5 pianeti, diversi per distanza, forma dell'orbita, taglia, acqua e vulcani.
+## Stella dalla massa, pianeti e lune dalle leggi fisiche (vedi SystemFormation).
 func build_system_data(index: int) -> SystemData:
-	var s: StarSystemState = systems[index]
+	return build_system_data_for(systems[index])
+
+
+func build_system_data_for(s: StarSystemState) -> SystemData:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s.seed_value
-	var star := StarData.new()
-	star.display_name = s.display_name
-	star.mass_solar = s.star_mass
-	var info: Dictionary = StarCatalog.INFO[s.star_kind]
-	star.kind = s.star_kind
-	star.luminosity_solar = StarCatalog.luminosity(s.star_kind, s.star_mass)
-	star.temperature_k = info["temp"]
-	star.radius_solar = info["size"]
-	star.display_size = info["size"]
-	star.color = info["color"]
-	star.radiation = info["radiation"]
-	star.remnant = info["remnant"]
 	var data := SystemData.new()
-	data.star = star
-	# Da 1 a 5 pianeti. Le distanze partono vicino alla stella e crescono di un fattore casuale;
-	# poi tutto il sistema viene spostato perché il pianeta più vicino alla fascia abitabile
-	# ci cada dentro (orbit_fit alto) o un po' fuori (orbit_fit basso).
-	var scale: float = StarCatalog.orbit_scale(star.luminosity_solar)
-	var roll: float = rng.randf()
-	var count: int = 1
-	for limit: float in [0.1, 0.35, 0.68, 0.9]:
-		if roll > limit:
-			count += 1
-	var axes := PackedFloat32Array()
-	var axis: float = rng.randf_range(0.32, 0.6)
-	for i: int in count:
-		axes.append(axis)
-		axis *= rng.randf_range(1.4, 1.75)
-	var habitable: float = 0.9
-	var nearest: int = 0
-	for i: int in count:
-		if absf(log(axes[i] / habitable)) < absf(log(axes[nearest] / habitable)):
-			nearest = i
-	var miss: float = (1.0 - s.orbit_fit) * 0.22
-	var shift: float = habitable * (1.0 + rng.randf_range(-miss, miss)) / axes[nearest]
-	var planets: Array[PlanetData] = []
-	for i: int in count:
-		var p := PlanetData.new()
-		var a: float = axes[i] * shift
-		# zone: -1 molto dentro la fascia abitabile, 0 dentro, +1 molto fuori.
-		var zone: float = clampf(log(a / habitable) / log(2.5), -1.0, 1.0)
-		p.display_name = _planet_name(s.display_name, i + 1)
-		p.semi_major_axis_au = a * scale
-		p.eccentricity = rng.randf_range(0.01, 0.07) if i == nearest else rng.randf_range(0.02, 0.26)
-		p.phase_at_epoch = rng.randf_range(0.0, TAU)
-		p.mass_earth = rng.randf_range(0.3, 2.2)
-		p.radius_earth = clampf(pow(p.mass_earth, 0.3) * rng.randf_range(0.9, 1.1), 0.6, 1.45)
-		p.obliquity_deg = rng.randf_range(3.0, 32.0)
-		p.eccentricity_amplitude = rng.randf_range(0.02, 0.05) if i == nearest else rng.randf_range(0.04, 0.12)
-		p.eccentricity_period_years = rng.randf_range(55000.0, 120000.0)
-		p.obliquity_amplitude_deg = rng.randf_range(2.0, 8.0)
-		p.obliquity_period_years = rng.randf_range(28000.0, 48000.0)
-		p.periapsis_deg = rng.randf_range(0.0, 360.0)
-		p.precession_period_years = rng.randf_range(140000.0, 420000.0) * (1.0 if rng.randf() < 0.5 else -1.0)
-		p.inclination_deg = rng.randf_range(-7.0, 7.0)
-		p.hydrocarbons = clampf(rng.randf_range(-0.2, 1.0), 0.0, 1.0)
-		p.minerals = clampf(rng.randf_range(-0.1, 1.0), 0.0, 1.0)
-		p.volcanism = clampf(0.15 + 0.3 * p.mass_earth + rng.randf_range(-0.1, 0.25), 0.05, 1.0)
-		if zone < -0.25:
-			# Interno: roccia calda e chiara, poca acqua.
-			p.base_color = Color.from_hsv(rng.randf_range(0.02, 0.11), rng.randf_range(0.35, 0.6), rng.randf_range(0.5, 0.72))
-			p.albedo = rng.randf_range(0.35, 0.55)
-			p.greenhouse_k = rng.randf_range(8.0, 20.0)
-			p.water_start = rng.randf_range(0.02, 0.25)
-			p.atmosphere_start = rng.randf_range(0.15, 0.6)
-		elif zone < 0.3:
-			# Fascia abitabile: mondi misti, spesso con mari.
-			p.base_color = Color.from_hsv(rng.randf_range(0.06, 0.16), rng.randf_range(0.25, 0.5), rng.randf_range(0.45, 0.65))
-			p.albedo = rng.randf_range(0.26, 0.4)
-			p.greenhouse_k = rng.randf_range(22.0, 34.0)
-			p.water_start = rng.randf_range(0.3, 0.8)
-			p.atmosphere_start = rng.randf_range(0.4, 0.65)
-		else:
-			# Esterno: freddo, molta acqua che resta ghiaccio.
-			p.base_color = Color.from_hsv(rng.randf_range(0.5, 0.66), rng.randf_range(0.15, 0.4), rng.randf_range(0.45, 0.7))
-			p.albedo = rng.randf_range(0.3, 0.55)
-			p.greenhouse_k = rng.randf_range(25.0, 45.0)
-			p.water_start = rng.randf_range(0.4, 0.95)
-			p.atmosphere_start = rng.randf_range(0.2, 0.7)
-		# La materia raccolta dal Big Bang decide di cosa sono fatti i pianeti di questo sistema.
-		p.atmosphere_start = clampf(p.atmosphere_start * lerpf(0.6, 1.4, (s.matter[BigBangSim.Element.GAS] - 0.25) / 2.25 * 2.0), 0.0, 1.0)
-		p.water_start = clampf(p.water_start * s.matter[BigBangSim.Element.ICE], 0.0, 1.0)
-		p.hydrocarbons = clampf(p.hydrocarbons * s.matter[BigBangSim.Element.CARBON], 0.0, 1.0)
-		p.minerals = clampf(p.minerals * s.matter[BigBangSim.Element.SILICON], 0.0, 1.0)
-		p.volcanism = clampf(p.volcanism * lerpf(0.7, 1.3, clampf(s.matter[BigBangSim.Element.METAL] - 0.5, 0.0, 1.0)), 0.05, 1.0)
-		planets.append(p)
-	data.planets = planets
+	data.star = StarCatalog.make_star(s.star_kind, s.star_mass, s.display_name)
+	data.planets = SystemFormation.build(data.star, s.matter, rng)
 	var cycle := CycleConfig.new()
+	var dies: bool = s.collapse_step <= total_steps
 	cycle.cycle_years = s.collapse_step * SimClock.STEP_YEARS
-	# Il collasso dura circa quanto nel ciclo breve di M1 (48.000 anni), qualunque sia la vita della stella.
-	cycle.collapse_fraction = clampf(48000.0 / cycle.cycle_years, 0.03, 0.2)
+	cycle.star_life_years = Astro.lifetime_years(s.star_mass) / SimClock.REAL_YEARS_PER_YEAR
 	cycle.formation_fraction = clampf(19200.0 / cycle.cycle_years, 0.01, 0.1)
-	cycle.collapse_luminosity_boost = 1.0 if star.remnant else 30.0
-	if star.remnant:
-		# Un resto stellare non cambia più: luce costante.
-		cycle.luminosity_start = 1.0
-		cycle.luminosity_end = 1.0
+	if dies:
+		# Fine della vita: gigante rossa per circa un decimo della vita, fino a 2000 volte più luminosa e larga quasi 1 UA.
+		cycle.collapse_fraction = 0.1
+		cycle.collapse_luminosity_boost = 2000.0
+		cycle.giant_radius_au = 0.9 * pow(s.star_mass, 0.5)
+	else:
+		cycle.collapse_fraction = 0.01
+		cycle.collapse_luminosity_boost = 1.0
 	data.cycle = cycle
 	return data
 
@@ -317,6 +251,9 @@ func step() -> void:
 		cycle_ended.emit(summary())
 
 
+## Dopo la morte la stella resta avvolta nella nebulosa per questo numero di passi (30 milioni di anni).
+const REMNANT_DELAY_STEPS: int = 30
+
 func _collapse_stars() -> void:
 	for s: StarSystemState in systems:
 		if not s.collapsed and steps_done >= s.collapse_step:
@@ -326,6 +263,17 @@ func _collapse_stars() -> void:
 			s.population = 0.0
 			s.tech = 0.0
 			star_collapsed.emit(s.index)
+		elif s.collapsed and s.index != focus and not StarCatalog.is_remnant(s.star_kind) and steps_done >= s.collapse_step + REMNANT_DELAY_STEPS:
+			# Passata la nebulosa, resta una nana bianca con i pochi mondi sopravvissuti: il sistema torna visitabile.
+			s.star_kind = StarCatalog.remnant_kind(s.star_mass)
+			s.star_mass = Astro.remnant_mass(s.star_mass)
+			s.seed_value += 7919
+			s.collapse_step = total_steps * 2
+			s.collapsed = false
+			s.visited = false
+			s.axis_offsets = PackedFloat32Array()
+			s.orbit_fit = clampf(0.3 + 0.7 * SystemFormation.habitability(build_system_data_for(s)), 0.3, 1.0)
+			star_reborn.emit(s.index)
 
 
 func _spark_life() -> void:

@@ -9,7 +9,9 @@ Prima di scrivere codice si apre `gamedev:router`, poi la skill indicata (es. `g
 `godot-gdscript-headless-testing`, `godot-shaders`, `godot-3d-essentials`, `godot-resources`, `godot-export`),
 e si dice in una riga quali skill si stanno usando.
 
-Tempo: 1 secondo reale = 1000 anni simulati (`SimClock.BASE_YEARS_PER_SECOND`). Unità: anni.
+Tempo: 1 secondo reale = 1000 anni di gioco (`SimClock.BASE_YEARS_PER_SECOND`) = 10 milioni di anni veri
+(`SimClock.REAL_YEARS_PER_YEAR = 10000`): un ciclo dura 9,6 miliardi di anni veri e a schermo si mostrano gli anni veri
+(`SimClock.format_years`). Un passo della simulazione = 100 anni di gioco = 1 milione di anni veri.
 Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo dall'ora reale, uguale per tutti.
 
 ## Regole
@@ -52,8 +54,19 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   energia (luce, calore, fulmini, radiazioni, maree) e materia (carbonio, silicio, metallo, diamante), scelti a caso
   alla nascita tra ciò che il pianeta offre. `GenomeSystem.update_mind` unisce le colonie connesse in una mente
   collettiva. `tests/chemistry_report.gd -- 3` dice che vita nasce attorno a quali stelle.
-- Big Bang: `systems/big_bang_sim.gd` simula l'esplosione (520 frammenti di gas, ghiaccio, carbonio, silicio, metallo,
-  spinti in modo non uniforme). Dove sono più fitti nascono le stelle: posizione, tipo (dalla massa raccolta) e materia
+- Big Bang: `systems/big_bang_sim.gd` simula la nascita della galassia (520 frammenti). Dove sono più fitti nascono le stelle: posizione, tipo (dalla massa raccolta) e materia
   dei pianeti (`StarSystemState.matter`) vengono da lì. `ui/big_bang/big_bang_view.gd` lo mostra a inizio ciclo.
   `tests/big_bang_shot.gd -- cartella` fa le catture.
+- Fisica vera: `systems/astro.gd` raccoglie le formule (massa-luminosità, durata delle stelle, Sole giovane più debole,
+  raggio dei pianeti dalla massa, fuga dei gas, effetto serra da spessore ottico calibrato su Terra, Marte, Venere e
+  Titano, linea della neve, sfera di Hill, limite di Roche, calore di marea). Ogni numero nuovo passa da lì e ha un
+  controllo in `test_real_physics`. `systems/system_formation.gd` forma i sistemi da quelle leggi: da 2 a 6 pianeti,
+  rocciosi dentro la linea della neve, giganti gassosi e di ghiaccio fuori, Giove caldi, lune (stanno dopo i pianeti
+  nell'elenco, con `PlanetData.parent`), anelli, oceani nascosti scaldati dalle maree. `AtmosphereSystem` ha il
+  termostato del carbonio. I giganti non hanno regioni solide: solo vita nell'aria. A schermo: `shaders/gas_giant.gdshader`,
+  `shaders/planet_ring.gdshader`, orbite in scala logaritmica. `tests/formation_report.gd -- 7`, `tests/system_shot.tscn`.
+- Big Bang con gravità: `BigBangSim` parte da solo gas (idrogeno ed elio), espande lo spazio come t^(2/3) e addensa il
+  gas con la gravità calcolata su griglia (particle-mesh, equazione di Poisson con il fondo uniforme sottratto). Le
+  prime stelle esplodono nei grumi e fabbricano ghiaccio, carbonio, silicio e metallo (`YIELDS`); `MIXING` rimescola.
+  L'idoneità alla vita si ricalcola ogni `SolarSystemSim.ABIOGENESIS_EVERY` passi (era il costo più grosso).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

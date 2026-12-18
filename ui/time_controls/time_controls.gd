@@ -45,20 +45,5 @@ func _refresh() -> void:
 		_speed_buttons[i].set_pressed_no_signal(not universal and is_equal_approx(Sim.clock.speed, SimClock.SPEEDS[i]))
 
 
-## Testo leggibile per una durata in anni: "12.300 anni", "4,56 milioni di anni", "1,38 miliardi di anni".
-static func format_years(years: float) -> String:
-	if years < 1.0e6:
-		return "%s anni" % _thousands(floori(years))
-	if years < 1.0e9:
-		return ("%.2f milioni di anni" % (years / 1.0e6)).replace(".", ",")
-	return ("%.3f miliardi di anni" % (years / 1.0e9)).replace(".", ",")
-
-
-static func _thousands(value: int) -> String:
-	var text: String = str(value)
-	var out: String = ""
-	for i: int in text.length():
-		if i > 0 and (text.length() - i) % 3 == 0:
-			out += "."
-		out += text[i]
-	return out
+static func format_years(game_years: float) -> String:
+	return SimClock.format_years(game_years)

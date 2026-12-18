@@ -9,4 +9,5 @@ formation_fraction = 0.04
 collapse_fraction = 0.1
 luminosity_start = 0.78
 luminosity_end = 1.22
-collapse_luminosity_boost = 30.0
+collapse_luminosity_boost = 2000.0
+giant_radius_au = 0.9

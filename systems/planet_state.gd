@@ -59,6 +59,12 @@ var linked: PackedByteArray = PackedByteArray()
 var mind_links: int = 0
 var collective: bool = false
 var life_alive: bool = false
+## Calore di marea totale adesso (W/m²): dal pianeta attorno a cui gira, più quello della stella.
+var tidal_flux: float = 0.0
+## Oceano sotto il ghiaccio, 0..1.
+var subsurface: float = 0.0
+## Spessore ottico dell'atmosfera di riferimento adesso: lo muove il termostato del carbonio.
+var tau_ref: float = 0.0
 
 
 func _init(p_data: PlanetData) -> void:
@@ -78,6 +84,10 @@ func _init(p_data: PlanetData) -> void:
 	ice.fill(0.0)
 	lava.fill(0.0)
 	water = data.water_start
+	subsurface = data.subsurface_ocean
+	tau_ref = data.greenhouse_tau
+	if data.is_giant():
+		integrity.fill(1.0)
 	integrity.fill(0.3)
 	atmosphere = data.atmosphere_start
 	semi_major_axis_au = data.semi_major_axis_au
@@ -85,9 +95,22 @@ func _init(p_data: PlanetData) -> void:
 	obliquity_rad = deg_to_rad(data.obliquity_deg)
 
 
-## Effetto serra attuale in kelvin, in base allo spessore dell'atmosfera.
+## Spessore ottico attuale dell'atmosfera: cresce con il suo spessore.
+func greenhouse_tau_now() -> float:
+	return tau_ref * atmosphere / 0.5
+
+
+## Quanta luce riflette adesso: i ghiacci la alzano (e raffreddano ancora: è così che un mondo si congela del tutto).
+func albedo_now() -> float:
+	if data.ice_albedo <= data.albedo:
+		return data.albedo
+	return lerpf(data.albedo, data.ice_albedo, smoothstep(0.03, 0.3, ice_cover))
+
+
+## Quanti kelvin aggiunge l'effetto serra alla temperatura media.
 func greenhouse_now_k() -> float:
-	return data.greenhouse_k * AtmosphereSystem.greenhouse_factor(atmosphere)
+	var factor: float = Astro.greenhouse_factor(greenhouse_tau_now())
+	return mean_temperature_k * (1.0 - 1.0 / factor)
 
 
 ## Frazione della superficie coperta di lava, 0..1.
