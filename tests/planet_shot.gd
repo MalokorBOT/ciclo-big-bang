@@ -40,13 +40,32 @@ func _process(_delta: float) -> void:
 		330: _shot("pianeta_1")
 		340: _world.call("_focus", count / 2)
 		540: _shot("pianeta_di_mezzo")
-		550: _world.call("_focus", count - 1)
-		750: _shot("pianeta_esterno")
-		1400: _world.call("_focus", -1)
-		1600: _shot("sistema_piu_tardi")
-		1610: _world.call("_focus", count / 2)
-		1800: _shot("pianeta_di_mezzo_piu_tardi")
-		1810: get_tree().quit()
+		550: _world.call("_on_surface_requested")
+		760: _shot("superficie")
+		770: _world.call("_focus", count - 1)
+		970: _shot("pianeta_esterno")
+		980: _find_life()
+		2400: _shot("pianeta_con_vita")
+		2410: _world.call("_on_surface_requested")
+		2640: _shot("superficie_con_vita")
+		2650: get_tree().quit()
+
+
+## Semina la vita sul pianeta più adatto e lo inquadra, per vedere gli esseri.
+func _find_life() -> void:
+	var best: int = 0
+	for i: int in Cosmos.sim.planets.size():
+		if Cosmos.sim.planets[i].window_strength > Cosmos.sim.planets[best].window_strength:
+			best = i
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var p: PlanetState = Cosmos.sim.planets[best]
+	for plate: int in PlanetState.PLATES:
+		if p.suitability[plate] > 0.3 and p.colonies[plate] == null:
+			p.colonies[plate] = Colony.new(Genome.random(rng), 0.6, 1.0)
+	p.life_alive = true
+	Sim.set_speed(1.0)
+	_world.call("_focus", best)
 
 
 func _shot(name_: String) -> void:

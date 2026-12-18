@@ -10,6 +10,7 @@ signal focus_requested(planet: int)
 signal nudge_requested(direction: float)
 ## Il giocatore vuole ripulire il pianeta selezionato dalla corruzione.
 signal purify_requested
+signal surface_requested
 signal reset_requested
 ## Il giocatore vuole spostarsi su un altro sistema della galassia.
 signal travel_requested(system: int)
@@ -28,6 +29,7 @@ var _cycle_label: Label
 var _cycle_bar: ProgressBar
 var _score_label: Label
 var _purify_button: Button
+var _surface_button: Button
 var _hint_label: Label
 var _air_label: Label
 var _surface_label: Label
@@ -155,6 +157,7 @@ func _build_bottom() -> void:
 	_farther_button = _button(row, "Allontana", func() -> void: nudge_requested.emit(1.0))
 	_purify_button = _button(row, "Proteggi", func() -> void: purify_requested.emit())
 	_purify_button.visible = RaiderAISystem.enabled
+	_surface_button = _button(row, "Superficie", func() -> void: surface_requested.emit())
 	_energy_label = _label(row, 16)
 	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -258,6 +261,13 @@ func set_map_open(open: bool) -> void:
 
 func map_flash(from_system: int, to_system: int, color: Color) -> void:
 	_map.flash(from_system, to_system, color)
+
+
+## Dice al pulsante se la camera è già scesa sulla superficie.
+func set_surface_view(low: bool) -> void:
+	var text: String = "Risali" if low else "Superficie"
+	if _surface_button.text != text:
+		_surface_button.text = text
 
 
 func select(planet: int) -> void:
@@ -455,6 +465,7 @@ func _build_intro() -> void:
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
 		"1. Ogni sistema ha da 1 a 5 pianeti, ognuno con il suo clima: mari, ghiacci, piogge, lava.",
 		"   Tocca un pianeta e avvicina o allontana l'orbita: la vita nasce dove l'acqua resta liquida.",
+		"   Con Superficie (o con due dita) scendi a guardare dall'alto gli esseri che ci vivono.",
 		"2. Se nasce una specie resti vincolato al suo sistema finché vive.",
 		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",
 		"4. Finché un sistema è sterile sei libero: dalla Galassia puoi viaggiare altrove.",

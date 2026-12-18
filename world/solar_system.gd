@@ -26,6 +26,9 @@ const REFRESH_INTERVAL: float = 0.1
 const ORBIT_SEGMENTS: int = 96
 const SYSTEM_VIEW_DISTANCE: float = 15.0
 const PLANET_VIEW_DISTANCE: float = 3.0
+## Distanza minima della camera dal centro di un pianeta, in raggi: è la vista dall'alto sulla superficie.
+const SURFACE_VIEW_RADII: float = 1.95
+const SYSTEM_MIN_DISTANCE: float = 1.6
 
 var _planet_views: Array[PlanetView] = []
 var _orbit_meshes: Array[MeshInstance3D] = []
@@ -51,6 +54,7 @@ func _ready() -> void:
 	_hud.focus_requested.connect(_focus)
 	_hud.nudge_requested.connect(_on_nudge_requested)
 	_hud.purify_requested.connect(_on_purify_requested)
+	_hud.surface_requested.connect(_on_surface_requested)
 	_hud.travel_requested.connect(_on_travel_requested)
 	_hud.approach_chosen.connect(_on_approach_chosen)
 	_hud.reset_requested.connect(Cosmos.reset_everything)
@@ -118,7 +122,7 @@ func _on_system_entered(_system: int) -> void:
 			return
 		_sfx.play(&"plate_break")
 		if sim.phase != SolarSystemSim.Phase.COLLAPSE:
-			_hud.toast("Una placca di %s si è staccata." % sim.planets[planet].data.display_name))
+			_hud.toast("Un pezzo di %s si è sgretolato." % sim.planets[planet].data.display_name))
 	sim.phase_changed.connect(_on_phase_changed)
 	sim.erupted.connect(func(planet: int, _plate: int) -> void:
 		if Cosmos.is_quiet():
@@ -164,6 +168,15 @@ func _process(delta: float) -> void:
 		var pace: float = 1.0 + 0.5 * log(Sim.clock.speed) / log(2.0)
 		_visual_years += delta * SimClock.BASE_YEARS_PER_SECOND * VISUAL_YEARS_PER_SIM_YEAR * pace
 	_update_positions()
+	var tech: float = 0.0
+	var here: StarSystemState = Cosmos.current_system()
+	if here != null and here.species_id >= 0:
+		tech = here.tech
+	for i: int in _planet_views.size():
+		_planet_views[i].civilization = tech
+		_planet_views[i].set_camera_distance(_rig.distance if i == _selected else 99.0)
+	_hud.set_surface_view(_selected >= 0 and _selected < _planet_views.size()
+		and _rig.wanted_distance() < _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII * 1.4)
 	_refresh_timer -= delta
 	if _refresh_timer <= 0.0:
 		_refresh_timer = REFRESH_INTERVAL
@@ -236,9 +249,28 @@ func _focus(planet: int) -> void:
 		var widest: float = 0.0
 		for p: PlanetState in Cosmos.sim.planets:
 			widest = maxf(widest, _to_display(Vector2(OrbitMath.apoapsis_au(p.semi_major_axis_au, p.eccentricity), 0.0)).length())
+		_rig.min_distance = SYSTEM_MIN_DISTANCE
+		_rig.max_distance = 60.0
+		_rig.surface_radius = 0.0
 		_rig.focus_on(_star, clampf(widest * 1.9, SYSTEM_VIEW_DISTANCE, 60.0))
 	else:
+		var radius: float = _planet_views[planet].world_radius()
+		_rig.min_distance = radius * SURFACE_VIEW_RADII
+		_rig.surface_radius = radius
 		_rig.focus_on(_planet_views[planet], PLANET_VIEW_DISTANCE, PLANET_LIFT)
+
+
+## Scende a guardare la superficie dall'alto, o risale alla vista del pianeta intero.
+func _on_surface_requested() -> void:
+	if _selected < 0 or _selected >= _planet_views.size():
+		return
+	var low: float = _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII
+	if _rig.wanted_distance() < low * 1.4:
+		_rig.focus_on(_planet_views[_selected], PLANET_VIEW_DISTANCE, PLANET_LIFT)
+	else:
+		# Scendendo, la camera va sopra la regione con più vita (se c'è).
+		_rig.look_from(_planet_views[_selected].life_direction())
+		_rig.focus_on(_planet_views[_selected], low, PLANET_LIFT * 0.4)
 
 
 func _on_tapped(screen_position: Vector2) -> void:

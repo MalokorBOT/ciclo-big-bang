@@ -27,7 +27,7 @@ const TESTS: Array[String] = [
 	"test_galaxy_bond_and_contact",
 	"test_galaxy_raider_learns_hybrids",
 	"test_galaxy_system_data",
-	"test_plate_model_matches_topology",
+	"test_voxel_planet_and_creatures",
 	"test_surface_water_ice_lava",
 ]
 
@@ -461,24 +461,44 @@ func test_galaxy_system_data() -> bool:
 	return true
 
 
-func test_plate_model_matches_topology() -> bool:
-	check(PlateMeshBuilder.uses_model(), "placche: il modello di Blender si carica con tutte e 20 le placche")
-	var meshes: Array[ArrayMesh] = PlateMeshBuilder.meshes()
-	var verts: PackedVector3Array = PlateTopology.vertices()
-	var aligned: int = 0
+func test_voxel_planet_and_creatures() -> bool:
+	var builder := VoxelPlanetBuilder.new(42, 8)
+	builder.build()
+	var again := VoxelPlanetBuilder.new(42, 8)
+	again.build()
+	var other := VoxelPlanetBuilder.new(43, 8)
+	other.build()
+	check(builder.count > 800 and builder.buffer == again.buffer and builder.buffer != other.buffer,
+		"voxel: stesso seme = stesso pianeta, seme diverso = pianeta diverso (%d cubetti)" % builder.count)
+	var plates: Dictionary[int, int] = {}
+	var water: int = 0
 	var max_radius: float = 0.0
-	for i: int in PlateTopology.PLATE_COUNT:
-		var face: Vector3i = PlateTopology.FACES[i]
-		var center: Vector3 = ((verts[face.x] + verts[face.y] + verts[face.z]) / 3.0).normalized()
-		var box: AABB = meshes[i].get_aabb()
-		if box.get_center().normalized().dot(center) > 0.97:
-			aligned += 1
-		var points: PackedVector3Array = meshes[i].surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-		for point: Vector3 in points:
-			max_radius = maxf(max_radius, point.length())
-	check(aligned == PlateTopology.PLATE_COUNT, "placche: ogni mesh sta sulla faccia giusta dell'icosaedro (%d/20)" % aligned)
-	check(max_radius > 0.99 and max_radius < 1.08, "placche: il raggio esterno resta vicino a 1 (massimo %.3f)" % max_radius)
+	for k: int in builder.count:
+		var o: int = k * VoxelPlanetBuilder.FLOATS_PER_VOXEL
+		plates[int(builder.buffer[o + 16])] = 1
+		water += int(builder.buffer[o + 18])
+		max_radius = maxf(max_radius, Vector3(builder.buffer[o + 3], builder.buffer[o + 7], builder.buffer[o + 11]).length())
+	check(plates.size() == 20 and water > 50 and water < builder.count / 2 and max_radius > 0.95 and max_radius < 1.15,
+		"voxel: tutte e 20 le regioni hanno cubetti, i bacini hanno acqua (%d), raggio massimo %.2f" % [water, max_radius])
+	var t0: int = Time.get_ticks_msec()
+	var fine := VoxelPlanetBuilder.new(42, PlanetView.FINE_RADIUS)
+	fine.build()
+	var ms: int = Time.get_ticks_msec() - t0
+	check(fine.count < 14000 and ms < 1500, "voxel: il pianeta da vicino ha %d cubetti, costruito in %d ms" % [fine.count, ms])
+	var rng: RandomNumberGenerator = SimRandom.make(9, "esseri")
+	var shapes: Dictionary[int, int] = {}
+	var sessile: int = 0
+	for i: int in 40:
+		var g: Genome = Genome.random(rng)
+		shapes[CreatureBuilder.signature(g)] = 1
+		sessile += int(CreatureBuilder.is_sessile(g))
+		if CreatureBuilder.build(g).get_surface_count() != 1:
+			check(false, "esseri: ogni genoma produce un corpo")
+	check(shapes.size() >= 30 and sessile > 3 and sessile < 37, "esseri: 40 genomi danno %d forme diverse, %d fissi e gli altri mobili" % [shapes.size(), sessile])
+	var g1: Genome = Genome.random(rng)
+	check(CreatureBuilder.signature(g1) == CreatureBuilder.signature(g1.mutated(rng, 0.0)), "esseri: stesso genoma = stessa forma")
 	return true
+
 
 
 func test_surface_water_ice_lava() -> bool:

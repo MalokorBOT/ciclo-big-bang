@@ -1,37 +1,64 @@
 class_name PlanetView
 extends Node3D
-## Aspetto di un pianeta a placche. Legge un PlanetState e aggiorna shader e placche.
+## Aspetto di un pianeta di cubetti (voxel). Legge un PlanetState e aggiorna lo shader.
 ## Non contiene logica di simulazione.
 ##
-## Albero (costruito in _ready):
+## Albero (costruito in setup):
 ##   PlanetView (Node3D)
-##   ├── Spin (Node3D)            rotazione del pianeta
-##   │   ├── Core (MeshInstance3D)   nucleo incandescente
-##   │   └── Plate_00..19 (MeshInstance3D)
-##   ├── Atmosphere (MeshInstance3D) guscio trasparente, non ruota con il pianeta
-##   └── Debris (Node3D)          placche staccate che si allontanano
+##   ├── Spin (Node3D)                 rotazione del pianeta
+##   │   ├── Core (MeshInstance3D)        nucleo incandescente, visibile dove mancano cubetti
+##   │   ├── Voxels (MultiMeshInstance3D) pianeta visto da lontano
+##   │   ├── VoxelsFine (MultiMeshInstance3D) pianeta visto da vicino (costruito al primo zoom)
+##   │   └── Creatures (Node3D)           esseri e insediamenti, visibili da vicino
+##   ├── Atmosphere (MeshInstance3D)   guscio trasparente, non ruota con il pianeta
+##   └── Debris (Node3D)               cubetti che volano via quando una regione si stacca
 
-const PLATE_SHADER: Shader = preload("res://shaders/plate.gdshader")
+const VOXEL_SHADER: Shader = preload("res://shaders/voxel.gdshader")
 const CORE_SHADER: Shader = preload("res://shaders/core.gdshader")
 const ATMOSPHERE_SHADER: Shader = preload("res://shaders/atmosphere.gdshader")
-const DEBRIS_LIFETIME: float = 7.0
+const DEBRIS_LIFETIME: float = 5.0
 const SPIN_SPEED: float = 0.15
+## Raggio in cubetti del pianeta lontano e di quello vicino.
+const COARSE_RADIUS: int = 10
+const FINE_RADIUS: int = 22
+const PLATES: int = PlateTopology.PLATE_COUNT
+const MAX_CREATURES_PER_PLATE: int = 6
+## Distanza della camera (in raggi del pianeta) sotto la quale compaiono gli esseri.
+const CREATURE_DISTANCE: float = 3.2
+const CREATURE_SIZE: float = 0.1
 
 var state: PlanetState
+## Quanto è avanzata la specie del sistema, 0..1: oltre 0,3 compaiono gli insediamenti.
+var civilization: float = 0.0
 
 var _spin: Node3D
 var _debris_root: Node3D
-var _plates: Array[MeshInstance3D] = []
-var _materials: Array[ShaderMaterial] = []
+var _creatures_root: Node3D
+var _coarse: MultiMeshInstance3D
+var _fine: MultiMeshInstance3D
+var _fine_builder: VoxelPlanetBuilder
+var _material: ShaderMaterial
 var _core_material: ShaderMaterial
 var _atmosphere: MeshInstance3D
 var _atmosphere_material: ShaderMaterial
 var _was_detached: PackedByteArray = PackedByteArray()
 var _debris: Array[Dictionary] = []
+var _creatures: Array[Dictionary] = []
+var _creature_material: StandardMaterial3D
+var _mesh_cache: Dictionary[int, ArrayMesh] = {}
+var _seed: int = 0
+## Distanza della camera in raggi del pianeta; grande = lontano.
+var _camera_distance: float = 99.0
+var _rng := RandomNumberGenerator.new()
+var _values: Dictionary[StringName, PackedFloat32Array] = {}
+var _life_colors := PackedColorArray()
+var _near_shown: bool = false
 
 
 func setup(p_state: PlanetState, seed_offset: float) -> void:
 	state = p_state
+	_seed = int(seed_offset * 13.0) + 17
+	_rng.seed = _seed
 	_spin = Node3D.new()
 	_spin.name = "Spin"
 	_spin.rotation.z = deg_to_rad(state.data.obliquity_deg)
@@ -53,11 +80,29 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	core.material_override = _core_material
 	_spin.add_child(core)
 
+	_material = ShaderMaterial.new()
+	_material.shader = VOXEL_SHADER
+	_material.set_shader_parameter("base_color", state.data.base_color)
+	var builder := VoxelPlanetBuilder.new(_seed, COARSE_RADIUS)
+	_coarse = MultiMeshInstance3D.new()
+	_coarse.name = "Voxels"
+	_coarse.multimesh = builder.multimesh()
+	_coarse.material_override = _material
+	_spin.add_child(_coarse)
+	_material.set_shader_parameter("level_step", builder.level_step)
+	_fine_builder = VoxelPlanetBuilder.new(_seed, FINE_RADIUS)
+
+	_creatures_root = Node3D.new()
+	_creatures_root.name = "Creatures"
+	_creatures_root.visible = false
+	_spin.add_child(_creatures_root)
+	_creature_material = CreatureBuilder.material()
+
 	_atmosphere = MeshInstance3D.new()
 	_atmosphere.name = "Atmosphere"
 	var shell := SphereMesh.new()
-	shell.radius = 1.07
-	shell.height = 2.14
+	shell.radius = 1.17
+	shell.height = 2.34
 	shell.radial_segments = 32
 	shell.rings = 16
 	_atmosphere.mesh = shell
@@ -68,71 +113,101 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_atmosphere.material_override = _atmosphere_material
 	add_child(_atmosphere)
 
-	var meshes: Array[ArrayMesh] = PlateMeshBuilder.meshes()
-	for i: int in PlateTopology.PLATE_COUNT:
-		var plate := MeshInstance3D.new()
-		plate.name = PlateMeshBuilder.plate_name(i)
-		plate.mesh = meshes[i]
-		var mat := ShaderMaterial.new()
-		mat.shader = PLATE_SHADER
-		mat.set_shader_parameter("base_color", state.data.base_color)
-		mat.set_shader_parameter("seed", seed_offset + i * 3.7)
-		plate.material_override = mat
-		_spin.add_child(plate)
-		_plates.append(plate)
-		_materials.append(mat)
-	_was_detached.resize(PlateTopology.PLATE_COUNT)
+	for key: StringName in [&"p_integrity", &"p_water", &"p_ice", &"p_lava", &"p_heat", &"p_corruption", &"p_window", &"p_life"]:
+		var values := PackedFloat32Array()
+		values.resize(PLATES)
+		_values[key] = values
+	_life_colors.resize(PLATES)
+	_was_detached.resize(PLATES)
+	for i: int in PLATES:
+		_was_detached[i] = state.detached[i]
 	scale = Vector3.ONE * 0.55 * state.data.radius_earth
 	refresh()
 
 
+## Quota del mare, 0..1, uguale su tutto il pianeta: dipende da quanta acqua c'è, liquida o ghiacciata.
+func sea_level() -> float:
+	return clampf(state.ocean + state.ice_cover * 0.8, 0.0, 1.0) * VoxelPlanetBuilder.SEA_SCALE
+
+
+## Raggio del pianeta nel mondo (la superficie media).
+func world_radius() -> float:
+	return scale.x
+
+
+## La camera dice quanto è vicina (distanza dal centro in unità del mondo). Da vicino il pianeta
+## passa ai cubetti fini, rallenta la rotazione, dirada le nubi e mostra gli esseri.
+func set_camera_distance(distance: float) -> void:
+	_camera_distance = distance / maxf(world_radius(), 0.001)
+	var near: bool = _camera_distance < 8.0
+	if near and _fine == null:
+		_fine = MultiMeshInstance3D.new()
+		_fine.name = "VoxelsFine"
+		_fine.multimesh = _fine_builder.multimesh()
+		_fine.material_override = _material
+		_spin.add_child(_fine)
+	if near != _near_shown:
+		_near_shown = near
+		_fine.visible = near
+		_coarse.visible = not near
+		var builder_step: float = _fine_builder.level_step if near else 1.0 / (2.0 * COARSE_RADIUS * VoxelPlanetBuilder.RELIEF)
+		_material.set_shader_parameter("level_step", builder_step)
+	var close: bool = _camera_distance < CREATURE_DISTANCE
+	if close != _creatures_root.visible:
+		_creatures_root.visible = close
+		if close:
+			_sync_creatures()
+	_atmosphere_material.set_shader_parameter("clouds", smoothstep(1.5, 3.0, _camera_distance))
+
+
 func _process(delta: float) -> void:
-	_spin.rotate_object_local(Vector3.UP, SPIN_SPEED * delta)
+	# Da vicino il pianeta gira piano, così la superficie si può guardare.
+	_spin.rotate_object_local(Vector3.UP, SPIN_SPEED * delta * lerpf(0.06, 1.0, smoothstep(1.6, 4.0, _camera_distance)))
 	for i: int in range(_debris.size() - 1, -1, -1):
 		var d: Dictionary = _debris[i]
 		var node: MeshInstance3D = d["node"]
 		d["age"] += delta
 		var age: float = d["age"]
 		node.position += (d["velocity"] as Vector3) * delta
-		node.rotate_object_local(d["axis"], 1.2 * delta)
-		node.scale = Vector3.ONE * maxf(0.0, 1.0 - pow(age / DEBRIS_LIFETIME, 2.0))
+		node.rotate_object_local(d["axis"], 2.0 * delta)
+		node.scale = Vector3.ONE * (d["size"] as float) * maxf(0.0, 1.0 - pow(age / DEBRIS_LIFETIME, 2.0))
 		if age >= DEBRIS_LIFETIME:
 			node.queue_free()
 			_debris.remove_at(i)
+	if _creatures_root.visible:
+		_move_creatures(delta)
 
 
-## Copia lo stato della simulazione negli shader. Chiamata qualche volta al secondo.
+## Copia lo stato della simulazione nello shader. Chiamata qualche volta al secondo.
 func refresh() -> void:
 	if state == null:
 		return
 	var hottest: float = 0.0
-	for i: int in PlateTopology.PLATE_COUNT:
+	for i: int in PLATES:
 		var detached: bool = state.detached[i] != 0
 		if detached and _was_detached[i] == 0:
-			_detach(i)
+			_burst(i)
 		_was_detached[i] = 1 if detached else 0
-		if detached:
-			continue
-		var mat: ShaderMaterial = _materials[i]
 		var heat: float = clampf((state.temperature_k[i] - 330.0) / 250.0, 0.0, 1.0)
-		hottest = maxf(hottest, heat)
-		mat.set_shader_parameter("integrity", state.integrity[i])
-		mat.set_shader_parameter("heat", heat)
-		mat.set_shader_parameter("corruption", state.corruption[i])
-		mat.set_shader_parameter("water", clampf(state.liquid[i], 0.0, 1.0))
-		mat.set_shader_parameter("ice", clampf(state.ice[i], 0.0, 1.0))
-		mat.set_shader_parameter("lava", state.lava[i])
-		mat.set_shader_parameter("rain", state.rain if state.liquid[i] > 0.02 else 0.0)
-		var open: float = clampf((state.suitability[i] - AbiogenesisSystem.WINDOW_THRESHOLD) / (1.0 - AbiogenesisSystem.WINDOW_THRESHOLD), 0.0, 1.0)
-		mat.set_shader_parameter("window", open)
+		if not detached:
+			hottest = maxf(hottest, heat)
+		_values[&"p_integrity"][i] = -1.0 if detached else state.integrity[i]
+		_values[&"p_water"][i] = clampf(state.liquid[i], 0.0, 1.0)
+		_values[&"p_ice"][i] = clampf(state.ice[i], 0.0, 1.0)
+		_values[&"p_lava"][i] = state.lava[i]
+		_values[&"p_heat"][i] = heat
+		_values[&"p_corruption"][i] = state.corruption[i]
+		_values[&"p_window"][i] = clampf((state.suitability[i] - AbiogenesisSystem.WINDOW_THRESHOLD) / (1.0 - AbiogenesisSystem.WINDOW_THRESHOLD), 0.0, 1.0)
 		var colony: Colony = state.colonies[i]
+		_values[&"p_life"][i] = clampf(colony.biomass, 0.08, 1.0) if colony != null else 0.0
 		if colony != null:
-			mat.set_shader_parameter("life_amount", clampf(colony.biomass, 0.08, 1.0))
-			mat.set_shader_parameter("life_color", colony.genome.color())
-			mat.set_shader_parameter("life_pulse", colony.genome.pulse_speed())
-		else:
-			mat.set_shader_parameter("life_amount", 0.0)
-	_core_material.set_shader_parameter("heat", clampf(0.35 + hottest, 0.0, 1.0))
+			_life_colors[i] = colony.genome.color()
+	for key: StringName in _values:
+		_material.set_shader_parameter(key, _values[key])
+	_material.set_shader_parameter("p_life_color", _life_colors)
+	_material.set_shader_parameter("rain", state.rain)
+	_material.set_shader_parameter("sea_level", sea_level())
+	_core_material.set_shader_parameter("heat", clampf(0.6 + hottest, 0.0, 1.0))
 	_atmosphere.visible = state.atmosphere > 0.02
 	_atmosphere_material.set_shader_parameter("density", state.atmosphere)
 	_atmosphere_material.set_shader_parameter("rain", state.rain)
@@ -142,21 +217,162 @@ func refresh() -> void:
 	_atmosphere_material.set_shader_parameter("tint", Color(0.55, 0.72, 1.0).lerp(Color(0.5, 1.0, 0.85), alive))
 	if global_position.length() > 0.01:
 		_atmosphere_material.set_shader_parameter("star_direction", -global_position.normalized())
+	if _creatures_root.visible:
+		_sync_creatures()
 
 
-## La placca si stacca: una copia vola via e si rimpicciolisce, l'originale sparisce.
-func _detach(index: int) -> void:
-	var plate: MeshInstance3D = _plates[index]
-	plate.visible = false
-	var flying := MeshInstance3D.new()
-	flying.mesh = plate.mesh
-	flying.material_override = plate.material_override
-	_debris_root.add_child(flying)
-	flying.global_transform = plate.global_transform
-	var outward: Vector3 = (_spin.global_basis * PlateTopology.centroids()[index]).normalized()
-	_debris.append({
-		"node": flying,
-		"age": 0.0,
-		"velocity": to_local(global_position + outward).normalized() * 0.55,
-		"axis": Vector3(outward.z, outward.x, outward.y).normalized(),
-	})
+## Una regione si stacca: i suoi cubetti spariscono nello shader e una manciata vola via.
+func _burst(plate: int) -> void:
+	var centre: Vector3 = PlateTopology.centroids()[plate].normalized()
+	var cube := BoxMesh.new()
+	cube.size = Vector3.ONE
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = state.data.base_color
+	for k: int in 14:
+		var dir: Vector3 = (centre + Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf_range(-0.4, 0.4), _rng.randf_range(-0.4, 0.4))).normalized()
+		var flying := MeshInstance3D.new()
+		flying.mesh = cube
+		flying.material_override = mat
+		_debris_root.add_child(flying)
+		flying.position = _spin.basis * dir
+		var size: float = _rng.randf_range(0.06, 0.16)
+		flying.scale = Vector3.ONE * size
+		_debris.append({
+			"node": flying,
+			"age": 0.0,
+			"size": size,
+			"velocity": (_spin.basis * dir) * _rng.randf_range(0.25, 0.7),
+			"axis": Vector3(dir.z, dir.x, dir.y).normalized(),
+		})
+
+
+# ---------------- Esseri e insediamenti ----------------
+
+## Direzione nel mondo (dal centro del pianeta) della regione con più vita; zero se non c'è vita.
+func life_direction() -> Vector3:
+	var best := Vector3.ZERO
+	var most: float = 0.0
+	var to_star: Vector3 = -global_position.normalized() if global_position.length() > 0.01 else Vector3.UP
+	for i: int in PLATES:
+		var colony: Colony = state.colonies[i]
+		if colony == null:
+			continue
+		# A parità di vita si preferisce il lato illuminato dalla stella.
+		var dir: Vector3 = (_spin.global_basis * PlateTopology.centroids()[i]).normalized()
+		var value: float = colony.biomass * (0.25 + maxf(0.0, dir.dot(to_star)))
+		if value > most:
+			most = value
+			best = dir
+	return best
+
+
+## Quanti esseri mostrare su una regione, in base alla sua colonia.
+func creatures_wanted(plate: int) -> int:
+	var colony: Colony = state.colonies[plate]
+	if colony == null or state.detached[plate] != 0:
+		return 0
+	return clampi(1 + int(colony.biomass * (MAX_CREATURES_PER_PLATE - 1) + 0.5), 1, MAX_CREATURES_PER_PLATE)
+
+
+func creature_count() -> int:
+	return _creatures.size()
+
+
+## Allinea gli esseri visibili alle colonie: ne aggiunge, ne toglie, e cambia forma se il genoma è mutato.
+func _sync_creatures() -> void:
+	var counts := PackedInt32Array()
+	counts.resize(PLATES)
+	var huts := PackedInt32Array()
+	huts.resize(PLATES)
+	for i: int in range(_creatures.size() - 1, -1, -1):
+		var c: Dictionary = _creatures[i]
+		var plate: int = c["plate"]
+		var colony: Colony = state.colonies[plate]
+		var is_hut: bool = c["hut"]
+		var wanted: int = _huts_wanted(plate) if is_hut else creatures_wanted(plate)
+		var seen: int = huts[plate] if is_hut else counts[plate]
+		if colony == null or seen >= wanted:
+			(c["node"] as Node).queue_free()
+			_creatures.remove_at(i)
+			continue
+		if is_hut:
+			huts[plate] += 1
+			continue
+		counts[plate] += 1
+		var sig: int = CreatureBuilder.signature(colony.genome)
+		if sig != c["sig"]:
+			c["sig"] = sig
+			c["sessile"] = CreatureBuilder.is_sessile(colony.genome)
+			(c["node"] as MeshInstance3D).mesh = _creature_mesh(colony.genome)
+		# Gli esseri crescono con l'età della colonia.
+		c["size"] = CREATURE_SIZE * lerpf(0.6, 1.15, clampf(colony.age_steps / 600.0, 0.0, 1.0))
+	for plate: int in PLATES:
+		var colony: Colony = state.colonies[plate]
+		if colony == null:
+			continue
+		for k: int in range(counts[plate], creatures_wanted(plate)):
+			_spawn(plate, _creature_mesh(colony.genome), false, CreatureBuilder.signature(colony.genome), CreatureBuilder.is_sessile(colony.genome))
+		for k: int in range(huts[plate], _huts_wanted(plate)):
+			_spawn(plate, CreatureBuilder.build_settlement(colony.genome.color(), civilization > 0.6), true, 0, true)
+
+
+func _huts_wanted(plate: int) -> int:
+	var colony: Colony = state.colonies[plate]
+	if colony == null or civilization < 0.3 or colony.biomass < 0.3:
+		return 0
+	return 1 if civilization < 0.6 else 2
+
+
+func _creature_mesh(genome: Genome) -> ArrayMesh:
+	var sig: int = CreatureBuilder.signature(genome)
+	if not _mesh_cache.has(sig):
+		_mesh_cache[sig] = CreatureBuilder.build(genome)
+	return _mesh_cache[sig]
+
+
+func _spawn(plate: int, mesh: ArrayMesh, hut: bool, sig: int, sessile: bool) -> void:
+	var centre: Vector3 = PlateTopology.centroids()[plate].normalized()
+	var dir: Vector3 = (centre + Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.3, 0.3), _rng.randf_range(-0.3, 0.3))).normalized()
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = _creature_material
+	_creatures_root.add_child(node)
+	var heading: Vector3 = dir.cross(Vector3(_rng.randf() - 0.5, _rng.randf() - 0.5, _rng.randf() - 0.5)).normalized()
+	var c: Dictionary = {
+		"node": node, "plate": plate, "hut": hut, "sig": sig, "sessile": sessile,
+		"dir": dir, "heading": heading, "phase": _rng.randf() * TAU,
+		"speed": _rng.randf_range(0.03, 0.07), "size": CREATURE_SIZE * (1.3 if hut else 0.8),
+	}
+	_creatures.append(c)
+	_place(c, 0.0)
+
+
+func _move_creatures(delta: float) -> void:
+	for c: Dictionary in _creatures:
+		if not c["sessile"]:
+			var dir: Vector3 = c["dir"]
+			var heading: Vector3 = c["heading"]
+			var centre: Vector3 = PlateTopology.centroids()[c["plate"]].normalized()
+			# Chi si allontana troppo dalla sua regione torna verso il centro.
+			if dir.dot(centre) < 0.93:
+				heading = heading.lerp((centre - dir * dir.dot(centre)).normalized(), 0.08)
+			heading = (heading + dir.cross(heading) * sin(c["phase"] * 0.37) * delta * 0.8)
+			dir = (dir + heading * (c["speed"] as float) * delta).normalized()
+			c["dir"] = dir
+			c["heading"] = (heading - dir * heading.dot(dir)).normalized()
+			c["phase"] += delta * 7.0
+		_place(c, absf(sin(c["phase"])) * 0.012 if not c["sessile"] else 0.0)
+
+
+## Appoggia un essere sulla superficie: sul terreno, o a galla se sotto c'è il mare.
+func _place(c: Dictionary, hop: float) -> void:
+	var dir: Vector3 = c["dir"]
+	var plate: int = c["plate"]
+	var sea: float = sea_level() if state.liquid[plate] + state.ice[plate] > 0.02 else 0.0
+	var level: float = maxf(_fine_builder.height(dir), sea)
+	var radius: float = _fine_builder.radius_at_level(level) + _fine_builder.voxel_size * 0.5 + hop
+	var node: MeshInstance3D = c["node"]
+	var heading: Vector3 = c["heading"]
+	var side: Vector3 = dir.cross(heading).normalized()
+	var size: float = c["size"]
+	node.transform = Transform3D(Basis(side, dir, side.cross(dir)).scaled(Vector3.ONE * size), dir * radius)
