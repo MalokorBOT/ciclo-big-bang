@@ -11,14 +11,16 @@ signal reset_requested
 
 const OPTIONS_PATH: String = "user://opzioni.cfg"
 const HOW_TO: Array[String] = [
-	"Scegli una stella: curi tutto il suo sistema, pianeti e lune. Su uno di loro proverà a nascere la vita: sarà la tua stirpe.",
-	"Ogni turno fai una mossa: accendi la vita, falla crescere, falla studiare, mandala in una casella vicina.",
-	"Poi passano milioni di anni e lo vedi sulla plancia: le caselle si riempiono, le navi partono.",
-	"Non crescere troppo in fretta: un'IA osserva e pota chi fa più rumore.",
-	"Dopo 8 turni le stelle si spengono. Vince chi ha lasciato più vita. Poi un nuovo Big Bang, e ricominci con quello che hai imparato.",
+	"Si gioca sulla superficie di un pianeta, divisa in caselle. Ogni casella ha un numero e dà una risorsa.",
+	"All'inizio fondi due avamposti sugli angoli delle caselle, ognuno con un sentiero.",
+	"A ogni turno tiri i dadi: le caselle con quel numero danno risorse a chi ha fondato sui loro angoli.",
+	"Con le risorse stendi sentieri, fondi avamposti, li fai diventare città e compri carte. Puoi scambiare con i rivali e con la riserva.",
+	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo a 10 punti.",
 ]
 
 var background: MenuBackground
+## Vero se c'è una partita al tavolo da riprendere (lo dice Hud).
+var table_running: bool = false
 
 var _pages: Dictionary[StringName, Control] = {}
 var _hint: Label
@@ -80,7 +82,7 @@ func _show(page: StringName) -> void:
 	for key: StringName in _pages:
 		_pages[key].visible = key == page
 	# "Continua" c'è solo se una persona ha già una partita in corso.
-	_resume.visible = not Cosmos.autoplay and not Cosmos.is_universal()
+	_resume.visible = table_running
 	_reset_armed = false
 	_reset.text = "Azzera memoria ed eredità"
 
@@ -99,7 +101,6 @@ func _build_home(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"home")
 	_resume = _button(page, "Continua", func() -> void: resume_requested.emit(), true)
 	_button(page, "Nuova partita", func() -> void: _show(&"new"), true)
-	_button(page, "Tutorial: impara giocando", func() -> void: tutorial_requested.emit())
 	_button(page, "Come si gioca", func() -> void: _show(&"how"))
 	_button(page, "Opzioni", func() -> void: _show(&"options"))
 
@@ -107,7 +108,7 @@ func _build_home(holder: Control) -> void:
 func _build_new_game(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"new")
 	_button(page, "Da solo, contro tre rivali", func() -> void: play_requested.emit(), true)
-	_text(page, "Una partita: 8 turni, una mossa per turno.", 13, UiTheme.DIM)
+	_text(page, "Dadi, risorse, avamposti e città: vince chi arriva a 10 punti.", 13, UiTheme.DIM)
 	var friends: Button = _button(page, "Con gli amici (in arrivo)", func() -> void: pass)
 	friends.disabled = true
 	_text(page, "Le regole sono già pronte, manca la rete.", 13, UiTheme.DIM)

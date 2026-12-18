@@ -176,6 +176,18 @@ Single player contro i bot: partita a Epoche (vedi "Partita a carte"), niente pi
   partita, o pulsante Tutorial del menu; fatto = `gioco/tutorial_fatto` in `user://opzioni.cfg`): la plancia mostra un
   fumetto con freccia (`BoardView._coach`), due schede iniziali e una sull'occhio, e Accendi riesce quasi sempre (solo lì
   il caso è aiutato: `care = 40`). `tests/board_shot.tscn -- cartella tutorial` ne fa le catture. I bot usano ancora la mano di carte.
+- Gioco da tavolo sul pianeta (deciso il 19 dic 2026: è IL gioco; la partita a Epoche, le carte e la vecchia plancia
+  sono superate). Meccaniche da gioco di coloni con dadi, ma nome, termini e grafica nostri. `systems/table_board.gd`
+  (`TableBoard`: 19 caselle, 54 angoli, 72 lati, 9 approdi; terreni Selva, Prateria, Bassopiano, Calanchi, Vette,
+  Desolazione; risorse Biomassa, Fibre, Nutrienti, Argilla, Metalli), `systems/table_game.gd` (`TableGame`: fondazioni
+  a serpente, dadi, 7 con scarto e Razziatore, sentieri, avamposti, città, carte Guardiano/Scoperta/Due sentieri/
+  Abbondanza/Monopolio, scambi con riserva, approdi e rivali, sentiero più lungo, guardia più grande, 10 punti; ogni
+  azione passa da `command()` e va in `record`: stesso seme + stesso registro = stessa partita, `replay`),
+  `systems/table_bot.gd` (`TableBot.next_command`, `accepts`, `play_out`), `ui/table/table_view.gd` (`TableView`: tutto
+  disegnato in `_draw`, pulsanti come rettangoli in `_hits`). Hud lo apre da "Nuova partita" (`_start_match`) e ferma
+  l'universo dietro. `tests/table_report.gd -- 40 1` (partite tra bot), `tests/table_shot.tscn -- cartella seme`.
+  Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,
+  espansioni una alla volta secondo il tipo di pianeta.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

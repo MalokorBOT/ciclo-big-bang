@@ -1,0 +1,91 @@
+extends Node
+## Gioca una partita al tavolo dal posto della persona (le scelte le fa un bot, i tocchi passano dallo schermo vero)
+## e fa le catture. Avvio: godot --path . --resolution 390x844 res://tests/table_shot.tscn -- cartella [seme]
+
+var _hud: Hud
+var _table: TableView
+var _out: String = "user://"
+var _wait: int = 0
+var _shots: Dictionary[String, bool] = {}
+var _end: int = 0
+
+
+func _ready() -> void:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if args.size() > 0:
+		_out = args[0]
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = Vector2i(390, 844)
+	Cosmos.persistent = false
+	Cosmos.reset_everything()
+	var world: Node = (load("res://world/solar_system.tscn") as PackedScene).instantiate()
+	add_child(world)
+	_hud = world.get_node("Hud") as Hud
+	_table = _hud.get("_table") as TableView
+	# Come premere "Nuova partita, da solo".
+	_hud.call("_start_match", false)
+	if args.size() > 1:
+		_table.start(int(args[1]))
+	_table.bot_delay = 0.03
+
+
+func _process(_delta: float) -> void:
+	var g: TableGame = _table.game
+	var what: StringName = _table.need()
+	if what == &"over":
+		_end += 1
+		if _end == 15:
+			_shot("9_fine")
+			print("Vince %s in %d turni, punti %s" % [g.names[g.winner], g.turn, [g.points(0), g.points(1), g.points(2), g.points(3)]])
+		if _end > 25:
+			get_tree().quit()
+		return
+	if what == &"wait":
+		_wait = 0
+		return
+	_wait += 1
+	if _wait < 6:
+		return
+	_wait = 0
+	match what:
+		&"spot":
+			if _once("1_fondazione"): return
+		&"first_trail":
+			if _once("2_primo_sentiero"): return
+		&"roll":
+			if _once("3_tira"): return
+		&"raider":
+			if _once("6_razziatore"): return
+		&"discard":
+			if _once("7_scarta"): return
+		&"":
+			if _once("4_turno"): return
+			if g.turn > 12 and not _shots.has("5_scambia"):
+				_table.set("_panel", &"trade")
+				_table.set("_give", [0, 0, 0, 0, 0])
+				if _once("5_scambia"): return
+			_table.set("_panel", &"")
+			if g.dev_total(0) > 0 and not _shots.has("8_carte"):
+				_table.set("_panel", &"cards")
+				if _once("8_carte"): return
+			_table.set("_panel", &"")
+			if g.public_points(0) >= 5 and _once("4b_meta_partita"): return
+	var cmd: Dictionary = TableBot.next_command(g, 0)
+	var why: String = _table.send(cmd)
+	if why != "":
+		print("Rifiutato: %s (%s)" % [why, cmd])
+		_table.send({"p": 0, "verb": "end"})
+
+
+## Fa la cattura una volta sola; restituisce vero se l'ha appena chiesta (la mossa aspetta un fotogramma).
+func _once(shot_name: String) -> bool:
+	if _shots.has(shot_name):
+		return false
+	_shots[shot_name] = true
+	_shot(shot_name)
+	return true
+
+
+func _shot(shot_name: String) -> void:
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(_out.path_join(shot_name + ".png"))

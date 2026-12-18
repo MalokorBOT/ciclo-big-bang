@@ -1,0 +1,734 @@
+class_name TableView
+extends Control
+## Lo schermo del gioco da tavolo sul pianeta: plancia, risorse, rivali e pulsanti, tutto disegnato qui.
+## Solo grafica e comandi: legge TableGame e gioca con game.command(). I rivali li muove TableBot, un passo alla volta.
+## I pulsanti sono rettangoli registrati mentre si disegna (_hits): un tocco cerca dall'ultimo al primo.
+
+signal menu_requested
+
+const COLORS: Array[Color] = [Color("ffd98a"), Color("ff7b6b"), Color("6bc5ff"), Color("c58bff")]
+const RES_COLORS: Array[Color] = [Color("5fd08a"), Color("e9e2b8"), Color("ffc94d"), Color("e08a5c"), Color("a9bde0")]
+const TERRAIN_COLORS: Array[Color] = [Color("1c5236"), Color("5d6a33"), Color("7d611c"), Color("6f3a27"), Color("46516b"), Color("26262e")]
+const INK: Color = Color("e9edf7")
+const DIM: Color = Color("93a0bd")
+const GOLD: Color = Color("ffd98a")
+const GREEN: Color = Color(0.4, 1.0, 0.72)
+const RED: Color = Color("ff6b6b")
+const BACK: Color = Color("070a14")
+const BOX: Color = Color("141a2e")
+const HELP: Array[String] = [
+	"Vince chi arriva per primo a 10 punti.",
+	"Avamposto 1 punto, città 2 punti.",
+	"Sentiero più lungo (almeno 5 lati): 2 punti.",
+	"Guardia più grande (almeno 3 Guardiani): 2 punti.",
+	"Ogni Scoperta: 1 punto.",
+	"A ogni tiro, le caselle con quel numero danno una risorsa per avamposto vicino, due per città.",
+	"Con il 7 non produce nessuno: chi ha più di 7 risorse ne scarta metà e il Razziatore blocca una casella.",
+	"Gli avamposti stanno ad almeno due lati uno dall'altro.",
+]
+
+var game: TableGame
+## Il posto della persona (-1 = giocano solo i bot, per le prove).
+var human: int = 0
+var bot_delay: float = 0.5
+
+var _font: Font
+var _bold: Font
+var _time: float = 0.0
+var _wait: float = 0.0
+var _side: float = 30.0
+var _origin := Vector2.ZERO
+var _mode: StringName = &""
+var _note: String = ""
+var _hits: Array[Dictionary] = []
+var _res_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _chip_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _fly: Array[Dictionary] = []
+var _seen_roll: int = 0
+var _roll_time: float = -10.0
+var _raid_hex: int = -1
+var _picks: Array[int] = []
+var _pick_kind: int = -1
+var _discard: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0])
+var _panel: StringName = &""
+var _give: Array = [0, 0, 0, 0, 0]
+var _take: Array = [0, 0, 0, 0, 0]
+var _trade_note: String = ""
+var _text_top: float = 0.0
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_font = get_theme_default_font()
+	_bold = _font
+	var look: Theme = UiTheme.make()
+	if look.default_font != null:
+		_font = look.default_font
+		_bold = _font
+	if look.has_font(&"font", UiTheme.TITLE):
+		_bold = look.get_font(&"font", UiTheme.TITLE)
+
+
+func start(game_seed: int) -> void:
+	game = TableGame.new(game_seed)
+	_mode = &""
+	_note = ""
+	_panel = &""
+	_fly.clear()
+	_seen_roll = 0
+	_roll_time = -10.0
+	_raid_hex = -1
+	_picks.clear()
+	_discard.fill(0)
+	_wait = 0.0
+
+
+## Che cosa deve fare adesso la persona.
+func need() -> StringName:
+	if game == null or game.phase == TableGame.Phase.OVER:
+		return &"over"
+	if game.actor() != human:
+		return &"wait"
+	match game.phase:
+		TableGame.Phase.SPOT:
+			return &"spot"
+		TableGame.Phase.TRAIL:
+			return &"first_trail"
+		TableGame.Phase.ROLL:
+			return &"roll"
+		TableGame.Phase.DISCARD:
+			return &"discard"
+		TableGame.Phase.RAIDER:
+			return &"victim" if _raid_hex >= 0 else &"raider"
+	if game.free_trails > 0:
+		return &"trail"
+	return _mode
+
+
+# ---------------- Azioni (usate anche dalle prove) ----------------
+
+func send(cmd: Dictionary) -> String:
+	var why: String = game.command(cmd)
+	_note = why
+	if why == "":
+		_mode = &""
+		_after_command()
+	return why
+
+
+func tap_vertex(v: int) -> void:
+	match need():
+		&"spot":
+			send({"p": human, "verb": "spot", "at": v})
+		&"outpost":
+			send({"p": human, "verb": "build_outpost", "at": v})
+		&"city":
+			send({"p": human, "verb": "build_city", "at": v})
+
+
+func tap_edge(e: int) -> void:
+	match need():
+		&"first_trail":
+			send({"p": human, "verb": "trail", "at": e})
+		&"trail":
+			send({"p": human, "verb": "build_trail", "at": e})
+
+
+func tap_hex(h: int) -> void:
+	if need() != &"raider" or h == game.raider_hex:
+		return
+	var victims: PackedInt32Array = game.raider_victims(h, human)
+	if victims.size() <= 1:
+		send({"p": human, "verb": "raider", "at": h, "victim": victims[0] if victims.size() == 1 else -1})
+	else:
+		_raid_hex = h
+
+
+func tap_player(p: int) -> void:
+	if need() == &"victim" and game.raider_victims(_raid_hex, human).has(p):
+		var hex: int = _raid_hex
+		_raid_hex = -1
+		send({"p": human, "verb": "raider", "at": hex, "victim": p})
+
+
+func tap_resource(r: int) -> void:
+	match need():
+		&"discard":
+			if _discard[r] < game.hand[human][r]:
+				_discard[r] += 1
+			var total: int = 0
+			for n: int in _discard:
+				total += n
+			if total >= game.discard_need[human]:
+				var cards: Array = Array(_discard)
+				_discard.fill(0)
+				send({"p": human, "verb": "discard", "cards": cards})
+		&"pick":
+			_picks.append(r)
+			if _pick_kind == TableGame.Dev.MONOPOLY:
+				send({"p": human, "verb": "dev", "kind": _pick_kind, "a": r})
+				_picks.clear()
+			elif _picks.size() == 2:
+				send({"p": human, "verb": "dev", "kind": _pick_kind, "a": _picks[0], "b": _picks[1]})
+				_picks.clear()
+
+
+func arm(mode: StringName) -> void:
+	_note = ""
+	_mode = &"" if _mode == mode else mode
+
+
+func play_dev(kind: int) -> void:
+	_panel = &""
+	if kind == TableGame.Dev.PLENTY or kind == TableGame.Dev.MONOPOLY:
+		_pick_kind = kind
+		_picks.clear()
+		_mode = &"pick"
+	else:
+		send({"p": human, "verb": "dev", "kind": kind})
+
+
+# ---------------- Tempo ----------------
+
+func _process(delta: float) -> void:
+	if not visible or game == null:
+		return
+	_time += delta
+	_layout()
+	if game.phase != TableGame.Phase.OVER and game.actor() != human:
+		_wait += delta
+		if _wait >= bot_delay:
+			_wait = 0.0
+			var p: int = game.actor()
+			var why: String = game.command(TableBot.next_command(game, p))
+			if why != "" and game.phase == TableGame.Phase.MAIN:
+				game.command({"p": p, "verb": "end"})
+			_after_command()
+	else:
+		_wait = 0.0
+	for k: int in range(_fly.size() - 1, -1, -1):
+		if _time - float(_fly[k]["t0"]) > 0.9:
+			_fly.remove_at(k)
+	queue_redraw()
+
+
+func _after_command() -> void:
+	if game.roll_serial == _seen_roll:
+		return
+	_seen_roll = game.roll_serial
+	_roll_time = _time
+	for gain: Vector4i in game.last_gains:
+		var to: Vector2 = _res_pos[gain.z] if gain.y == human else _chip_pos[gain.y]
+		_fly.append({"from": _point(game.board.hex_center(gain.x)), "to": to, "res": gain.z, "t0": _time + 0.25})
+
+
+func _layout() -> void:
+	_text_top = size.y - 196.0
+	var area := Rect2(8.0, 170.0, size.x - 16.0, _text_top - 176.0)
+	_side = minf(area.size.x / 9.9, area.size.y / 9.3)
+	_origin = area.get_center()
+
+
+func _point(unit: Vector2) -> Vector2:
+	return _origin + unit * _side
+
+
+# ---------------- Tocchi ----------------
+
+func _gui_input(event: InputEvent) -> void:
+	var click := event as InputEventMouseButton
+	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or game == null:
+		return
+	accept_event()
+	for k: int in range(_hits.size() - 1, -1, -1):
+		var rect: Rect2 = _hits[k]["rect"]
+		if rect.has_point(click.position):
+			var action: Callable = _hits[k]["action"]
+			action.call()
+			return
+	var b: TableBoard = game.board
+	var best_v: int = -1
+	var best_e: int = -1
+	var dv: float = _side * 0.5
+	var de: float = _side * 0.5
+	for v: int in b.vertex_pos.size():
+		var d: float = click.position.distance_to(_point(b.vertex_pos[v]))
+		if d < dv:
+			dv = d
+			best_v = v
+	for e: int in b.edge_a.size():
+		var d2: float = click.position.distance_to(_point(b.edge_mid(e)))
+		if d2 < de:
+			de = d2
+			best_e = e
+	match need():
+		&"spot", &"outpost", &"city":
+			if best_v >= 0:
+				tap_vertex(best_v)
+		&"first_trail", &"trail":
+			if best_e >= 0:
+				tap_edge(best_e)
+		&"raider":
+			var hex: Vector2i = HexGrid.from_point(click.position - _origin, _side)
+			var h: int = b.hexes.find(hex)
+			if h >= 0:
+				tap_hex(h)
+
+
+# ---------------- Disegno ----------------
+
+func _say(pos: Vector2, text: String, font_size: int, color: Color, bold: bool = false, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT, width: float = -1.0) -> void:
+	draw_string(_bold if bold else _font, pos, text, align, width, font_size, color)
+
+
+func _box(rect: Rect2, fill: Color, border: Color = Color(0, 0, 0, 0), radius: int = 8) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.set_corner_radius_all(radius)
+	if border.a > 0.0:
+		style.border_color = border
+		style.set_border_width_all(2)
+	draw_style_box(style, rect)
+
+
+func _hit(rect: Rect2, action: Callable) -> void:
+	_hits.append({"rect": rect, "action": action})
+
+
+## Un pulsante disegnato: titolo, eventuale costo in risorse, e il suo rettangolo da toccare.
+func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primary: bool = false, cost: Array[int] = [], lit: bool = false) -> void:
+	var fill: Color = Color("e8c46a") if primary and enabled else (Color("2a3a66") if lit else Color("1c2440"))
+	_box(rect, fill if enabled or lit else Color("121728"), GOLD if lit else Color(0.55, 0.68, 1.0, 0.25))
+	var ink: Color = Color("1a1405") if primary and enabled else (INK if enabled or lit else Color("5a6480"))
+	var has_cost: bool = not cost.is_empty()
+	_say(Vector2(rect.position.x, rect.get_center().y + (-2.0 if has_cost else 5.0)), title, 14, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	if has_cost:
+		var parts: Array[Vector2i] = []
+		for r: int in cost.size():
+			if cost[r] > 0:
+				parts.append(Vector2i(r, cost[r]))
+		var step: float = 24.0
+		var x: float = rect.get_center().x - step * (parts.size() - 1) * 0.5
+		for part: Vector2i in parts:
+			var lacking: bool = game.hand[maxi(human, 0)][part.x] < part.y
+			draw_res(Vector2(x - 4.0, rect.end.y - 13.0), part.x, 5.0, RES_COLORS[part.x] if enabled or not lacking else Color(RES_COLORS[part.x], 0.35))
+			_say(Vector2(x + 3.0, rect.end.y - 8.0), str(part.y), 11, RED if lacking else ink)
+			x += step
+	if enabled or lit:
+		_hit(rect, action)
+
+
+## La forma di ogni risorsa: foglia, filo, chicco, mattone, lingotto.
+func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
+	match r:
+		0:
+			draw_circle(c, k, color)
+		1:
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k * 1.2), c + Vector2(k * 1.2, 0), c + Vector2(0, k * 1.2), c + Vector2(-k * 1.2, 0)]), color)
+		2:
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k * 1.2), c + Vector2(k * 1.1, k), c + Vector2(-k * 1.1, k)]), color)
+		3:
+			draw_rect(Rect2(c - Vector2(k * 1.2, k * 0.75), Vector2(k * 2.4, k * 1.5)), color)
+		_:
+			var pts := PackedVector2Array()
+			for i: int in 6:
+				pts.append(c + Vector2.from_angle(TAU * i / 6.0) * k * 1.15)
+			draw_colored_polygon(pts, color)
+
+
+func _draw() -> void:
+	_hits.clear()
+	draw_rect(Rect2(Vector2.ZERO, size), BACK)
+	if game == null:
+		return
+	var pulse: float = 0.5 + 0.5 * sin(_time * 5.0)
+	var what: StringName = need()
+	_draw_top(what, pulse)
+	_draw_board(what, pulse)
+	_draw_flights()
+	_draw_message(what)
+	_draw_buttons(what)
+	if _panel == &"trade":
+		_draw_trade()
+	elif _panel == &"cards":
+		_draw_cards()
+	elif _panel == &"help":
+		_draw_help()
+	if what == &"over":
+		_draw_over()
+
+
+func _draw_top(what: StringName, pulse: float) -> void:
+	var g: TableGame = game
+	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
+	_say(Vector2(12, 30), "Fondazione" if setup else "Turno %d" % g.turn, 20, INK, true)
+	var who: int = g.actor()
+	_say(Vector2(12, 50), "Tocca a te" if who == human else "Gioca %s" % g.names[who], 13, COLORS[who])
+	_button(Rect2(size.x - 76.0, 8.0, 66.0, 34.0), "Menu", true, func() -> void: menu_requested.emit())
+	_button(Rect2(size.x - 118.0, 8.0, 36.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help")
+	# I quattro giocatori: punti, risorse in mano, primati.
+	var chip_w: float = (size.x - 16.0 - 18.0) / 4.0
+	for p: int in g.players:
+		var rect := Rect2(8.0 + p * (chip_w + 6.0), 60.0, chip_w, 46.0)
+		_chip_pos[p] = rect.get_center()
+		var target: bool = what == &"victim" and g.raider_victims(_raid_hex, human).has(p)
+		_box(rect, BOX, Color(GREEN, 0.5 + 0.5 * pulse) if target else (COLORS[p] if p == who else Color(0, 0, 0, 0)))
+		_say(rect.position + Vector2(8, 17), g.names[p], 13, COLORS[p], true)
+		_say(rect.position + Vector2(0, 22), str(g.points(p) if p == human else g.public_points(p)), 22, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 8.0)
+		var marks: String = "%d ris." % g.hand_total(p)
+		if g.route_holder == p:
+			marks += " · S"
+		if g.guard_holder == p:
+			marks += " · G"
+		_say(rect.position + Vector2(8, 38), marks, 10, DIM)
+		if target:
+			_hit(rect, tap_player.bind(p))
+	# Le risorse della persona.
+	var me: int = maxi(human, 0)
+	var cell: float = (size.x - 16.0) / 5.0
+	for r: int in TableBoard.RES_COUNT:
+		var rect2 := Rect2(8.0 + r * cell, 112.0, cell - 4.0, 50.0)
+		_res_pos[r] = rect2.position + Vector2(18.0, 20.0)
+		var active: bool = what == &"discard" or what == &"pick"
+		_box(rect2, BOX, Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(0, 0, 0, 0))
+		draw_res(_res_pos[r], r, 8.0, RES_COLORS[r])
+		var count: int = g.hand[me][r] - (_discard[r] if what == &"discard" else 0)
+		_say(rect2.position + Vector2(34, 27), str(count), 20, INK, true)
+		_say(rect2.position + Vector2(0, 44), TableBoard.RES_NAMES[r], 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, rect2.size.x)
+		if active:
+			_hit(rect2, tap_resource.bind(r))
+
+
+func _draw_board(what: StringName, pulse: float) -> void:
+	var g: TableGame = game
+	var b: TableBoard = g.board
+	var rolled: int = g.dice.x + g.dice.y
+	var fresh_roll: bool = _time - _roll_time < 1.6
+	# Il mare attorno e gli approdi.
+	draw_circle(_origin, _side * 5.0, Color("0b1730"))
+	for i: int in b.harbor_edge.size():
+		var e: int = b.harbor_edge[i]
+		var mid: Vector2 = b.edge_mid(e)
+		var at: Vector2 = _point(mid + mid.normalized() * 0.72)
+		draw_line(at, _point(b.vertex_pos[b.edge_a[e]]), Color(DIM, 0.5), 1.5, true)
+		draw_line(at, _point(b.vertex_pos[b.edge_b[e]]), Color(DIM, 0.5), 1.5, true)
+		draw_circle(at, _side * 0.3, Color("1a2748"))
+		var kind: int = b.harbor_kind[i]
+		if kind == TableBoard.ANY:
+			_say(at + Vector2(-_side * 0.3, 4.0), "3:1", 10, INK, false, HORIZONTAL_ALIGNMENT_CENTER, _side * 0.6)
+		else:
+			draw_res(at + Vector2(-4.0, 0.0), kind, 4.0, RES_COLORS[kind])
+			_say(at + Vector2(2.0, 4.0), "2", 10, INK)
+	# Le caselle.
+	for h: int in b.hexes.size():
+		var center: Vector2 = _point(b.hex_center(h))
+		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.97)
+		var t: int = b.terrain[h]
+		var hot: bool = fresh_roll and b.token[h] == rolled and h != g.raider_hex
+		draw_colored_polygon(corners, TERRAIN_COLORS[t].lightened(0.25 * pulse) if hot else TERRAIN_COLORS[t])
+		corners.append(corners[0])
+		draw_polyline(corners, Color(GREEN, 0.5 + 0.4 * pulse) if what == &"raider" and h != g.raider_hex else Color(0, 0, 0, 0.45), 2.0, true)
+		if t != TableBoard.Terrain.WASTE:
+			draw_res(center + Vector2(0, -_side * 0.48), t, _side * 0.13, Color(RES_COLORS[t], 0.85))
+			var n: int = b.token[h]
+			var strong: bool = n == 6 or n == 8
+			draw_circle(center + Vector2(0, _side * 0.12), _side * 0.34, Color(0.04, 0.05, 0.1, 0.85))
+			_say(center + Vector2(-_side, _side * 0.22), str(n), 17 if strong else 15, RED if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
+			var dots: int = TableBoard.pips(n)
+			for d: int in dots:
+				draw_circle(center + Vector2((d - (dots - 1) * 0.5) * 4.0, _side * 0.34), 1.3, RED if strong else DIM)
+		if h == g.raider_hex:
+			var star := PackedVector2Array()
+			for i: int in 10:
+				star.append(center + Vector2(_side * 0.45, -_side * 0.05) + Vector2.from_angle(TAU * i / 10.0 + _time * 0.5) * _side * (0.24 if i % 2 == 0 else 0.11))
+			draw_colored_polygon(star, Color("b3202a"))
+			draw_circle(center + Vector2(_side * 0.45, -_side * 0.05), _side * 0.07, Color("12060a"))
+	# I sentieri.
+	for e: int in b.edge_a.size():
+		var a: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
+		var c: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+		if g.edge_owner[e] >= 0:
+			draw_line(a.lerp(c, 0.16), c.lerp(a, 0.16), Color(0, 0, 0, 0.8), 8.0, true)
+			draw_line(a.lerp(c, 0.16), c.lerp(a, 0.16), COLORS[g.edge_owner[e]], 5.0, true)
+	if what == &"first_trail" or what == &"trail":
+		var open: PackedInt32Array = g.setup_edges() if what == &"first_trail" else g.trail_edges(human)
+		for e: int in open:
+			var a2: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
+			var c2: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+			draw_line(a2.lerp(c2, 0.18), c2.lerp(a2, 0.18), Color(GREEN, 0.45 + 0.5 * pulse), 6.0, true)
+	# Avamposti e città.
+	for v: int in b.vertex_pos.size():
+		var o: int = g.vertex_owner[v]
+		if o < 0:
+			continue
+		var p: Vector2 = _point(b.vertex_pos[v])
+		var k: float = _side * 0.2
+		var shape: PackedVector2Array
+		if g.vertex_level[v] == 1:
+			shape = PackedVector2Array([p + Vector2(-k, k * 0.8), p + Vector2(-k, -k * 0.2), p + Vector2(0, -k), p + Vector2(k, -k * 0.2), p + Vector2(k, k * 0.8)])
+		else:
+			shape = PackedVector2Array([p + Vector2(-k * 1.4, k * 0.9), p + Vector2(-k * 1.4, -k * 0.2), p + Vector2(-k * 0.2, -k * 0.2),
+				p + Vector2(-k * 0.2, -k * 1.0), p + Vector2(k * 0.6, -k * 1.6), p + Vector2(k * 1.4, -k * 1.0), p + Vector2(k * 1.4, k * 0.9)])
+		draw_colored_polygon(shape, COLORS[o])
+		shape.append(shape[0])
+		draw_polyline(shape, Color(0, 0, 0, 0.9), 2.0, true)
+	var spots := PackedInt32Array()
+	match what:
+		&"spot":
+			spots = g.free_spots()
+		&"outpost":
+			spots = g.outpost_spots(human)
+		&"city":
+			spots = g.city_spots(human)
+	for v: int in spots:
+		draw_arc(_point(b.vertex_pos[v]), 6.0 + 2.5 * pulse, 0.0, TAU, 16, Color(GREEN, 0.5 + 0.5 * pulse), 2.5, true)
+	# I dadi dell'ultimo tiro.
+	if g.dice != Vector2i.ZERO:
+		var base := Vector2(14.0, 176.0)
+		for i: int in 2:
+			var face := Rect2(base + Vector2(i * 30.0, 0.0), Vector2(26.0, 26.0))
+			_box(face, Color("e9edf7"), Color(0, 0, 0, 0), 5)
+			_say(face.position + Vector2(0, 19), str(g.dice.x if i == 0 else g.dice.y), 16, Color("10131f"), true, HORIZONTAL_ALIGNMENT_CENTER, 26.0)
+		_say(base + Vector2(64.0, 20.0), "= %d" % rolled, 18, RED if rolled == 7 else GOLD, true)
+
+
+func _draw_flights() -> void:
+	for f: Dictionary in _fly:
+		var t: float = clampf((_time - float(f["t0"])) / 0.6, 0.0, 1.0)
+		if t <= 0.0:
+			continue
+		var from: Vector2 = f["from"]
+		var to: Vector2 = f["to"]
+		var res: int = f["res"]
+		draw_res(from.lerp(to, t * t * (3.0 - 2.0 * t)) + Vector2(0, -22.0 * sin(t * PI)), res, 7.0, RES_COLORS[res])
+
+
+func _message(what: StringName) -> String:
+	var g: TableGame = game
+	match what:
+		&"wait":
+			return g.events[g.events.size() - 1] if not g.events.is_empty() else ""
+		&"spot":
+			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
+		&"first_trail":
+			return "Ora un sentiero: tocca un lato verde accanto all'avamposto."
+		&"roll":
+			return "Tocca «Tira i dadi»."
+		&"discard":
+			var left: int = g.discard_need[human]
+			for n: int in _discard:
+				left -= n
+			return "È uscito 7 e hai più di 7 risorse: tocca in alto quelle da scartare. Ne mancano %d." % left
+		&"raider":
+			return "Sposta il Razziatore: tocca una casella. Finché ci resta, quella casella non produce."
+		&"victim":
+			return "Tocca in alto il rivale a cui rubare una risorsa."
+		&"trail":
+			return "Tocca un lato verde per stendere il sentiero."
+		&"outpost":
+			return "Tocca un cerchio verde: serve un tuo sentiero che ci arrivi." if not g.outpost_spots(human).is_empty() else "Nessun angolo libero raggiunto dai tuoi sentieri: stendi prima un sentiero."
+		&"city":
+			return "Tocca un tuo avamposto: diventa città e rende il doppio."
+		&"pick":
+			return "Tocca in alto la risorsa che vuoi." if _pick_kind == TableGame.Dev.MONOPOLY else "Tocca in alto due risorse da prendere."
+		&"over":
+			return ""
+	var got: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0])
+	var any: bool = false
+	for gain: Vector4i in g.last_gains:
+		if gain.y == human:
+			got[gain.z] += gain.w
+			any = true
+	if not any:
+		return "Questo tiro non ti ha dato niente. Costruisci, scambia o passa il turno."
+	var parts: PackedStringArray = []
+	for r: int in TableBoard.RES_COUNT:
+		if got[r] > 0:
+			parts.append("%d %s" % [got[r], TableBoard.RES_NAMES[r]])
+	return "Hai ricevuto %s. Costruisci, scambia o passa il turno." % ", ".join(parts)
+
+
+func _draw_message(what: StringName) -> void:
+	var rect := Rect2(8.0, _text_top, size.x - 16.0, 62.0)
+	_box(rect, BOX, Color(GOLD, 0.6) if what != &"wait" else Color(0, 0, 0, 0))
+	var text: String = _note if _note != "" else _message(what)
+	draw_multiline_string(_font, rect.position + Vector2(10, 19), text, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 20.0, 13, 3, RED if _note != "" else INK)
+
+
+func _draw_buttons(what: StringName) -> void:
+	var g: TableGame = game
+	var top: float = _text_top + 70.0
+	var w: float = size.x - 16.0
+	if what == &"roll":
+		var has_guard: bool = g.devs[human][TableGame.Dev.GUARD] > 0 and not g.dev_played
+		_button(Rect2(8.0, top, w if not has_guard else w * 0.62, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "roll"}), true)
+		if has_guard:
+			_button(Rect2(8.0 + w * 0.64, top, w * 0.36, 112.0), "Guardiano", true, play_dev.bind(TableGame.Dev.GUARD))
+		return
+	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over":
+		# Mentre giocano gli altri: le ultime mosse.
+		var lines: int = mini(5, g.events.size() - 1)
+		for i: int in lines:
+			_say(Vector2(14.0, top + 16.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17))
+		return
+	var busy: bool = what == &"discard" or what == &"raider" or what == &"victim" or what == &"pick"
+	var free: bool = what != &"trail" or g.free_trails == 0
+	var bw: float = (w - 18.0) / 4.0
+	_button(Rect2(8.0, top, bw, 54.0), "Sentiero", not busy and g.trails_left[human] > 0 and (g.free_trails > 0 or g.can_pay(human, TableGame.COST_TRAIL)),
+		arm.bind(&"trail"), false, TableGame.COST_TRAIL, what == &"trail")
+	_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Avamposto", not busy and free and g.outposts_left[human] > 0 and g.can_pay(human, TableGame.COST_OUTPOST),
+		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost")
+	_button(Rect2(8.0 + (bw + 6.0) * 2.0, top, bw, 54.0), "Città", not busy and free and g.cities_left[human] > 0 and g.can_pay(human, TableGame.COST_CITY) and not g.city_spots(human).is_empty(),
+		arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city")
+	_button(Rect2(8.0 + (bw + 6.0) * 3.0, top, bw, 54.0), "Carta", not busy and free and not g.deck.is_empty() and g.can_pay(human, TableGame.COST_DEV),
+		func() -> void: send({"p": human, "verb": "buy_dev"}), false, TableGame.COST_DEV)
+	var cw: float = (w - 12.0) / 3.0
+	_button(Rect2(8.0, top + 60.0, cw, 52.0), "Scambia", not busy and free, func() -> void:
+		_give = [0, 0, 0, 0, 0]
+		_take = [0, 0, 0, 0, 0]
+		_trade_note = ""
+		_panel = &"trade")
+	_button(Rect2(8.0 + cw + 6.0, top + 60.0, cw, 52.0), "Le tue carte (%d)" % g.dev_total(human), not busy and free and g.dev_total(human) > 0, func() -> void: _panel = &"cards")
+	_button(Rect2(8.0 + (cw + 6.0) * 2.0, top + 60.0, cw, 52.0), "Fine turno", not busy and free, func() -> void: send({"p": human, "verb": "end"}), true)
+
+
+## Un pannello sopra la parte bassa dello schermo; i tocchi fuori lo chiudono.
+func _open_panel(height: float, title: String) -> Rect2:
+	_hit(Rect2(Vector2.ZERO, size), func() -> void: _panel = &"")
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	var rect := Rect2(8.0, size.y - height - 8.0, size.x - 16.0, height)
+	_box(rect, Color("10162a"), GOLD, 12)
+	_hit(rect, func() -> void: pass)
+	_say(rect.position + Vector2(14, 28), title, 18, GOLD, true)
+	_button(Rect2(rect.end.x - 84.0, rect.position.y + 8.0, 74.0, 32.0), "Chiudi", true, func() -> void: _panel = &"")
+	return rect
+
+
+func _draw_trade() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(330.0, "Scambia")
+	var cell: float = (rect.size.x - 24.0) / 5.0
+	var rows: Array = [["Dai", _give, 62.0], ["Vuoi", _take, 142.0]]
+	for row: Array in rows:
+		var list: Array = row[1]
+		var y: float = rect.position.y + float(row[2])
+		_say(Vector2(rect.position.x + 14.0, y - 6.0), str(row[0]), 12, DIM)
+		for r: int in TableBoard.RES_COUNT:
+			var box := Rect2(rect.position.x + 12.0 + r * cell, y, cell - 4.0, 56.0)
+			var n: int = int(list[r])
+			_box(box, Color("1c2440"), RES_COLORS[r] if n > 0 else Color(0, 0, 0, 0))
+			draw_res(box.position + Vector2(16, 18), r, 7.0, RES_COLORS[r])
+			_say(box.position + Vector2(30, 25), str(n), 20, INK if n > 0 else DIM, true)
+			var giving: bool = str(row[0]) == "Dai"
+			var limit: int = g.hand[human][r] if giving else 4
+			_say(box.position + Vector2(0, 48), "hai %d" % g.hand[human][r] if giving else "%d:1" % g.ratio(human, r), 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+			_hit(box, func() -> void:
+				list[r] = 0 if int(list[r]) >= limit else int(list[r]) + 1
+				_trade_note = "")
+	_say(Vector2(rect.position.x + 14.0, rect.position.y + 222.0), "Sotto «Vuoi»: quante uguali chiede la riserva per darne una.", 11, DIM)
+	var note: String = _trade_note if _trade_note != "" else _bank_hint()
+	_say(Vector2(rect.position.x + 14.0, rect.position.y + 244.0), note, 12, INK)
+	var bw: float = (rect.size.x - 30.0) / 2.0
+	_button(Rect2(rect.position.x + 12.0, rect.end.y - 64.0, bw, 52.0), "Con la riserva", _bank_plan().x >= 0, _trade_bank)
+	_button(Rect2(rect.position.x + 18.0 + bw, rect.end.y - 64.0, bw, 52.0), "Proponi ai rivali", _sum(_give) > 0 and _sum(_take) > 0, _trade_rivals, true)
+
+
+func _sum(list: Array) -> int:
+	var total: int = 0
+	for n: int in list:
+		total += n
+	return total
+
+
+## La risorsa che si darebbe alla riserva e quante ne servono (x < 0 = lo scambio non torna).
+func _bank_plan() -> Vector2i:
+	var give: int = -1
+	for r: int in TableBoard.RES_COUNT:
+		if int(_give[r]) > 0:
+			if give >= 0:
+				return Vector2i(-1, 0)
+			give = r
+	var wanted: int = _sum(_take)
+	if give < 0 or wanted == 0 or int(_take[give]) > 0:
+		return Vector2i(-1, 0)
+	var needed: int = game.ratio(human, give) * wanted
+	return Vector2i(give, needed) if int(_give[give]) == needed else Vector2i(-1, needed)
+
+
+func _bank_hint() -> String:
+	var plan: Vector2i = _bank_plan()
+	if plan.x >= 0:
+		return "La riserva accetta."
+	if plan.y > 0:
+		return "Per la riserva servono %d risorse uguali." % plan.y
+	return "Scegli che cosa dai e che cosa vuoi."
+
+
+func _trade_bank() -> void:
+	var plan: Vector2i = _bank_plan()
+	if plan.x < 0:
+		return
+	for r: int in TableBoard.RES_COUNT:
+		for i: int in int(_take[r]):
+			var why: String = game.command({"p": human, "verb": "bank", "give": plan.x, "get": r})
+			if why != "":
+				_trade_note = why
+				return
+	_panel = &""
+
+
+func _trade_rivals() -> void:
+	for step: int in range(1, game.players):
+		var q: int = (human + step) % game.players
+		if TableBot.accepts(game, q, human, _give, _take):
+			var why: String = game.command({"p": human, "verb": "trade", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
+			if why == "":
+				_panel = &""
+				_note = ""
+				return
+	_trade_note = "Nessun rivale accetta. Prova a offrire di più o a chiedere altro."
+
+
+func _draw_cards() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(360.0, "Le tue carte")
+	var y: float = rect.position.y + 52.0
+	for kind: int in TableGame.Dev.size():
+		var ready: int = g.devs[human][kind]
+		var total: int = ready + g.fresh[human][kind]
+		if total == 0:
+			continue
+		_say(Vector2(rect.position.x + 14.0, y + 16.0), "%s × %d" % [TableGame.DEV_NAMES[kind], total], 15, INK, true)
+		draw_multiline_string(_font, Vector2(rect.position.x + 14.0, y + 33.0), TableGame.DEV_TEXT[kind], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 120.0, 11, 2, DIM)
+		if kind != TableGame.Dev.FINDING:
+			var can: bool = ready > 0 and not g.dev_played
+			_button(Rect2(rect.end.x - 94.0, y + 6.0, 82.0, 40.0), "Gioca" if ready > 0 else "Dal prossimo", can, play_dev.bind(kind), true)
+		y += 58.0
+	if g.dev_played:
+		_say(Vector2(rect.position.x + 14.0, rect.end.y - 14.0), "Hai già giocato una carta in questo turno.", 11, DIM)
+
+
+func _draw_help() -> void:
+	var rect: Rect2 = _open_panel(400.0, "Come si vince")
+	var y: float = rect.position.y + 60.0
+	for line: String in HELP:
+		draw_multiline_string(_font, Vector2(rect.position.x + 14.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 28.0, 13, 3, INK)
+		y += 22.0 * ceilf(_font.get_multiline_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 28.0, 13).y / _font.get_height(13)) + 6.0
+
+
+func _draw_over() -> void:
+	var g: TableGame = game
+	_hit(Rect2(Vector2.ZERO, size), func() -> void: pass)
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
+	var rect := Rect2(24.0, size.y * 0.5 - 170.0, size.x - 48.0, 340.0)
+	_box(rect, Color("10162a"), GOLD, 14)
+	_say(rect.position + Vector2(0, 44), "Hai vinto!" if g.winner == human else "Ha vinto %s" % g.names[g.winner], 26, COLORS[g.winner], true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	_say(rect.position + Vector2(0, 68), "in %d turni" % g.turn, 12, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	for p: int in g.players:
+		var y: float = rect.position.y + 106.0 + p * 34.0
+		_say(Vector2(rect.position.x + 28.0, y), g.names[p], 17, COLORS[p], true)
+		_say(Vector2(rect.position.x, y), "%d punti" % g.points(p), 17, INK, false, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 28.0)
+	var bw: float = (rect.size.x - 42.0) / 2.0
+	_button(Rect2(rect.position.x + 14.0, rect.end.y - 68.0, bw, 52.0), "Menu", true, func() -> void: menu_requested.emit())
+	_button(Rect2(rect.position.x + 28.0 + bw, rect.end.y - 68.0, bw, 52.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)

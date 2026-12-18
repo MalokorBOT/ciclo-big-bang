@@ -91,6 +91,8 @@ var _hazard_panel: PanelContainer
 var _details_open: bool = false
 var _match_bar: MatchBar
 var _board: BoardView
+## Il gioco da tavolo sul pianeta: è lo schermo della partita di una persona.
+var _table: TableView
 ## Vero mentre il giocatore guarda il sistema solare invece della plancia.
 var _peek: bool = false
 var _back_button: Button
@@ -348,6 +350,10 @@ func _build_board() -> void:
 	_board.peek_requested.connect(func() -> void:
 		_peek = true
 		set_map_open(false))
+	_table = TableView.new()
+	_table.visible = false
+	add_child(_table)
+	_table.menu_requested.connect(open_intro)
 	_back_button = Button.new()
 	_back_button.text = "Torna alla plancia"
 	_back_button.theme_type_variation = UiTheme.SELECTED_BUTTON
@@ -916,6 +922,7 @@ func _build_intro() -> void:
 	_intro.tutorial_requested.connect(func() -> void: _start_match(true))
 	_intro.resume_requested.connect(close_intro)
 	_intro.watch_requested.connect(func() -> void:
+		_table.visible = false
 		if not Cosmos.is_universal():
 			Sim.set_mode(SimClock.Mode.UNIVERSAL)
 		close_intro())
@@ -925,17 +932,17 @@ func _build_intro() -> void:
 	open_intro()
 
 
-func _start_match(guided: bool) -> void:
+func _start_match(_guided: bool) -> void:
 	if Cosmos.is_universal():
 		Sim.set_mode(SimClock.Mode.LOCAL)
 	elif not Cosmos.autoplay:
 		# C'era già una partita: se ne comincia una nuova, da un nuovo Big Bang.
 		Cosmos.restart_cycle()
-	Cosmos.tutorial = guided
-	ask_start = true
-	Cosmos.take_seat()
+	Cosmos.tutorial = false
+	# La partita è il gioco da tavolo sul pianeta; l'universo dietro resta fermo.
+	_table.start(randi())
+	_table.visible = true
 	close_intro()
-	begin_start_choice()
 
 
 func _tutorial_done() -> bool:
@@ -955,6 +962,8 @@ func open_intro() -> void:
 	if _intro.visible and Sim.clock.speed == 0.0:
 		return
 	_speed_before_intro = maxf(Sim.clock.speed, 1.0)
+	_intro.table_running = _table.visible and _table.game != null and _table.game.phase != TableGame.Phase.OVER
+	_intro.show_home()
 	_intro.visible = true
 	if not Cosmos.is_universal():
 		Sim.set_speed(0.0)
@@ -985,21 +994,24 @@ func close_intro() -> void:
 	if not Cosmos.is_universal():
 		Sim.set_speed(_speed_before_intro)
 	started.emit()
-	if Cosmos.galaxy != null and Cosmos.galaxy.steps_done < 600:
+	if Cosmos.galaxy != null and Cosmos.galaxy.steps_done < 600 and not _table.visible:
 		play_big_bang()
 
 
 func _process(delta: float) -> void:
 	var playing: bool = board_mode()
+	var at_table: bool = _table.visible and not _intro.visible
+	if at_table and Sim.clock.speed != 0.0 and not Cosmos.is_universal():
+		Sim.set_speed(0.0)
 	if not playing:
 		_peek = false
 	_board.visible = playing and not _peek and not _intro.visible and not _big_bang.is_playing()
 	# Quando gioca una persona il vecchio pannello si vede solo se guarda il sistema solare (non durante il Big Bang).
-	_top_box.get_parent().visible = not playing or _peek
-	_match_bar.get_parent().get_parent().visible = not playing or _peek
+	_top_box.get_parent().visible = (not playing or _peek) and not _table.visible
+	_match_bar.get_parent().get_parent().visible = (not playing or _peek) and not _table.visible
 	_match_bar.visible = not playing
 	_back_button.visible = playing and _peek and not _intro.visible
-	get_viewport().disable_3d = _board.visible
+	get_viewport().disable_3d = _board.visible or _table.visible
 	_match_bar.locked = _intro.visible or _choice_pending or _map.choosing_start or _board.picking_start or _big_bang.is_playing()
 	_match_bar.route_pick = _map.selected if _map.visible else -1
 	_map.picking_route = _match_bar.is_picking_route()

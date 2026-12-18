@@ -45,6 +45,9 @@ const TESTS: Array[String] = [
 	"test_hex",
 	"test_board_rules",
 	"test_moves",
+	"test_table_board",
+	"test_table_rules",
+	"test_table_bots",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1471,4 +1474,108 @@ func test_moves() -> bool:
 	for r: int in 4:
 		sum += m.yield_of(0)[r]
 	check(total == sum, "mosse: la resa per casella somma alla resa totale")
+	return true
+
+
+func test_table_board() -> bool:
+	var b: TableBoard = TableBoard.make(7)
+	check(b.hexes.size() == 19 and b.vertex_pos.size() == 54 and b.edge_a.size() == 72, "plancia: 19 caselle, 54 angoli, 72 lati")
+	check(b.coast.size() == 30 and b.harbor_edge.size() == 9, "plancia: 30 lati di costa, 9 approdi")
+	var lands := PackedInt32Array([0, 0, 0, 0, 0, 0])
+	var sum_pips: int = 0
+	for h: int in b.hexes.size():
+		lands[b.terrain[h]] += 1
+		sum_pips += TableBoard.pips(b.token[h])
+	check(Array(lands) == TableBoard.TERRAIN_MIX, "plancia: 4-4-4-3-3 terreni e una Desolazione")
+	check(sum_pips == 58 and b.token[b.waste] == 0, "plancia: tutti i 18 numeri, nessuno sulla Desolazione")
+	var shared: bool = false
+	for v: int in b.vertex_pos.size():
+		shared = shared or b.vertex_neighbors[v].size() < 2 or b.vertex_neighbors[v].size() > 3
+	check(not shared, "plancia: ogni angolo ha 2 o 3 vicini")
+	var same: TableBoard = TableBoard.make(7)
+	check(same.terrain == b.terrain and same.token == b.token and same.harbor_kind == b.harbor_kind, "plancia: stesso seme, stessa plancia")
+	check(TableBoard.make(8).terrain != b.terrain or TableBoard.make(8).token != b.token, "plancia: seme diverso, plancia diversa")
+	return true
+
+
+func test_table_rules() -> bool:
+	var g := TableGame.new(3)
+	var p: int = g.current
+	check(g.command({"p": (p + 1) % 4, "verb": "spot", "at": 0}) != "", "tavolo: fuori turno non si gioca")
+	check(g.command({"p": p, "verb": "spot", "at": 0}) == "", "tavolo: si fonda il primo avamposto")
+	var near: int = g.board.vertex_neighbors[0][0]
+	check(not g.spot_free(near), "tavolo: non si fonda accanto a un altro avamposto")
+	check(g.command({"p": p, "verb": "trail", "at": g.setup_edges()[0]}) == "", "tavolo: il sentiero parte dall'avamposto")
+	# Le fondazioni le finiscono i bot; poi si controllano le regole del turno.
+	while g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL:
+		g.command(TableBot.next_command(g, g.actor()))
+	var placed: int = 0
+	var cards: int = 0
+	for q: int in 4:
+		placed += TableGame.OUTPOSTS - g.outposts_left[q]
+		cards += g.hand_total(q)
+	check(placed == 8 and g.phase == TableGame.Phase.ROLL and g.turn == 1, "tavolo: otto avamposti, poi si tirano i dadi")
+	check(cards > 0 and cards <= 12, "tavolo: la seconda fondazione dà le prime risorse")
+	p = g.current
+	check(g.command({"p": p, "verb": "end"}) != "", "tavolo: non si passa senza tirare")
+	check(g.command({"p": p, "verb": "roll"}) == "" and g.dice.x >= 1 and g.dice.y <= 6, "tavolo: si tirano due dadi")
+	var bank_total: int = 0
+	for r: int in 5:
+		bank_total += g.bank[r]
+	var held: int = 0
+	for q: int in 4:
+		held += g.hand_total(q)
+	check(bank_total + held == 95, "tavolo: le risorse non si creano dal nulla")
+	# Costi: senza risorse non si costruisce, con le risorse sì.
+	if g.phase == TableGame.Phase.MAIN:
+		g.hand[p] = PackedInt32Array([0, 0, 0, 0, 0])
+		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) != "", "tavolo: senza risorse niente sentiero")
+		g.hand[p] = PackedInt32Array([1, 0, 0, 1, 0])
+		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) == "" and g.hand_total(p) == 0, "tavolo: il sentiero costa Biomassa e Argilla")
+		g.hand[p] = PackedInt32Array([4, 0, 0, 0, 0])
+		check(g.command({"p": p, "verb": "bank", "give": 0, "get": 4}) == "" or g.ratio(p, 0) < 4, "tavolo: quattro uguali per una dalla riserva")
+		g.hand[p] = PackedInt32Array([0, 0, 2, 0, 3])
+		var spot: int = g.city_spots(p)[0]
+		var before: int = g.public_points(p)
+		check(g.command({"p": p, "verb": "build_city", "at": spot}) == "" and g.public_points(p) == before + 1, "tavolo: la città vale un punto in più")
+	# Il sentiero più lungo: cinque lati di fila danno 2 punti.
+	var lone := TableGame.new(11)
+	while lone.phase == TableGame.Phase.SPOT or lone.phase == TableGame.Phase.TRAIL:
+		lone.command(TableBot.next_command(lone, lone.actor()))
+	var me: int = lone.current
+	lone.command({"p": me, "verb": "roll"})
+	if lone.phase == TableGame.Phase.MAIN:
+		for i: int in 12:
+			if lone.route_len[me] >= 5:
+				break
+			lone.hand[me] = PackedInt32Array([1, 0, 0, 1, 0])
+			var open: PackedInt32Array = lone.trail_edges(me)
+			var best: int = open[0]
+			var best_len: int = -1
+			for e: int in open:
+				lone.edge_owner[e] = me
+				lone._update_routes()
+				if lone.route_len[me] > best_len:
+					best_len = lone.route_len[me]
+					best = e
+				lone.edge_owner[e] = -1
+			lone._update_routes()
+			lone.command({"p": me, "verb": "build_trail", "at": best})
+		check(lone.route_len[me] >= 5 and lone.route_holder == me, "tavolo: cinque lati di fila danno il sentiero più lungo")
+	return true
+
+
+func test_table_bots() -> bool:
+	var done: int = 0
+	var replays: int = 0
+	var over_goal: int = 0
+	for s: int in range(1, 9):
+		var g := TableGame.new(s)
+		if TableBot.play_out(g) > 0:
+			done += 1
+			over_goal += 1 if g.points(g.winner) >= TableGame.GOAL else 0
+			replays += 1 if TableGame.replay(s, g.record).digest() == g.digest() else 0
+	check(done == 8, "tavolo: otto partite tra bot arrivano in fondo")
+	check(over_goal == 8, "tavolo: chi vince ha almeno 10 punti")
+	check(replays == 8, "tavolo: stesso seme e stesso registro, stessa partita")
 	return true
