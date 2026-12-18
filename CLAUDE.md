@@ -69,4 +69,12 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   gas con la gravità calcolata su griglia (particle-mesh, equazione di Poisson con il fondo uniforme sottratto). Le
   prime stelle esplodono nei grumi e fabbricano ghiaccio, carbonio, silicio e metallo (`YIELDS`); `MIXING` rimescola.
   L'idoneità alla vita si ricalcola ogni `SolarSystemSim.ABIOGENESIS_EVERY` passi (era il costo più grosso).
+- Ecosistema: `systems/ecosystem_system.gd` aggiunge a ogni colonia pascolatori e predatori (`Colony.grazers`,
+  `Colony.hunters`, con il loro genoma) secondo il modello preda-predatore di Rosenzweig-MacArthur; compaiono per
+  evoluzione quando c'è cibo da abbastanza tempo. Ha un suo flusso di numeri casuali (`_rng_eco`).
+- Superficie: `world/surface/surface_view.gd` è la vista di una regione (pulsante "Superficie"): terreno da mappa di
+  altezze generata dal seme, con mare, ghiaccio e lava nelle percentuali della simulazione, e l'ecosistema in MultiMesh
+  (produttori fermi, pascolatori che vagano, predatori che inseguono). Sta su un livello di rendering a parte (2), con
+  camera, luce e cielo suoi. `tests/surface_shot.tscn -- cartella` fa le catture. I cubetti sulla sfera restano per la
+  vista dall'orbita.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

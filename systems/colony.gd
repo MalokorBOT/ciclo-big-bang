@@ -8,6 +8,11 @@ var biomass: float = 0.1
 ## Riserva di energia, 0..2.
 var energy: float = 0.4
 var age_steps: int = 0
+## Ecosistema (vedi EcosystemSystem): chi mangia i produttori e chi mangia loro, 0..1, con il loro aspetto.
+var grazers: float = 0.0
+var hunters: float = 0.0
+var grazer_genome: Genome
+var hunter_genome: Genome
 ## Ultime risposte del genoma (crescita, diffusione, assorbimento, emissione, quiescenza).
 var responses: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0])
 

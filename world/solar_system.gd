@@ -50,6 +50,8 @@ var _moon_rank := PackedInt32Array()
 @onready var _planets_root: Node3D = $Planets
 @onready var _hud: Hud = $Hud
 @onready var _sfx: Sfx = $Sfx
+var _surface: SurfaceView
+var _surface_planet: int = -1
 
 
 func _ready() -> void:
@@ -63,6 +65,9 @@ func _ready() -> void:
 	_hud.nudge_requested.connect(_on_nudge_requested)
 	_hud.purify_requested.connect(_on_purify_requested)
 	_hud.surface_requested.connect(_on_surface_requested)
+	_hud.region_requested.connect(_on_region_requested)
+	_surface = SurfaceView.new()
+	add_child(_surface)
 	_hud.travel_requested.connect(_on_travel_requested)
 	_hud.approach_chosen.connect(_on_approach_chosen)
 	_hud.reset_requested.connect(Cosmos.reset_everything)
@@ -95,6 +100,7 @@ func _on_big_bang(cycle_index: int) -> void:
 
 ## Il giocatore guarda un altro sistema: si ricostruiscono stella, orbite e pianeti.
 func _on_system_entered(_system: int) -> void:
+	_close_surface()
 	for view: PlanetView in _planet_views:
 		view.queue_free()
 	for mesh: MeshInstance3D in _orbit_meshes:
@@ -201,8 +207,7 @@ func _process(delta: float) -> void:
 	for i: int in _planet_views.size():
 		_planet_views[i].civilization = tech
 		_planet_views[i].set_camera_distance(_rig.distance if i == _selected else 99.0, _rig.camera().global_position)
-	_hud.set_surface_view(_selected >= 0 and _selected < _planet_views.size()
-		and _rig.wanted_distance() < _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII * 1.4)
+	_hud.set_surface_view(_surface.is_open())
 	_refresh_timer -= delta
 	if _refresh_timer <= 0.0:
 		_refresh_timer = REFRESH_INTERVAL
@@ -246,6 +251,7 @@ func _refresh() -> void:
 	for i: int in _planet_views.size():
 		_planet_views[i].refresh()
 		_draw_orbit(i, sim.planets[i])
+	_refresh_surface()
 	_hud.refresh()
 
 
@@ -295,6 +301,7 @@ func _to_display(au: Vector2) -> Vector3:
 # ---------------- Comandi del giocatore ----------------
 
 func _focus(planet: int) -> void:
+	_close_surface()
 	_selected = planet
 	_hud.select(planet)
 	if planet < 0 or planet >= _planet_views.size():
@@ -313,21 +320,69 @@ func _focus(planet: int) -> void:
 		_rig.focus_on(_planet_views[planet], maxf(PLANET_VIEW_DISTANCE, radius * 4.2), PLANET_LIFT)
 
 
-## Scende a guardare la superficie dall'alto, o risale alla vista del pianeta intero.
+## Apre la vista di una regione del pianeta scelto (la più viva), o la chiude.
 func _on_surface_requested() -> void:
-	if _selected < 0 or _selected >= _planet_views.size():
+	if _surface.is_open():
+		_close_surface()
 		return
-	var low: float = _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII
-	if _rig.wanted_distance() < low * 1.4:
-		_rig.focus_on(_planet_views[_selected], maxf(PLANET_VIEW_DISTANCE, low / SURFACE_VIEW_RADII * 4.2), PLANET_LIFT)
-	else:
-		# Scendendo, la camera va sopra la regione con più vita; se non c'è vita, sul lato illuminato dalla stella.
-		var from: Vector3 = _planet_views[_selected].life_direction()
-		if from.length() < 0.5:
-			var away: Vector3 = _planet_views[_selected].global_position
-			from = (-away.normalized() + Vector3.UP * 0.35).normalized() if away.length() > 0.01 else Vector3.UP
-		_rig.look_from(from)
-		_rig.focus_on(_planet_views[_selected], low, PLANET_LIFT * 0.4)
+	if _selected < 0 or _selected >= Cosmos.sim.planets.size():
+		return
+	var p: PlanetState = Cosmos.sim.planets[_selected]
+	var best: int = -1
+	var most: float = -1.0
+	for i: int in PlanetState.PLATES:
+		if p.detached[i] != 0:
+			continue
+		# Si sceglie la regione con più vita; senza vita, quella con più mare (o lava).
+		var value: float = (10.0 + p.colonies[i].biomass + p.colonies[i].grazers + p.colonies[i].hunters) if p.colonies[i] != null else maxf(p.liquid[i], p.lava[i])
+		if value > most:
+			most = value
+			best = i
+	if best < 0:
+		_hud.toast("Questo mondo è andato in pezzi: non c'è più una superficie da guardare.", 4.0)
+		return
+	_open_region(best)
+
+
+func _open_region(plate: int) -> void:
+	_surface_planet = _selected
+	_rig.set_process_unhandled_input(false)
+	var here: StarSystemState = Cosmos.current_system()
+	_surface.open(Cosmos.sim.planets[_selected], plate, Cosmos.sim.data.star.color, (here.seed_value if here != null else 1) + _selected * 7919 + plate * 131)
+	_refresh_surface()
+
+
+func _on_region_requested(step: int) -> void:
+	if not _surface.is_open():
+		return
+	var p: PlanetState = Cosmos.sim.planets[_surface_planet]
+	var plate: int = _surface.plate
+	for attempt: int in PlanetState.PLATES:
+		plate = posmod(plate + step, PlanetState.PLATES)
+		if p.detached[plate] == 0:
+			break
+	_open_region(plate)
+
+
+func _close_surface() -> void:
+	if _surface == null or not _surface.is_open():
+		return
+	_surface.close()
+	_surface_planet = -1
+	_rig.set_process_unhandled_input(true)
+	_hud.set_surface_info("", "")
+
+
+func _refresh_surface() -> void:
+	if not _surface.is_open():
+		return
+	if _surface_planet < 0 or _surface_planet >= Cosmos.sim.planets.size() or Cosmos.sim.planets[_surface_planet] != _surface.planet \
+			or _surface.planet.detached[_surface.plate] != 0:
+		_close_surface()
+		return
+	_surface.refresh()
+	var info: Array[String] = _surface.describe(_surface.planet.data.display_name)
+	_hud.set_surface_info(info[0], info[1])
 
 
 func _on_tapped(screen_position: Vector2) -> void:
@@ -377,7 +432,9 @@ func _on_life_born(planet: int, _plate: int) -> void:
 	# Solo la prima nascita del sistema ferma il gioco: le successive sono la stessa specie che riparte.
 	if Cosmos.sim.species_born <= 1:
 		_slow_down()
-		_focus(planet)
+		# Chi sta guardando una regione da vicino non viene strappato via: basta l'avviso.
+		if not _surface.is_open():
+			_focus(planet)
 
 
 func _on_raider_struck(planet: int, _plate: int) -> void:

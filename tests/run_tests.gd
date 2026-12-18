@@ -33,6 +33,7 @@ const TESTS: Array[String] = [
 	"test_big_bang",
 	"test_real_physics",
 	"test_giants_and_moons",
+	"test_ecosystem",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -757,4 +758,41 @@ func test_giants_and_moons() -> bool:
 	check(moons > 200 and ringed > 20, "formazione: nascono lune (%d) e anelli (%d)" % [moons, ringed])
 	check(outside == 0, "formazione: ogni luna sta dentro la sfera di Hill del suo pianeta e fuori dal pianeta (%d fuori posto)" % outside)
 	check(hidden_seas > 10, "formazione: le maree scaldano oceani nascosti sotto il ghiaccio (%d mondi)" % hidden_seas)
+	return true
+
+
+func test_ecosystem() -> bool:
+	# Una regione con tanti produttori: prima compaiono i pascolatori, poi i predatori, e nessuno esplode.
+	var planet := PlanetState.new(PlanetData.new())
+	var rng: RandomNumberGenerator = SimRandom.make(3, "eco")
+	planet.colonies[0] = Colony.new(Genome.random(rng), 0.8, 1.0)
+	var c: Colony = planet.colonies[0]
+	var first_grazer: int = -1
+	var first_hunter: int = -1
+	var top_grazers: float = 0.0
+	for step: int in 4000:
+		c.age_steps += 1
+		c.biomass = 0.8
+		EcosystemSystem.update(planet, rng)
+		if first_grazer < 0 and c.grazers > 0.0:
+			first_grazer = step
+		if first_hunter < 0 and c.hunters > 0.0:
+			first_hunter = step
+		top_grazers = maxf(top_grazers, c.grazers)
+	check(first_grazer >= EcosystemSystem.GRAZER_AGE and first_hunter > first_grazer, "ecosistema: prima i pascolatori (passo %d), poi i predatori (passo %d)" % [first_grazer, first_hunter])
+	check(c.grazers > 0.03 and c.hunters > 0.01 and top_grazers < 0.9, "ecosistema: la catena completa resta in equilibrio (pascolatori %.2f, predatori %.2f)" % [c.grazers, c.hunters])
+	var with_hunters: float = c.grazers
+	# Senza predatori i pascolatori sono di più.
+	c.hunters = 0.0
+	c.age_steps = 0
+	for step: int in 400:
+		c.biomass = 0.8
+		EcosystemSystem.update(planet, rng)
+	check(c.grazers > with_hunters * 1.15, "ecosistema: senza predatori i pascolatori aumentano (%.2f contro %.2f)" % [c.grazers, with_hunters])
+	# Se il cibo crolla, la catena crolla dall'alto.
+	for step: int in 600:
+		c.age_steps = 0
+		c.biomass = 0.03
+		EcosystemSystem.update(planet, rng)
+	check(c.grazers == 0.0 and c.hunters == 0.0, "ecosistema: senza produttori spariscono pascolatori e predatori")
 	return true

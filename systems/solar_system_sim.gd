@@ -61,6 +61,7 @@ const PURIFY_KEEP: float = 0.0
 const SHIELD_STEPS: int = 600
 
 var _rng_life: RandomNumberGenerator
+var _rng_eco: RandomNumberGenerator
 var _rng_surface: RandomNumberGenerator
 var _ended: bool = false
 
@@ -70,6 +71,7 @@ func _init(p_data: SystemData, universe_seed: int, p_cycle_index: int, memory: R
 	cycle_index = p_cycle_index
 	raider = RaiderAISystem.new(memory)
 	_rng_life = SimRandom.make(universe_seed, "vita/%d" % cycle_index)
+	_rng_eco = SimRandom.make(universe_seed, "ecosistema/%d" % cycle_index)
 	_rng_surface = SimRandom.make(universe_seed, "superficie/%d" % cycle_index)
 	for pd: PlanetData in data.planets:
 		planets.append(PlanetState.new(pd))
@@ -145,6 +147,7 @@ func step() -> void:
 					species_born += 1
 					life_born.emit(pi, born)
 			GenomeSystem.update(p, _rng_life)
+			EcosystemSystem.update(p, _rng_eco)
 			var was_mind: bool = p.collective
 			GenomeSystem.update_mind(p)
 			if p.collective and not was_mind:
