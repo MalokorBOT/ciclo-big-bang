@@ -4,5 +4,5 @@
 
 [resource]
 script = ExtResource("1")
-system_count = 14
+system_count = 22
 cycle_years = 960000.0

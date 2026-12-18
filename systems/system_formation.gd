@@ -75,6 +75,12 @@ static func build(star: StarData, matter: PackedFloat32Array, rng: RandomNumberG
 				p.eccentricity = rng.randf_range(0.0, 0.04)
 				break
 	planets.sort_custom(func(x: PlanetData, y: PlanetData) -> bool: return x.semi_major_axis_au < y.semi_major_axis_au)
+	# Fascia di asteroidi: appena dentro l'orbita del primo gigante gassoso la sua gravità impedisce ai sassi di unirsi
+	# (è quello che ha fatto Giove con la fascia tra Marte e lui).
+	for i: int in range(1, planets.size()):
+		if planets[i].kind == PlanetData.Kind.GAS_GIANT and planets[i].semi_major_axis_au > planets[i - 1].semi_major_axis_au * 1.7:
+			last_belt_au = planets[i].semi_major_axis_au * 0.62
+			break
 	for i: int in planets.size():
 		var p: PlanetData = planets[i]
 		# Le maree rendono circolari le orbite strette (periodi sotto qualche giorno): niente orbite schiacciate a ridosso della stella.

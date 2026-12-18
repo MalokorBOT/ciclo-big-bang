@@ -35,6 +35,7 @@ const TESTS: Array[String] = [
 	"test_giants_and_moons",
 	"test_ecosystem",
 	"test_empty_systems",
+	"test_galaxy_features",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -394,7 +395,7 @@ func test_galaxy_is_repeatable_and_alive() -> bool:
 			if st.star_mass > 1.05:
 				heavy_alive += 1
 	check(burning > 0 and heavy_alive == 0, "galassia: a fine ciclo (9,6 miliardi di anni) le stelle più grosse del Sole sono morte e le nane brillano ancora (%d)" % burning)
-	check(kinds.size() >= 4, "galassia: le stelle sono di tipi diversi (%d tipi su 14 sistemi)" % kinds.size())
+	check(kinds.size() >= 4, "galassia: le stelle sono di tipi diversi (%d tipi)" % kinds.size())
 	var contacts: int = 0
 	for s: int in 4:
 		var g: GalaxySim = _run_galaxy(100 + s, 0, RaiderMemory.new())
@@ -615,7 +616,7 @@ func test_alternative_life() -> bool:
 
 
 func test_big_bang() -> bool:
-	# 200 semi: sempre 14 sistemi, dentro la mappa, non sovrapposti, nessuno isolato; ogni seme dà una galassia diversa.
+	# 200 semi: sempre tutti i sistemi, dentro la mappa, non sovrapposti, nessuno isolato; ogni seme dà una galassia diversa.
 	var worst_gap: float = 0.0
 	var closest: float = INF
 	var farthest: float = 0.0
@@ -656,7 +657,7 @@ func test_big_bang() -> bool:
 	check(early_heavy == 0, "big bang: all'inizio c'è solo gas; gli elementi pesanti compaiono solo dopo le prime stelle")
 	check(share_gas > 0.2 and share_gas < 0.8, "big bang: una parte del gas non viene mai arricchita (%d%%)" % roundi(share_gas * 100.0))
 	check(is_equal_approx(BigBangSim.expansion(0.125), 0.25), "big bang: lo spazio cresce come il tempo elevato a 2/3")
-	check(short == 0 and shapes.size() == 200, "big bang: 200 semi danno 200 galassie diverse, tutte con 14 sistemi (%d incomplete)" % short)
+	check(short == 0 and shapes.size() == 200, "big bang: 200 semi danno 200 galassie diverse, tutte con tutti i sistemi (%d incomplete)" % short)
 	check(closest >= 4.0 and farthest <= 130.0 and worst_gap <= BigBangSim.MAX_GAP + 1.0,
 		"big bang: stelle separate (min %.1f), dentro la mappa (max %.0f) e mai isolate (vuoto max %.0f)" % [closest, farthest, worst_gap])
 	check(kinds.size() >= 6, "big bang: gli addensamenti raccolgono masse molto diverse (%d fasce)" % kinds.size())
@@ -847,4 +848,45 @@ func test_empty_systems() -> bool:
 	for step: int in 300:
 		sim.step()
 	check(sim.planets.is_empty() and sim.total_biomass() == 0.0, "caos: la simulazione regge un sistema senza pianeti")
+	return true
+
+
+func test_galaxy_features() -> bool:
+	# Nebulose, ammassi e buco nero centrale nascono dal Big Bang simulato e sono gli stessi a parità di seme.
+	var nebulae: int = 0
+	var lit_wrong: int = 0
+	var clusters_wrong: int = 0
+	var cores_wrong: int = 0
+	var outside: int = 0
+	var belts_with_planets: int = 0
+	for seed_value: int in 20:
+		var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+		var f: GalaxyFeatures = g.features
+		nebulae += f.count_of(GalaxyFeatures.Kind.EMISSION_NEBULA) + f.count_of(GalaxyFeatures.Kind.DARK_NEBULA) + f.count_of(GalaxyFeatures.Kind.DUST_CLOUD)
+		cores_wrong += 0 if f.count_of(GalaxyFeatures.Kind.CORE) == 1 else 1
+		var massive: int = 0
+		for s: StarSystemState in g.systems:
+			massive += 1 if g.birth.system_mass[s.index] / g.birth.mean_mass >= GalaxyFeatures.CLUSTER_MASS else 0
+			var d: SystemData = g.build_system_data_for(s)
+			belts_with_planets += 1 if d.debris_belt_au > 0.0 and s.planet_count > 0 else 0
+		clusters_wrong += 0 if f.count_of(GalaxyFeatures.Kind.OPEN_CLUSTER) == massive else 1
+		for o: Dictionary in f.objects:
+			outside += 1 if (o["position"] as Vector2).length() > BigBangSim.GALAXY_RADIUS * 1.6 else 0
+			if o["kind"] == GalaxyFeatures.Kind.EMISSION_NEBULA:
+				var near_hot: bool = false
+				for s: StarSystemState in g.systems:
+					if (s.star_kind == StarCatalog.Kind.WHITE_STAR or s.star_kind == StarCatalog.Kind.BLUE_GIANT) and s.position.distance_to(o["position"]) < GalaxyFeatures.HOT_STAR_REACH:
+						near_hot = true
+				lit_wrong += 0 if near_hot else 1
+	var a := GalaxySim.new(load(GALAXY_PATH), 5, 0, RaiderMemory.new())
+	var b := GalaxySim.new(load(GALAXY_PATH), 5, 0, RaiderMemory.new())
+	var same: bool = a.features.objects.size() == b.features.objects.size() and a.features.field_stars == b.features.field_stars
+	for i: int in mini(a.features.objects.size(), b.features.objects.size()):
+		same = same and a.features.objects[i]["name"] == b.features.objects[i]["name"] and a.features.objects[i]["position"] == b.features.objects[i]["position"]
+	check(a.systems.size() >= 20, "galassia: almeno 20 sistemi (%d)" % a.systems.size())
+	check(nebulae >= 100 and outside == 0, "corpi celesti: ogni galassia ha le sue nebulose (%d in 20 galassie), tutte dentro la mappa" % nebulae)
+	check(lit_wrong == 0, "corpi celesti: una nebulosa brilla solo se ha vicino una stella calda")
+	check(clusters_wrong == 0 and cores_wrong == 0, "corpi celesti: un ammasso aperto dove è caduta tanta materia, un solo buco nero centrale")
+	check(belts_with_planets > 5, "corpi celesti: fasce di asteroidi dentro l'orbita del primo gigante gassoso (%d)" % belts_with_planets)
+	check(same, "corpi celesti: stesso seme, stessi corpi")
 	return true

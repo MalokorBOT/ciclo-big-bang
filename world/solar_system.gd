@@ -94,6 +94,9 @@ func _on_big_bang(cycle_index: int) -> void:
 	g.bound_changed.connect(_on_galaxy_bound_changed)
 	_hud.set_map_open(false)
 	_hud.play_big_bang()
+	# Dal secondo ciclo in poi la scelta del sistema di partenza arriva qui (al primo, dopo la schermata iniziale).
+	if cycle_index > 0 and not Cosmos.is_quiet():
+		_hud.begin_start_choice.call_deferred()
 	_sfx.play(&"big_bang")
 	_hud.toast("Ciclo %d · Fai nascere la vita e portala tra le stelle prima del collasso." % (cycle_index + 1), 7.0)
 

@@ -300,7 +300,7 @@ func _collapse(system_count: int) -> void:
 		totals.append(row)
 	for i: int in FRAGMENTS:
 		var best: int = -1
-		var best_d: float = CAPTURE_RADIUS * 1.6
+		var best_d: float = CAPTURE_RADIUS * 1.25
 		for s: int in system_position.size():
 			var d: float = free_position[i].distance_to(system_position[s])
 			if d < best_d:

@@ -197,10 +197,11 @@ func _home_system() -> int:
 	var best: int = 0
 	var best_value: float = -1.0
 	for s: StarSystemState in galaxy.systems:
-		var value: float = s.orbit_fit * minf(1.0, float(s.collapse_step) / galaxy.total_steps)
-		# Si parte da una stella tranquilla: nane gialle e arancioni prima di tutto.
+		# Conta quanto il sistema offre davvero alla vita (0,3 è il minimo di chi non offre niente) e quanto dura la stella.
+		var value: float = maxf(s.orbit_fit - 0.3, 0.001 * s.planet_count) * minf(1.0, float(s.collapse_step) / galaxy.total_steps)
+		# A parità, meglio una stella tranquilla: nane gialle e arancioni.
 		if s.star_kind != StarCatalog.Kind.YELLOW_DWARF and s.star_kind != StarCatalog.Kind.ORANGE_DWARF:
-			value *= 0.3
+			value *= 0.6
 		if value > best_value:
 			best_value = value
 			best = s.index

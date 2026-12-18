@@ -30,7 +30,7 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   valori in `data/systems/*.tres` (sistema di prova M1) e `data/galaxy/galassia_m2.tres`.
 - `systems/` matematica pura. Scala del sistema: `OrbitMath`, `RadiationMath`, `PlateTopology`, `ClimateSystem`,
   `PlateStressSystem`, `AbiogenesisSystem`, `GenomeSystem`, `AtmosphereSystem`, `RaiderAISystem`, `SolarSystemSim`.
-  Scala galattica: `GalaxySim` (14 sistemi a basso dettaglio: specie, regioni, scambi, guerre, sonde, ibridi,
+  Scala galattica: `GalaxySim` (22 sistemi a basso dettaglio: specie, regioni, scambi, guerre, sonde, ibridi,
   Razziatore galattico) con `StarSystemState` e `SpeciesState`. I pianeti di ogni sistema si ricostruiscono dal seme.
 - `core/` autoload: `Sim` (orologio), `Cosmos` (ciclo cosmico: galassia + simulazione di dettaglio del solo sistema
   osservato, viaggio, vincolo, memoria AI, salvataggio), `DisplayAdapter`.
@@ -79,6 +79,14 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   (produttori fermi, pascolatori che vagano, predatori che inseguono). Sta su un livello di rendering a parte (2), con
   camera, luce e cielo suoi. `tests/surface_shot.tscn -- cartella` fa le catture. I cubetti sulla sfera restano per la
   vista dall'orbita.
+- Corpi della galassia: `systems/galaxy_features.gd` (`GalaxySim.features`) ricava dal Big Bang simulato nebulose a
+  emissione, nubi fredde e di polvere (la materia rimasta libera), ammassi aperti (dove è caduta tanta materia), il
+  buco nero centrale (nel baricentro) e le stelle di fondo; solo gli ammassi globulari sono messi a caso. La galassia
+  ha 22 sistemi. La mappa (`ui/galaxy_map`) si trascina, si allarga con due dita o con la rotella, e ogni corpo si
+  tocca per leggerne la scheda. Le fasce di asteroidi stanno appena dentro l'orbita del primo gigante gassoso.
+- Sistema di partenza: dopo "Gioca" e a ogni nuovo ciclo la mappa si apre in pausa (`Hud.begin_start_choice`,
+  `GalaxyMap.choosing_start`) e il giocatore sceglie da dove cominciare; `_home_system()` resta il consigliato.
+  `Hud.ask_start` è falso finché una persona non preme Gioca, così test e catture non si fermano.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

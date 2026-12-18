@@ -68,6 +68,10 @@ var _top_box: VBoxContainer
 var _map_button: Button
 var _intro: ColorRect
 var _speed_before_intro: float = 1.0
+var _speed_before_choice: float = 1.0
+var _choice_pending: bool = false
+## Vero dopo che una persona ha premuto Gioca: solo allora a inizio ciclo si chiede da dove cominciare.
+var ask_start: bool = false
 
 
 func _ready() -> void:
@@ -76,6 +80,7 @@ func _ready() -> void:
 	_map.travel_requested.connect(travel_requested.emit)
 	_map.approach_chosen.connect(approach_chosen.emit)
 	_map.close_requested.connect(set_map_open.bind(false))
+	_map.start_chosen.connect(_on_start_chosen)
 	_build_flash()
 	_big_bang = BigBangView.new()
 	add_child(_big_bang)
@@ -642,6 +647,7 @@ func _build_intro() -> void:
 	text.text = "\n".join(PackedStringArray([
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
 		"1. Decide il caos: una stella può avere 6 pianeti con le loro lune, uno solo, o nessuno.",
+		"   All'inizio scegli tu dalla Galassia da dove guardare. Nella mappa: trascina, allarga con due dita, tocca nebulose e ammassi.",
 		"   La vita non è solo acqua: può nascere nel metano, nella lava, nei cristalli, tra le nubi.",
 		"   Tocca un pianeta e sposta la sua orbita per cambiare le condizioni; poi decide il caso.",
 		"   Con Superficie scendi su una regione: terreno, mari, e chi ci vive (produttori, pascolatori, predatori).",
@@ -653,7 +659,10 @@ func _build_intro() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
-	var play: Button = _button(row, "Gioca", close_intro)
+	var play: Button = _button(row, "Gioca", func() -> void:
+		ask_start = true
+		close_intro()
+		begin_start_choice())
 	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(row, "Azzera memoria", func() -> void:
 		reset_requested.emit()
@@ -670,6 +679,24 @@ func open_intro() -> void:
 		Sim.set_speed(0.0)
 
 
+## A inizio ciclo il giocatore sceglie dalla mappa da quale sistema guardare l'universo. Il tempo aspetta.
+func begin_start_choice() -> void:
+	if not ask_start or Cosmos.is_universal() or Cosmos.galaxy == null or _map.choosing_start or _choice_pending:
+		return
+	_speed_before_choice = maxf(Sim.clock.speed, 1.0)
+	Sim.set_speed(0.0)
+	# La mappa si apre quando il Big Bang ha finito di mostrarsi (vedi _process).
+	_choice_pending = true
+
+
+func _on_start_chosen(system: int) -> void:
+	_map.choosing_start = false
+	Sim.set_speed(_speed_before_choice)
+	if system != Cosmos.view_index:
+		travel_requested.emit(system)
+	set_map_open(false)
+
+
 func close_intro() -> void:
 	if not _intro.visible:
 		return
@@ -682,6 +709,10 @@ func close_intro() -> void:
 
 
 func _process(delta: float) -> void:
+	if _choice_pending and not _big_bang.is_playing() and not _intro.visible:
+		_choice_pending = false
+		_map.choosing_start = true
+		set_map_open(true)
 	if _map.visible:
 		_map.inset_top = _top_box.get_global_rect().end.y
 		_map.inset_bottom = _map.size.y - _map.info_panel.get_global_rect().position.y

@@ -57,6 +57,8 @@ var ended: bool = false
 ## Sistema osservato in dettaglio (-1 = nessuno).
 var focus: int = -1
 ## Vero se il giocatore è vincolato al sistema `bound_system` da una specie nata sotto i suoi occhi.
+## Nebulose, ammassi, buco nero centrale e stelle di fondo (vedi GalaxyFeatures).
+var features: GalaxyFeatures
 var bound: bool = false
 var bound_system: int = -1
 ## Contatto in attesa di decisione: x = specie del giocatore, y = l'altra. (-1, -1) = nessuno.
@@ -179,6 +181,9 @@ func _generate() -> void:
 		# Quanto il sistema offre alla vita lo dicono i suoi pianeti.
 		_measure(s)
 		systems.append(s)
+	var extra := RandomNumberGenerator.new()
+	extra.seed = systems[0].seed_value ^ 0x5bd1e995
+	features = GalaxyFeatures.new(birth, systems, extra)
 	for a: int in systems.size():
 		for b: int in range(a + 1, systems.size()):
 			if systems[a].position.distance_to(systems[b].position) <= config.contact_range:
