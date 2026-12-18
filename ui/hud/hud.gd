@@ -1,0 +1,267 @@
+class_name Hud
+extends CanvasLayer
+## Interfaccia del sistema solare. Solo lettura dello stato + richieste al mondo tramite segnali.
+## Costruita in codice: una colonna in alto (ciclo, AI) e una in basso (pianeta, tempo),
+## così funziona uguale in orizzontale (PC) e in verticale (telefono).
+
+## Il giocatore vuole inquadrare un pianeta (-1 = tutto il sistema).
+signal focus_requested(planet: int)
+## Il giocatore vuole spostare l'orbita del pianeta selezionato (+1 allontana, -1 avvicina).
+signal nudge_requested(direction: float)
+signal reset_requested
+
+const TIME_CONTROLS: PackedScene = preload("res://ui/time_controls/time_controls.tscn")
+const BIG_BANG_SHADER: Shader = preload("res://shaders/big_bang.gdshader")
+const PANEL_WIDTH: float = 540.0
+
+var selected_planet: int = -1
+
+var _cycle_label: Label
+var _cycle_bar: ProgressBar
+var _raider_label: Label
+var _raider_bar: ProgressBar
+var _toast: Label
+var _toast_time: float = 0.0
+var _focus_row: HBoxContainer
+var _planet_panel: PanelContainer
+var _planet_title: Label
+var _planet_climate: Label
+var _window_label: Label
+var _window_bar: ProgressBar
+var _planet_life: Label
+var _energy_label: Label
+var _closer_button: Button
+var _farther_button: Button
+var _summary_panel: PanelContainer
+var _summary_label: Label
+var _summary_time: float = 0.0
+var _flash: ColorRect
+var _flash_material: ShaderMaterial
+
+
+func _ready() -> void:
+	_build_flash()
+	_build_top()
+	_build_bottom()
+	_build_summary()
+
+
+# ---------------- Costruzione ----------------
+
+func _build_top() -> void:
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side: String in ["left", "top", "right"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	add_child(margin)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	margin.add_child(box)
+
+	_cycle_label = _label(box, 22)
+	_cycle_bar = _bar(box, Color("e8c46a"))
+	_raider_label = _label(box, 17)
+	_raider_label.modulate = Color("d9a3ff")
+	_raider_bar = _bar(box, Color("a64dff"))
+	_toast = _label(box, 22)
+	_toast.modulate = Color("fff2b0")
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.visible = false
+
+
+func _build_bottom() -> void:
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_bottom", 30)
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
+	add_child(margin)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+
+	_focus_row = HBoxContainer.new()
+	_focus_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_focus_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_focus_row.add_theme_constant_override("separation", 8)
+	box.add_child(_focus_row)
+
+	_planet_panel = PanelContainer.new()
+	_planet_panel.custom_minimum_size = Vector2(PANEL_WIDTH, 0)
+	_planet_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(_planet_panel)
+	var pad := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		pad.add_theme_constant_override("margin_" + side, 10)
+	_planet_panel.add_child(pad)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	pad.add_child(col)
+	_planet_title = _label(col, 20)
+	_planet_climate = _label(col, 16)
+	_window_label = _label(col, 16)
+	_window_bar = _bar(col, Color("3ad6b0"))
+	_planet_life = _label(col, 16)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	col.add_child(row)
+	_closer_button = _button(row, "Avvicina orbita", func() -> void: nudge_requested.emit(-1.0))
+	_farther_button = _button(row, "Allontana orbita", func() -> void: nudge_requested.emit(1.0))
+	_energy_label = _label(row, 16)
+	_energy_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_energy_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_planet_panel.visible = false
+
+	box.add_child(TIME_CONTROLS.instantiate())
+
+
+func _build_summary() -> void:
+	_summary_panel = PanelContainer.new()
+	_summary_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_summary_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_summary_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_summary_panel.custom_minimum_size = Vector2(PANEL_WIDTH - 40.0, 0)
+	_summary_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_summary_panel)
+	var pad := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		pad.add_theme_constant_override("margin_" + side, 16)
+	_summary_panel.add_child(pad)
+	_summary_label = _label(pad, 18)
+	_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_summary_panel.visible = false
+
+
+func _build_flash() -> void:
+	_flash = ColorRect.new()
+	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash_material = ShaderMaterial.new()
+	_flash_material.shader = BIG_BANG_SHADER
+	_flash_material.set_shader_parameter("progress", 1.0)
+	_flash.material = _flash_material
+	add_child(_flash)
+
+
+func _label(parent: Node, font_size: int) -> Label:
+	var label := Label.new()
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 5)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(label)
+	return label
+
+
+func _bar(parent: Node, color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 8)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = color
+	bar.add_theme_stylebox_override("fill", fill)
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(1, 1, 1, 0.12)
+	bar.add_theme_stylebox_override("background", back)
+	parent.add_child(bar)
+	return bar
+
+
+func _button(parent: Node, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(0, 48)
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+# ---------------- Aggiornamento ----------------
+
+## Ricrea i pulsanti di inquadratura per i pianeti del ciclo corrente.
+func set_planets(names: PackedStringArray) -> void:
+	for child: Node in _focus_row.get_children():
+		child.queue_free()
+	_button(_focus_row, "Sistema", func() -> void: focus_requested.emit(-1))
+	for i: int in names.size():
+		_button(_focus_row, names[i], focus_requested.emit.bind(i))
+
+
+func select(planet: int) -> void:
+	selected_planet = planet
+	_planet_panel.visible = planet >= 0
+
+
+func refresh(sim: SolarSystemSim, legacy: Dictionary) -> void:
+	_cycle_label.text = "Ciclo %d · %s · stella %.2f L☉" % [sim.cycle_index + 1, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
+	_cycle_bar.value = sim.progress()
+	var memory: RaiderMemory = sim.raider.memory
+	_raider_label.text = "Razziatore (cicli ricordati: %d) · %s" % [memory.cycles_seen, sim.raider.last_thought]
+	_raider_bar.value = clampf(sim.raider.last_excess, 0.0, 1.0)
+	if selected_planet < 0 or selected_planet >= sim.planets.size():
+		return
+	var p: PlanetState = sim.planets[selected_planet]
+	_planet_title.text = "%s · %.2f UA · eccentricità %.2f" % [p.data.display_name, p.semi_major_axis_au, p.eccentricity]
+	_planet_climate.text = "Temperatura media %d K (%d °C) · placche %d/20" % [
+		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
+	var open: bool = p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD
+	_window_label.text = "Finestra di vita: %s" % ("APERTA" if open else "chiusa")
+	_window_label.modulate = Color("7dffd9") if open else Color(1, 1, 1, 0.75)
+	_window_bar.value = p.window_strength
+	if p.life_alive:
+		_planet_life.text = "Vita: %d placche colonizzate · biomassa %.1f" % [p.colonized_plates(), p.total_biomass()]
+	elif p.life_ever_born:
+		_planet_life.text = "Vita: estinta"
+	else:
+		_planet_life.text = "Vita: nessuna, sistema sterile"
+	var charges: int = floori(sim.gardener_energy)
+	_energy_label.text = "Interventi: " + "●".repeat(charges) + "○".repeat(int(SolarSystemSim.GARDENER_ENERGY_MAX) - charges)
+	_closer_button.disabled = charges < 1
+	_farther_button.disabled = charges < 1
+
+
+func toast(text: String, seconds: float = 3.5) -> void:
+	_toast.text = text
+	_toast.visible = true
+	_toast_time = seconds
+
+
+func play_big_bang() -> void:
+	var tween: Tween = create_tween()
+	tween.tween_method(func(v: float) -> void: _flash_material.set_shader_parameter("progress", v), 0.0, 1.0, 1.8)
+
+
+func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) -> void:
+	var lines: PackedStringArray = [
+		"Fine del ciclo %d" % (int(summary.get("cycle", 0)) + 1),
+		"Specie nate: %d · estinzioni: %d" % [summary.get("species_born", 0), summary.get("extinctions", 0)],
+		"Picco di biomassa: %.1f · placche perse: %d" % [summary.get("peak_biomass", 0.0), summary.get("plates_lost", 0)],
+		"",
+		"Il Razziatore ricorda:",
+		"  tolleranza %.2f → %.2f" % [before.get("tolerance_biomass", 0.0), after.get("tolerance_biomass", 0.0)],
+		"  aggressività %.2f → %.2f" % [before.get("aggression", 0.0), after.get("aggression", 0.0)],
+		"  attenzione ogni %d → %d passi" % [int(before.get("patience_steps", 0.0)), int(after.get("patience_steps", 0.0))],
+	]
+	_summary_label.text = "\n".join(lines)
+	_summary_panel.visible = true
+	_summary_time = 9.0
+
+
+func _process(delta: float) -> void:
+	if _toast_time > 0.0:
+		_toast_time -= delta
+		if _toast_time <= 0.0:
+			_toast.visible = false
+	if _summary_time > 0.0:
+		_summary_time -= delta
+		if _summary_time <= 0.0:
+			_summary_panel.visible = false

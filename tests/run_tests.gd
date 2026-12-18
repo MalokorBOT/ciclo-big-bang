@@ -20,6 +20,7 @@ const TESTS: Array[String] = [
 	"test_nudge_changes_climate",
 	"test_raider_memory_evolves_within_limits",
 	"test_save_roundtrip",
+	"test_shared_universe_state_depends_only_on_time",
 ]
 
 const SYSTEM_PATH: String = "res://data/systems/sistema_m1.tres"
@@ -267,4 +268,24 @@ func test_save_roundtrip() -> bool:
 	check(is_equal_approx(m.tolerance_biomass, 3.3) and is_equal_approx(m.aggression, 0.77) and m.cycles_seen == 4 and m.history.size() == 1, "salvataggio: la memoria dell'AI torna identica")
 	check(int(loaded["legacy"]["cycles_completed"]) == 4, "salvataggio: l'eredità del giocatore torna identica")
 	SaveManager.erase(path)
+	return true
+
+
+func _state_at(universal_years: float) -> String:
+	var data: SystemData = load(SYSTEM_PATH)
+	var cycle: int = floori(universal_years / data.cycle.cycle_years)
+	var sim := SolarSystemSim.new(data, 20261218, cycle, RaiderMemory.new())
+	for i: int in floori((universal_years - cycle * data.cycle.cycle_years) / SimClock.STEP_YEARS):
+		sim.step()
+	var text: String = "%d/%d/%s" % [cycle, sim.steps_done, str(sim.summary())]
+	for p: PlanetState in sim.planets:
+		text += "/%.4f/%d/%.3f" % [p.mean_temperature_k, p.colonized_plates(), p.total_biomass()]
+	return text
+
+
+func test_shared_universe_state_depends_only_on_time() -> bool:
+	var t: float = 3.0 * 480000.0 + 251300.0
+	var a: String = _state_at(t)
+	check(a == _state_at(t), "universo condiviso: due dispositivi alla stessa ora vedono lo stesso stato")
+	check(a.begins_with("3/2513/"), "universo condiviso: ciclo e passo ricavati dall'ora (%s)" % a.substr(0, 7))
 	return true

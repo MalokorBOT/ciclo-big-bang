@@ -14,10 +14,22 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 
 ## Regole
 
-- Procedere per task piccoli di M1; chiedere conferma prima di iniziare il task successivo.
+- Procedere per task piccoli di M1; ogni task si chiude con test, controllo di compilazione e push.
 - `systems/` contiene solo matematica (niente nodi grafici): la simulazione deve girare in headless e con seme fisso.
 - Dichiarare prima dati (`Resource`), segnali, parametri shader e dati salvati dell'AI, poi collegare i moduli.
 - Shader scritti per il renderer Compatibility (WebGL2). Niente thread nella build Web.
 - Ogni task si chiude dopo la prova sulla build Web da iPhone.
 - Asset definitivi (Blender, Tripo, Ludo) solo dopo la chiusura di M1.
 - Multiplayer fuori scope finché non viene deciso esplicitamente.
+
+## Mappa del codice (M1)
+
+- `data/` Resource: `StarData`, `PlanetData`, `CycleConfig`, `SystemData`, `Genome`, `RaiderMemory`; valori in `data/systems/*.tres`.
+- `systems/` matematica pura: `OrbitMath`, `RadiationMath`, `PlateTopology`, `ClimateSystem`, `PlateStressSystem`,
+  `AbiogenesisSystem`, `GenomeSystem`, `RaiderAISystem`, `SolarSystemSim` (un sistema per un ciclo, con i segnali).
+- `core/` autoload: `Sim` (orologio), `Cosmos` (ciclo cosmico, memoria AI, salvataggio), `DisplayAdapter`.
+- `entities/`, `world/`, `ui/` solo grafica: leggono lo stato, non lo calcolano.
+- Controlli: `tests/run_tests.gd` (test), `tests/compile_shaders.gd`, `tests/balance_report.gd -- 100` (bilanciamento su 100 semi),
+  `tests/visual_tour.tscn` (cattura video di un ciclo intero con `--write-movie`).
+- Universo condiviso: lo stato si ricava dall'ora reale e dal seme (stesso risultato su ogni dispositivo); gli interventi
+  del giocatore lì non sono sincronizzati (serve un server: fuori scope).

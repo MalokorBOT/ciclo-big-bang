@@ -29,7 +29,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	_time_label.text = "%s dal Big Bang" % format_years(Sim.clock.time_years)
+	_time_label.text = "%s dal Big Bang" % format_years(Cosmos.sim.time_years())
 
 
 func _toggle_mode() -> void:

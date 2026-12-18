@@ -1,0 +1,207 @@
+extends Node3D
+## Scena principale di M1: un sistema solare (stella + pianeti a placche) per ciclo cosmico.
+## Legge la simulazione (autoload Cosmos) e la disegna; inoltra i comandi del giocatore.
+##
+## Albero:
+##   SolarSystem (Node3D)
+##   ├── WorldEnvironment
+##   ├── CameraRig (Node3D, camera_rig.gd) > Camera3D
+##   ├── Star (Node3D, star_view.gd)
+##   ├── Orbits (Node3D)  > un MeshInstance3D per orbita
+##   ├── Planets (Node3D) > un PlanetView per pianeta
+##   └── Hud (CanvasLayer, hud.gd)
+
+## Le orbite reali durano circa un anno: a 1000 anni al secondo sarebbero invisibili.
+## Sullo schermo il moto orbitale è rallentato di questo fattore (un'orbita di 1 anno = 20 s a x1).
+const VISUAL_YEARS_PER_SIM_YEAR: float = 1.0 / 20000.0
+## In single player accelerare il tempo accelera le orbite solo un po' (x4 = doppio, x16 = triplo),
+## altrimenti a x16 i pianeti girerebbero troppo in fretta per guardarli.
+const PLANET_LIFT: float = 0.2
+## Compressione delle distanze sullo schermo: raggio = DISPLAY_SCALE · UA^DISPLAY_POWER.
+const DISPLAY_SCALE: float = 5.0
+const DISPLAY_POWER: float = 0.7
+const REFRESH_INTERVAL: float = 0.1
+const ORBIT_SEGMENTS: int = 96
+const SYSTEM_VIEW_DISTANCE: float = 15.0
+const PLANET_VIEW_DISTANCE: float = 2.4
+
+var _planet_views: Array[PlanetView] = []
+var _orbit_meshes: Array[MeshInstance3D] = []
+var _refresh_timer: float = 0.0
+var _selected: int = -1
+var _visual_years: float = 0.0
+
+@onready var _rig: CameraRig = $CameraRig
+@onready var _star: StarView = $Star
+@onready var _orbits_root: Node3D = $Orbits
+@onready var _planets_root: Node3D = $Planets
+@onready var _hud: Hud = $Hud
+
+
+func _ready() -> void:
+	Cosmos.big_bang.connect(_on_big_bang)
+	Cosmos.cycle_finished.connect(_hud.show_summary)
+	_hud.focus_requested.connect(_focus)
+	_hud.nudge_requested.connect(_on_nudge_requested)
+	_rig.tapped.connect(_on_tapped)
+	_on_big_bang(Cosmos.cycle_index)
+
+
+func _on_big_bang(_cycle_index: int) -> void:
+	for view: PlanetView in _planet_views:
+		view.queue_free()
+	for mesh: MeshInstance3D in _orbit_meshes:
+		mesh.queue_free()
+	_planet_views.clear()
+	_orbit_meshes.clear()
+
+	var sim: SolarSystemSim = Cosmos.sim
+	var names := PackedStringArray()
+	for i: int in sim.planets.size():
+		var view := PlanetView.new()
+		view.name = sim.planets[i].data.display_name
+		_planets_root.add_child(view)
+		view.setup(sim.planets[i], i * 31.0 + sim.cycle_index * 7.0)
+		_planet_views.append(view)
+		names.append(sim.planets[i].data.display_name)
+		var orbit := MeshInstance3D.new()
+		orbit.mesh = ImmediateMesh.new()
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.45, 0.55, 0.7)
+		orbit.material_override = mat
+		_orbits_root.add_child(orbit)
+		_orbit_meshes.append(orbit)
+
+	sim.life_born.connect(_on_life_born)
+	sim.life_extinct.connect(func(planet: int) -> void:
+		if not Cosmos.catching_up:
+			_hud.toast("La vita su %s si è estinta." % sim.planets[planet].data.display_name))
+	sim.raider_struck.connect(_on_raider_struck)
+	sim.plate_detached.connect(func(planet: int, _plate: int) -> void:
+		if sim.phase != SolarSystemSim.Phase.COLLAPSE and not Cosmos.catching_up:
+			_hud.toast("Una placca di %s si è staccata." % sim.planets[planet].data.display_name))
+	sim.phase_changed.connect(_on_phase_changed)
+
+	_hud.set_planets(names)
+	_hud.play_big_bang()
+	_hud.toast("Big Bang · inizia il ciclo %d" % (sim.cycle_index + 1), 4.0)
+	_focus(-1)
+	_update_positions()
+	_refresh()
+
+
+func _process(delta: float) -> void:
+	if Sim.clock.mode == SimClock.Mode.UNIVERSAL:
+		# Universo condiviso: la posizione dipende solo dall'ora, uguale su ogni dispositivo.
+		_visual_years = Sim.clock.time_years * VISUAL_YEARS_PER_SIM_YEAR
+	elif Sim.clock.speed > 0.0:
+		var pace: float = 1.0 + 0.5 * log(Sim.clock.speed) / log(2.0)
+		_visual_years += delta * SimClock.BASE_YEARS_PER_SECOND * VISUAL_YEARS_PER_SIM_YEAR * pace
+	_update_positions()
+	_refresh_timer -= delta
+	if _refresh_timer <= 0.0:
+		_refresh_timer = REFRESH_INTERVAL
+		_refresh()
+
+
+func _update_positions() -> void:
+	var sim: SolarSystemSim = Cosmos.sim
+	var visual_years: float = _visual_years
+	for i: int in _planet_views.size():
+		var p: PlanetState = sim.planets[i]
+		var period: float = OrbitMath.period_years(p.semi_major_axis_au, sim.data.star.mass_solar)
+		var anomaly: float = OrbitMath.mean_anomaly(visual_years, period, p.data.phase_at_epoch)
+		_planet_views[i].position = _to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, anomaly))
+
+
+func _refresh() -> void:
+	var sim: SolarSystemSim = Cosmos.sim
+	_star.refresh(sim.luminosity, sim.star_radius_factor)
+	for i: int in _planet_views.size():
+		_planet_views[i].refresh()
+		_draw_orbit(i, sim.planets[i])
+	_hud.refresh(sim, Cosmos.legacy)
+
+
+func _draw_orbit(index: int, p: PlanetState) -> void:
+	var mesh := _orbit_meshes[index].mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for k: int in ORBIT_SEGMENTS + 1:
+		mesh.surface_add_vertex(_to_display(OrbitMath.position_au(p.semi_major_axis_au, p.eccentricity, TAU * k / ORBIT_SEGMENTS)))
+	mesh.surface_end()
+
+
+## Posizione sullo schermo di un punto del piano orbitale (UA), con le distanze compresse.
+static func _to_display(au: Vector2) -> Vector3:
+	var r: float = au.length()
+	if r < 0.0001:
+		return Vector3.ZERO
+	var d: float = DISPLAY_SCALE * pow(r, DISPLAY_POWER)
+	return Vector3(au.x / r * d, 0.0, au.y / r * d)
+
+
+# ---------------- Comandi del giocatore ----------------
+
+func _focus(planet: int) -> void:
+	_selected = planet
+	_hud.select(planet)
+	if planet < 0 or planet >= _planet_views.size():
+		_rig.focus_on(_star, SYSTEM_VIEW_DISTANCE)
+	else:
+		_rig.focus_on(_planet_views[planet], PLANET_VIEW_DISTANCE, PLANET_LIFT)
+
+
+func _on_tapped(screen_position: Vector2) -> void:
+	var camera: Camera3D = _rig.camera()
+	var best: int = -1
+	var best_distance: float = 70.0
+	for i: int in _planet_views.size():
+		var world: Vector3 = _planet_views[i].global_position
+		if camera.is_position_behind(world):
+			continue
+		var d: float = camera.unproject_position(world).distance_to(screen_position)
+		if d < best_distance:
+			best_distance = d
+			best = i
+	if best >= 0:
+		_focus(best)
+
+
+func _on_nudge_requested(direction: float) -> void:
+	if _selected < 0:
+		return
+	if Cosmos.sim.nudge_orbit(_selected, direction):
+		_hud.toast("Orbita di %s %s." % [
+			Cosmos.sim.planets[_selected].data.display_name,
+			"allontanata" if direction > 0.0 else "avvicinata"], 2.0)
+
+
+# ---------------- Eventi della simulazione ----------------
+
+func _on_life_born(planet: int, _plate: int) -> void:
+	if Cosmos.catching_up:
+		return
+	_hud.toast("È nata la vita su %s!" % Cosmos.sim.planets[planet].data.display_name, 6.0)
+	_slow_down()
+	_focus(planet)
+
+
+func _on_raider_struck(planet: int, _plate: int) -> void:
+	if Cosmos.catching_up:
+		return
+	_hud.toast("Il Razziatore colpisce %s." % Cosmos.sim.planets[planet].data.display_name, 4.0)
+
+
+func _on_phase_changed(phase: SolarSystemSim.Phase) -> void:
+	if not Cosmos.catching_up and phase == SolarSystemSim.Phase.COLLAPSE:
+		_hud.toast("La stella si gonfia: il sistema sta collassando.", 6.0)
+		_slow_down()
+		_focus(-1)
+
+
+## Agli eventi critici il tempo torna a x1 (solo single player).
+func _slow_down() -> void:
+	if Sim.clock.mode == SimClock.Mode.LOCAL and Sim.clock.speed > 1.0:
+		Sim.set_speed(1.0)
