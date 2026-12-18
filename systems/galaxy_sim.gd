@@ -177,7 +177,7 @@ func _generate() -> void:
 			var life_steps: float = Astro.lifetime_years(mass) * 1.1 / SimClock.REAL_YEARS_PER_YEAR / SimClock.STEP_YEARS
 			s.collapse_step = int(life_steps) if life_steps < total_steps else total_steps * 2
 		# Quanto il sistema offre alla vita lo dicono i suoi pianeti.
-		s.orbit_fit = clampf(0.3 + 0.7 * SystemFormation.habitability(build_system_data_for(s)), 0.3, 1.0)
+		_measure(s)
 		systems.append(s)
 	for a: int in systems.size():
 		for b: int in range(a + 1, systems.size()):
@@ -198,12 +198,26 @@ func build_system_data(index: int) -> SystemData:
 	return build_system_data_for(systems[index])
 
 
+## Conta i corpi del sistema e dice quanto offre alla vita. Senza pianeti non offre niente.
+func _measure(s: StarSystemState) -> void:
+	var data: SystemData = build_system_data_for(s)
+	s.planet_count = 0
+	s.moon_count = 0
+	for p: PlanetData in data.planets:
+		if p.parent >= 0:
+			s.moon_count += 1
+		else:
+			s.planet_count += 1
+	s.orbit_fit = clampf(0.3 + 0.7 * SystemFormation.habitability(data), 0.3, 1.0) if s.planet_count > 0 else 0.0
+
+
 func build_system_data_for(s: StarSystemState) -> SystemData:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s.seed_value
 	var data := SystemData.new()
 	data.star = StarCatalog.make_star(s.star_kind, s.star_mass, s.display_name)
 	data.planets = SystemFormation.build(data.star, s.matter, rng)
+	data.debris_belt_au = SystemFormation.last_belt_au
 	var cycle := CycleConfig.new()
 	var dies: bool = s.collapse_step <= total_steps
 	cycle.cycle_years = s.collapse_step * SimClock.STEP_YEARS
@@ -272,7 +286,7 @@ func _collapse_stars() -> void:
 			s.collapsed = false
 			s.visited = false
 			s.axis_offsets = PackedFloat32Array()
-			s.orbit_fit = clampf(0.3 + 0.7 * SystemFormation.habitability(build_system_data_for(s)), 0.3, 1.0)
+			_measure(s)
 			star_reborn.emit(s.index)
 
 
@@ -341,7 +355,8 @@ func _expand() -> void:
 		var best: StarSystemState = null
 		var best_distance: float = reach
 		for t: StarSystemState in systems:
-			if t.collapsed or t.species_id >= 0:
+			# Dove non ci sono pianeti non c'è dove posarsi.
+			if t.collapsed or t.species_id >= 0 or t.planet_count == 0:
 				continue
 			var d: float = s.position.distance_to(t.position)
 			if d < best_distance:

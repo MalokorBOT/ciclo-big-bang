@@ -110,7 +110,7 @@ func _on_system_entered(_system: int) -> void:
 
 	var sim: SolarSystemSim = Cosmos.sim
 	_star.configure(sim.data.star)
-	_inner_au = 1000.0
+	_inner_au = 1000.0 if not sim.planets.is_empty() else maxf(sim.data.debris_belt_au * 0.4, 0.05)
 	for p: PlanetState in sim.planets:
 		_inner_au = minf(_inner_au, p.data.semi_major_axis_au * (1.0 - p.data.eccentricity) * 0.7)
 	_orbit_base = StarView.BASE_RADIUS * sim.data.star.display_size + 1.0 - ORBIT_STEP * 0.6
@@ -162,6 +162,19 @@ func _on_system_entered(_system: int) -> void:
 		_sfx.play(&"plate_break")
 		_hud.toast("Eruzione su %s: lava, gas e acqua in superficie." % sim.planets[planet].data.display_name, 3.0))
 
+	# Sistema senza pianeti: a volte resta una fascia di detriti che non si è mai unita.
+	if sim.data.debris_belt_au > 0.0:
+		var middle: float = _to_display(Vector2(sim.data.debris_belt_au, 0.0)).length()
+		var belt := MeshInstance3D.new()
+		belt.mesh = PlanetView._ring_mesh(middle * 0.82, middle * 1.18)
+		var belt_material := ShaderMaterial.new()
+		belt_material.shader = PlanetView.RING_SHADER
+		belt_material.set_shader_parameter("tint", Color(0.62, 0.56, 0.5))
+		belt_material.set_shader_parameter("seed", float(Cosmos.current_system().seed_value % 17))
+		belt.material_override = belt_material
+		belt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_orbits_root.add_child(belt)
+		_orbit_meshes.append(belt)
 	_hud.set_planets(names, parents)
 	_focus(-1)
 	_update_positions()
@@ -172,6 +185,9 @@ func _on_system_ready(system: int) -> void:
 	var state: StarSystemState = Cosmos.galaxy.systems[system]
 	if state.has_life():
 		_hud.toast("%s: qui vivono i %s." % [state.display_name, Cosmos.galaxy.species[state.species_id].display_name], 5.0)
+	elif state.planet_count == 0:
+		_hud.toast("Attorno a %s non c'è nessun pianeta%s. Qui non può nascere niente: guarda altrove dalla Galassia." % [
+			state.display_name, ": solo una fascia di detriti" if Cosmos.sim.data.debris_belt_au > 0.0 else ""], 9.0)
 	elif not Cosmos.is_universal():
 		_hud.toast("%s: sistema sterile. Se qui nasce una specie, resti vincolato a lei." % state.display_name, 6.0)
 

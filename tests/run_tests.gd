@@ -34,6 +34,7 @@ const TESTS: Array[String] = [
 	"test_real_physics",
 	"test_giants_and_moons",
 	"test_ecosystem",
+	"test_empty_systems",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -754,7 +755,7 @@ func test_giants_and_moons() -> bool:
 				var hill_km: float = Astro.hill_radius_au(host.semi_major_axis_au * (1.0 - host.eccentricity), host.mass_earth, d.star.mass_solar) / Astro.EARTH_RADIUS_AU * Astro.EARTH_RADIUS_KM
 				if p.moon_distance_km > hill_km * 0.5 or p.moon_distance_km < host.radius_earth * Astro.EARTH_RADIUS_KM * 1.2:
 					outside += 1
-	check(gas > 40 and ice > 40, "formazione: nascono giganti gassosi (%d) e giganti di ghiaccio (%d)" % [gas, ice])
+	check(gas > 40 and ice > 20, "formazione: nascono giganti gassosi (%d) e giganti di ghiaccio (%d)" % [gas, ice])
 	check(moons > 200 and ringed > 20, "formazione: nascono lune (%d) e anelli (%d)" % [moons, ringed])
 	check(outside == 0, "formazione: ogni luna sta dentro la sfera di Hill del suo pianeta e fuori dal pianeta (%d fuori posto)" % outside)
 	check(hidden_seas > 10, "formazione: le maree scaldano oceani nascosti sotto il ghiaccio (%d mondi)" % hidden_seas)
@@ -795,4 +796,55 @@ func test_ecosystem() -> bool:
 		c.biomass = 0.03
 		EcosystemSystem.update(planet, rng)
 	check(c.grazers == 0.0 and c.hunters == 0.0, "ecosistema: senza produttori spariscono pascolatori e predatori")
+	return true
+
+
+func test_empty_systems() -> bool:
+	# Il caos decide: su 40 galassie ci sono sistemi senza pianeti, con uno solo, e pieni. Meno polvere di stelle = più vuoti.
+	var empty: int = 0
+	var single: int = 0
+	var full: int = 0
+	var belts: int = 0
+	var total: int = 0
+	var life_in_empty: int = 0
+	var empty_poor: int = 0
+	var empty_rich: int = 0
+	for seed_value: int in 40:
+		var g := GalaxySim.new(load(GALAXY_PATH), seed_value, 0, RaiderMemory.new())
+		for s: StarSystemState in g.systems:
+			total += 1
+			var d: SystemData = g.build_system_data_for(s)
+			empty += 1 if s.planet_count == 0 else 0
+			single += 1 if s.planet_count == 1 else 0
+			full += 1 if s.planet_count >= 5 else 0
+			belts += 1 if d.debris_belt_au > 0.0 else 0
+			if s.planet_count == 0 and (s.orbit_fit > 0.0 or not d.planets.is_empty()):
+				life_in_empty += 1
+		if seed_value < 6:
+			while not g.ended:
+				g.step()
+			for s: StarSystemState in g.systems:
+				if s.planet_count == 0 and s.species_id >= 0:
+					life_in_empty += 1
+	var star: StarData = StarCatalog.make_star(StarCatalog.Kind.YELLOW_DWARF, 1.0, "Prova")
+	for k: int in 300:
+		var rng: RandomNumberGenerator = SimRandom.make(k, "vuoti")
+		if SystemFormation.build(star, PackedFloat32Array([1.4, 0.5, 0.5, 0.45, 0.45]), rng).is_empty():
+			empty_poor += 1
+		rng = SimRandom.make(k, "vuoti")
+		if SystemFormation.build(star, PackedFloat32Array([0.8, 1.2, 1.2, 1.6, 1.6]), rng).is_empty():
+			empty_rich += 1
+	var share: float = float(empty) / total
+	check(share > 0.1 and share < 0.45, "caos: una parte delle stelle non ha pianeti (%d%%), alcune hanno una fascia di detriti (%d)" % [roundi(share * 100.0), belts])
+	check(single > 10 and full > 10 and belts > 5, "caos: ci sono sistemi con un solo pianeta (%d) e sistemi pieni (%d)" % [single, full])
+	check(empty_poor > empty_rich * 2, "caos: con poca polvere di stelle i sistemi vuoti sono molti di più (%d contro %d su 300)" % [empty_poor, empty_rich])
+	check(life_in_empty == 0, "caos: dove non ci sono pianeti la vita non nasce e nessuno ci si stabilisce")
+	# Un sistema vuoto si può comunque guardare: la simulazione di dettaglio gira senza corpi.
+	var lonely := SystemData.new()
+	lonely.star = star
+	lonely.cycle = CycleConfig.new()
+	var sim := SolarSystemSim.new(lonely, 1, 0, RaiderMemory.new())
+	for step: int in 300:
+		sim.step()
+	check(sim.planets.is_empty() and sim.total_biomass() == 0.0, "caos: la simulazione regge un sistema senza pianeti")
 	return true

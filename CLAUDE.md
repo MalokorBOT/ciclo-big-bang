@@ -60,7 +60,9 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
 - Fisica vera: `systems/astro.gd` raccoglie le formule (massa-luminosità, durata delle stelle, Sole giovane più debole,
   raggio dei pianeti dalla massa, fuga dei gas, effetto serra da spessore ottico calibrato su Terra, Marte, Venere e
   Titano, linea della neve, sfera di Hill, limite di Roche, calore di marea). Ogni numero nuovo passa da lì e ha un
-  controllo in `test_real_physics`. `systems/system_formation.gd` forma i sistemi da quelle leggi: da 2 a 6 pianeti,
+  controllo in `test_real_physics`. `systems/system_formation.gd` forma i sistemi da quelle leggi: da 0 a 6 pianeti
+  (il caso e la polvere di stelle raccolta decidono se il disco dura; i sistemi vuoti hanno a volte una fascia di
+  detriti, `SystemData.debris_belt_au`; `StarSystemState.planet_count`),
   rocciosi dentro la linea della neve, giganti gassosi e di ghiaccio fuori, Giove caldi, lune (stanno dopo i pianeti
   nell'elenco, con `PlanetData.parent`), anelli, oceani nascosti scaldati dalle maree. `AtmosphereSystem` ha il
   termostato del carbonio. I giganti non hanno regioni solide: solo vita nell'aria. A schermo: `shaders/gas_giant.gdshader`,

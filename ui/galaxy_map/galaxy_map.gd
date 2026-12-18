@@ -265,6 +265,11 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	else:
 		text += "muore tra %s.\n" % TimeControls.format_years(left)
 	text += BigBangSim.describe_matter(s.matter) + "\n"
+	if s.planet_count == 0:
+		text += "Nessun pianeta: qui la materia non si è mai unita. "
+	else:
+		text += "%d %s%s. " % [s.planet_count, "pianeta" if s.planet_count == 1 else "pianeti",
+			(" e %d %s" % [s.moon_count, "luna" if s.moon_count == 1 else "lune"]) if s.moon_count > 0 else ""]
 	if not s.has_life():
 		var open: bool = s.index != Cosmos.view_index and g.window_of(s) > 0.6
 		return text + ("Sterile, ma la finestra di vita è aperta." if open else "Sterile.")

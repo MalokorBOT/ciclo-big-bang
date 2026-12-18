@@ -13,6 +13,8 @@ extends RefCounted
 ##    (circa 2 decimillesimi della massa del pianeta) e le maree le scaldano. Dentro il limite di Roche nasce un anello.
 
 const MAX_PLANETS: int = 6
+## Fascia di detriti dell'ultimo sistema costruito (UA dal centro; 0 = nessuna). La legge chi ha chiamato build().
+static var last_belt_au: float = 0.0
 const MAX_MOONS: int = 5
 const LETTERS: Array[String] = ["a", "b", "c", "d"]
 const ROMAN: Array[String] = ["I", "II", "III", "IV", "V", "VI", "VII"]
@@ -26,9 +28,21 @@ static func build(star: StarData, matter: PackedFloat32Array, rng: RandomNumberG
 	var snow: float = scale * 2.7
 	var solids: float = (matter[BigBangSim.Element.SILICON] + matter[BigBangSim.Element.METAL]) * 0.5
 	var richness: float = clampf(solids - 0.5, 0.0, 1.0)
-	var count: int = clampi(roundi(rng.randf_range(2.4, 5.6) * lerpf(0.75, 1.25, richness)), 2, MAX_PLANETS)
+	# Il caso decide se il disco di polvere attorno alla stella neonata dura abbastanza da fare pianeti.
+	# Spesso non dura: una stella vicina lo spazza via, la stella stessa lo soffia, o la polvere era troppo poca.
+	# Con poca polvere di stelle (silicio e metallo) è più probabile che non nasca niente.
+	var no_disk: float = clampf(0.42 - 0.5 * (solids - 0.5), 0.06, 0.5) + (0.2 if star.mass_solar > 3.0 else 0.0)
 	if remnant:
-		count = clampi(count - 2, 1, 4)
+		no_disk = 0.6
+	var count: int = 0
+	last_belt_au = 0.0
+	if rng.randf() >= no_disk:
+		count = clampi(roundi(rng.randf_range(0.6, 5.6) * lerpf(0.75, 1.25, richness)), 1, MAX_PLANETS)
+		if remnant:
+			count = clampi(count - 2, 1, 4)
+	elif rng.randf() < 0.55:
+		# Niente pianeti, ma restano i detriti: una fascia di sassi e polvere che non si è mai unita.
+		last_belt_au = scale * rng.randf_range(0.8, 3.0)
 	var planets: Array[PlanetData] = []
 	var a: float = scale * rng.randf_range(0.2, 0.6)
 	for i: int in count:
