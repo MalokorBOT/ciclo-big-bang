@@ -172,12 +172,13 @@ func _draw() -> void:
 			draw_line(p - Vector2(4, -4), p + Vector2(4, -4), Color(0.35, 0.3, 0.3), 1.5)
 		elif s.has_life():
 			draw_circle(p, 4.0 + 5.0 * s.population, g.species[s.species_id].color)
+			_draw_star(p, s.star_kind, 0.6)
 			if s.hybrid_of >= 0:
 				draw_circle(p + Vector2(8, -8), 3.0, g.species[s.hybrid_of].color)
 			if s.infiltrated:
 				draw_arc(p, 12.0, 0.0, TAU, 20, RAIDER_COLOR, 2.0)
 		else:
-			draw_circle(p, 3.0, Color(0.6, 0.62, 0.7))
+			_draw_star(p, s.star_kind, 1.0)
 			if s.index != Cosmos.view_index and g.window_of(s) > 0.6:
 				draw_arc(p, 7.0, 0.0, TAU, 16, Color(0.3, 0.85, 0.8, 0.8), 1.5)
 		if s.corruption > 0.15:
@@ -236,11 +237,22 @@ func _refresh_info() -> void:
 			mine.display_name, other.display_name, _temper(other)]
 
 
+## Il punto sulla mappa ha il colore e la taglia del tipo di stella; il buco nero è un anello.
+func _draw_star(p: Vector2, kind: int, size: float) -> void:
+	var radius: float = (1.6 + 2.2 * StarCatalog.INFO[kind]["size"]) * size
+	if kind == StarCatalog.Kind.BLACK_HOLE:
+		draw_circle(p, radius + 1.5, StarCatalog.color(kind))
+		draw_circle(p, radius, Color.BLACK)
+	else:
+		draw_circle(p, radius, StarCatalog.color(kind))
+
+
 func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	if s.collapsed:
 		return "La stella è collassata. Qui non resta nulla."
 	var left: float = (s.collapse_step - g.steps_done) * SimClock.STEP_YEARS
-	var text: String = "Stella di %.2f masse solari · collassa tra %s.\n" % [s.star_mass, TimeControls.format_years(left)]
+	var text: String = "%s di %.1f masse solari · " % [StarCatalog.kind_name(s.star_kind), s.star_mass]
+	text += "non collassa più.\n" if StarCatalog.is_remnant(s.star_kind) else "collassa tra %s.\n" % TimeControls.format_years(left)
 	if not s.has_life():
 		var open: bool = s.index != Cosmos.view_index and g.window_of(s) > 0.6
 		return text + ("Sterile, ma la finestra di vita è aperta." if open else "Sterile.")

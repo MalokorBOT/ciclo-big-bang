@@ -33,6 +33,10 @@ extends Resource
 @export_range(0.0, 1.0, 0.01) var water_start: float = 0.5
 ## Attività vulcanica, 0..1.
 @export_range(0.0, 1.0, 0.01) var volcanism: float = 0.4
+## Idrocarburi (metano, etano): liquidi solo al freddo. 0..1.
+@export_range(0.0, 1.0, 0.01) var hydrocarbons: float = 0.1
+## Minerali e cristalli nella crosta. 0..1.
+@export_range(0.0, 1.0, 0.01) var minerals: float = 0.3
 
 @export_group("Aspetto dell'orbita (non cambia il clima)")
 ## Direzione del perielio all'inizio del ciclo (gradi) e durata di un giro completo dell'ellisse.

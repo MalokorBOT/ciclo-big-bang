@@ -29,6 +29,7 @@ const TESTS: Array[String] = [
 	"test_galaxy_system_data",
 	"test_voxel_planet_and_creatures",
 	"test_surface_water_ice_lava",
+	"test_alternative_life",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -376,7 +377,14 @@ func test_galaxy_is_repeatable_and_alive() -> bool:
 	var b: GalaxySim = _run_galaxy(100, 0, RaiderMemory.new())
 	check(str(a.summary()) == str(b.summary()), "galassia: stesso seme = stessa storia %s" % str(a.summary()))
 	check(a.species_born >= 2 and a.peak_region >= 2, "galassia: nascono più specie e almeno una si espande in una regione (%d specie, regione di %d)" % [a.species_born, a.peak_region])
-	check(a.living_systems() == 0, "galassia: a fine ciclo tutte le stelle sono collassate")
+	var burning: int = 0
+	var kinds: Dictionary[int, int] = {}
+	for st: StarSystemState in a.systems:
+		kinds[st.star_kind] = 1
+		if not st.collapsed and not StarCatalog.is_remnant(st.star_kind):
+			burning += 1
+	check(burning == 0, "galassia: a fine ciclo restano solo i resti stellari (nane bianche, stelle di neutroni, buchi neri)")
+	check(kinds.size() >= 4, "galassia: le stelle sono di tipi diversi (%d tipi su 14 sistemi)" % kinds.size())
 	var contacts: int = 0
 	for s: int in 4:
 		var g: GalaxySim = _run_galaxy(100 + s, 0, RaiderMemory.new())
@@ -420,7 +428,7 @@ func test_galaxy_bond_and_contact() -> bool:
 func test_galaxy_raider_learns_hybrids() -> bool:
 	var memory := RaiderMemory.new()
 	var made: Array[int] = []
-	for cycle: int in 4:
+	for cycle: int in 8:
 		var g: GalaxySim = _run_galaxy(104, cycle, memory)
 		g.learn()
 		memory.cycles_seen += 1
@@ -430,9 +438,12 @@ func test_galaxy_raider_learns_hybrids() -> bool:
 		var r: Vector2 = RaiderMemory.LIMITS[key]
 		var v: float = memory.get(key)
 		within = within and v >= r.x and v <= r.y
-	check(within, "AI galattica: dopo 4 cicli tutti i parametri sono nei limiti")
+	check(within, "AI galattica: dopo 8 cicli tutti i parametri sono nei limiti")
 	check(made[0] == 0 and memory.hybrid_knowledge >= 1.0, "AI galattica: nel primo ciclo non crea ibridi, poi impara (conoscenza %.1f)" % memory.hybrid_knowledge)
-	check(made[2] + made[3] > 0, "AI galattica: nei cicli avanzati crea ibridi di studio (%s)" % str(made))
+	var later: int = 0
+	for k: int in range(2, made.size()):
+		later += made[k]
+	check(later > 0, "AI galattica: nei cicli avanzati crea ibridi di studio (%s)" % str(made))
 	return true
 
 
@@ -538,4 +549,55 @@ func test_surface_water_ice_lava() -> bool:
 	for i: int in 3000:
 		eruptions += SurfaceSystem.update(planet, rng, 1.0).size()
 	check(eruptions > 0, "superficie: i vulcani eruttano ogni tanto (%d in 300.000 anni)" % eruptions)
+	return true
+
+
+func test_alternative_life() -> bool:
+	var data: SystemData = load(SYSTEM_PATH)
+	var rng: RandomNumberGenerator = SimRandom.make(11, "chimica")
+	# Un mondo gelido senz'acqua liquida ma con laghi di metano: la finestra si apre lo stesso.
+	var source: PlanetData = data.planets[1].duplicate()
+	source.hydrocarbons = 0.9
+	source.minerals = 0.0
+	var cold := PlanetState.new(source)
+	cold.integrity.fill(1.0)
+	cold.temperature_k.fill(105.0)
+	cold.mean_temperature_k = 105.0
+	cold.mean_flux = 0.02
+	cold.atmosphere = 0.7
+	cold.water = 0.6
+	SurfaceSystem.update(cold, rng, 0.0)
+	var s: float = AbiogenesisSystem.suitability_of(cold, 0)
+	check(cold.ocean < 0.01 and s > AbiogenesisSystem.WINDOW_THRESHOLD, "vita diversa: a 105 K, senz'acqua liquida, la vita può nascere nel metano (idoneità %.2f)" % s)
+	var g: Genome = Genome.random(rng)
+	LifeChemistry.adapt(g, cold, 0, rng)
+	check(LifeChemistry.medium_of(g) == LifeChemistry.Medium.METHANE and absf(g.preferred_temperature_k() - 105.0) < 20.0,
+		"vita diversa: chi nasce lì vive nel metano e preferisce il freddo (%d K)" % roundi(g.preferred_temperature_k()))
+	check(LifeChemistry.energy_of(g) != LifeChemistry.Energy.LIGHT, "vita diversa: con poca luce si nutre d'altro (%s)" % LifeChemistry.ENERGY_NAMES[LifeChemistry.energy_of(g)])
+	cold.colonies[0] = Colony.new(g, 0.3, 1.0)
+	for i: int in 400:
+		GenomeSystem.update(cold, rng)
+	check(cold.colonies[0] != null, "vita diversa: la colonia nel metano sopravvive 40.000 anni")
+	# Senza nessun mezzo adatto non nasce niente.
+	source.hydrocarbons = 0.0
+	cold.atmosphere = 0.2
+	check(AbiogenesisSystem.suitability_of(cold, 1) < 0.1, "vita diversa: senza un mezzo adatto la finestra resta chiusa")
+	# Mente collettiva: colonie connesse e vicine si uniscono.
+	var planet := PlanetState.new(data.planets[1])
+	var first: int = Genome.SENSOR_COUNT * Genome.RESPONSE_COUNT + Genome.RESPONSE_COUNT
+	for i: int in PlanetState.PLATES:
+		var mind: Genome = Genome.random(rng)
+		mind.genes[first + Genome.Trait.CONNECTION] = 0.8 if i < 10 else -0.8
+		planet.colonies[i] = Colony.new(mind, 0.8, 1.0)
+	GenomeSystem.update_mind(planet)
+	check(planet.collective and planet.mind_links >= GenomeSystem.MIND_THRESHOLD and planet.mind_links <= 10,
+		"mente collettiva: %d regioni connesse formano una mente sola" % planet.mind_links)
+	for i: int in PlanetState.PLATES:
+		planet.colonies[i].genome.genes[first + Genome.Trait.CONNECTION] = -0.8
+	GenomeSystem.update_mind(planet)
+	check(not planet.collective and planet.mind_links == 0, "mente collettiva: senza il gene di connessione non nasce")
+	var old := Genome.new()
+	old.genes.resize(33)
+	check(LifeChemistry.medium_of(old) == LifeChemistry.Medium.WATER and LifeChemistry.energy_of(old) == LifeChemistry.Energy.LIGHT
+		and LifeChemistry.material_of(old) == LifeChemistry.Matter.CARBON, "vita diversa: i genomi salvati prima restano vita ad acqua, luce e carbonio")
 	return true

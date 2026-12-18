@@ -1,16 +1,18 @@
 class_name Genome
 extends Resource
 ## Genoma numerico puro: una tabella di pesi tra -1 e +1.
-## 5 sensori -> 5 risposte (25 pesi + 5 soglie) + 3 tratti del corpo.
+## 5 sensori -> 5 risposte (25 pesi + 5 soglie) + 7 tratti del corpo.
 ## Nessuna razza pre-scritta: comportamento e aspetto derivano solo da questi numeri.
 
 enum Sensor { HEAT, LIGHT, PLATE, NEIGHBORS, CORRUPTION }
 enum Response { GROWTH, SPREAD, ABSORB, EMIT, DORMANCY }
-enum Trait { TEMPERATURE_PREFERENCE, TOLERANCE, HUE }
+## MEDIUM, ENERGY, MATERIAL: di cosa è fatta questa vita (vedi LifeChemistry).
+## CONNECTION: quanto le colonie si collegano tra loro; se è alta può nascere una mente collettiva.
+enum Trait { TEMPERATURE_PREFERENCE, TOLERANCE, HUE, MEDIUM, ENERGY, MATERIAL, CONNECTION }
 
 const SENSOR_COUNT: int = 5
 const RESPONSE_COUNT: int = 5
-const TRAIT_COUNT: int = 3
+const TRAIT_COUNT: int = 7
 const GENE_COUNT: int = SENSOR_COUNT * RESPONSE_COUNT + RESPONSE_COUNT + TRAIT_COUNT
 
 @export var genes: PackedFloat32Array = PackedFloat32Array()
@@ -45,17 +47,21 @@ func respond(sensors: PackedFloat32Array) -> PackedFloat32Array:
 
 
 func trait_value(which: Trait) -> float:
-	return genes[SENSOR_COUNT * RESPONSE_COUNT + RESPONSE_COUNT + which]
+	var index: int = SENSOR_COUNT * RESPONSE_COUNT + RESPONSE_COUNT + which
+	# Genomi salvati da versioni vecchie hanno meno tratti: valgono 0 (vita ad acqua, luce, carbonio).
+	return genes[index] if index < genes.size() else 0.0
 
 
-## Temperatura preferita in kelvin (248..328).
+## Temperatura preferita in kelvin: dipende dal mezzo (acqua 248..328, metano 87..123, lava 410..490...).
 func preferred_temperature_k() -> float:
-	return 288.0 + trait_value(Trait.TEMPERATURE_PREFERENCE) * 40.0
+	var medium: int = LifeChemistry.medium_of(self)
+	return LifeChemistry.MEDIUM_TEMP[medium] + trait_value(Trait.TEMPERATURE_PREFERENCE) * LifeChemistry.MEDIUM_SPAN[medium]
 
 
-## Ampiezza della tolleranza termica in kelvin (12..40).
+## Ampiezza della tolleranza termica in kelvin (12..40 per la vita ad acqua e carbonio).
 func tolerance_k() -> float:
-	return 26.0 + trait_value(Trait.TOLERANCE) * 14.0
+	return ((26.0 + trait_value(Trait.TOLERANCE) * 14.0) * LifeChemistry.MEDIUM_TOLERANCE[LifeChemistry.medium_of(self)]
+		* LifeChemistry.MATERIAL_TOLERANCE[LifeChemistry.material_of(self)])
 
 
 ## Aspetto derivato dai numeri: colore e velocità di pulsazione per lo shader.

@@ -24,8 +24,16 @@ const CORRUPTION_DECAY: float = 0.0003
 static func stress_of(planet: PlanetState, plate: int, star_mass: float) -> float:
 	var heat: float = maxf(0.0, planet.temperature_k[plate] - HEAT_LIMIT_K) / HEAT_RANGE_K
 	var peri: float = OrbitMath.periapsis_au(planet.semi_major_axis_au, planet.eccentricity)
-	var tidal: float = TIDAL_K * star_mass / pow(peri, 3.0)
-	return heat + tidal + planet.corruption[plate] * CORRUPTION_STRESS
+	return heat + tidal_stress(star_mass, peri) + planet.corruption[plate] * CORRUPTION_STRESS
+
+
+## Stress delle maree. Oltre MAX_TIDAL_MASS la massa non conta di più: attorno a giganti e buchi neri
+## i pianeti vicini vengono fatti a pezzi, quelli lontani reggono.
+const MAX_TIDAL_MASS: float = 3.0
+
+
+static func tidal_stress(star_mass: float, periapsis_au: float) -> float:
+	return TIDAL_K * minf(star_mass, MAX_TIDAL_MASS) / pow(maxf(periapsis_au, 0.02), 3.0)
 
 
 ## Aggiorna un pianeta. Restituisce le placche che si sono staccate in questo passo.

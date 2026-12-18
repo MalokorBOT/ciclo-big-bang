@@ -60,7 +60,8 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator, youth: float
 			planet.water = minf(1.0, planet.water + ERUPTION_WATER)
 			erupted.append(i)
 		var colony: Colony = planet.colonies[i]
-		if colony != null and planet.lava[i] > 0.3:
+		# La lava brucia la vita, tranne quella che nella lava ci vive.
+		if colony != null and planet.lava[i] > 0.3 and LifeChemistry.medium_of(colony.genome) != LifeChemistry.Medium.LAVA:
 			colony.biomass -= LAVA_DAMAGE * planet.lava[i]
 	if count == 0:
 		planet.ocean = 0.0

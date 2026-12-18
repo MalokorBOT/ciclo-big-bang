@@ -156,11 +156,14 @@ func _generate() -> void:
 		var radius: float = 12.0 + 88.0 * sqrt((i + 0.5) / config.system_count)
 		var angle: float = i * 2.39996 + _rng.randf_range(-0.25, 0.25)
 		s.position = Vector2(cos(angle), sin(angle)) * radius
-		s.star_mass = _rng.randf_range(0.85, 1.2)
+		s.star_kind = StarCatalog.pick(_rng)
+		var info: Dictionary = StarCatalog.INFO[s.star_kind]
+		s.star_mass = _rng.randf_range(info["mass"][0], info["mass"][1])
 		s.orbit_fit = _rng.randf_range(0.55, 1.0)
 		s.window_period = _rng.randf_range(1400.0, 3600.0)
 		s.window_phase = _rng.randf_range(0.0, TAU)
-		s.collapse_step = int(total_steps * _rng.randf_range(config.star_life_min, config.star_life_max))
+		# Ogni tipo ha la sua durata: le giganti muoiono presto, le nane rosse quasi mai, i resti non collassano più.
+		s.collapse_step = int(total_steps * _rng.randf_range(info["life"][0], info["life"][1]))
 		systems.append(s)
 	for a: int in systems.size():
 		for b: int in range(a + 1, systems.size()):
@@ -184,15 +187,21 @@ func build_system_data(index: int) -> SystemData:
 	var star := StarData.new()
 	star.display_name = s.display_name
 	star.mass_solar = s.star_mass
-	star.luminosity_solar = pow(s.star_mass, 3.5)
-	star.temperature_k = 5772.0 * pow(s.star_mass, 0.5)
-	star.radius_solar = pow(s.star_mass, 0.8)
+	var info: Dictionary = StarCatalog.INFO[s.star_kind]
+	star.kind = s.star_kind
+	star.luminosity_solar = StarCatalog.luminosity(s.star_kind, s.star_mass)
+	star.temperature_k = info["temp"]
+	star.radius_solar = info["size"]
+	star.display_size = info["size"]
+	star.color = info["color"]
+	star.radiation = info["radiation"]
+	star.remnant = info["remnant"]
 	var data := SystemData.new()
 	data.star = star
 	# Da 1 a 5 pianeti. Le distanze partono vicino alla stella e crescono di un fattore casuale;
 	# poi tutto il sistema viene spostato perché il pianeta più vicino alla fascia abitabile
 	# ci cada dentro (orbit_fit alto) o un po' fuori (orbit_fit basso).
-	var scale: float = sqrt(star.luminosity_solar)
+	var scale: float = StarCatalog.orbit_scale(star.luminosity_solar)
 	var roll: float = rng.randf()
 	var count: int = 1
 	for limit: float in [0.1, 0.35, 0.68, 0.9]:
@@ -230,6 +239,8 @@ func build_system_data(index: int) -> SystemData:
 		p.periapsis_deg = rng.randf_range(0.0, 360.0)
 		p.precession_period_years = rng.randf_range(140000.0, 420000.0) * (1.0 if rng.randf() < 0.5 else -1.0)
 		p.inclination_deg = rng.randf_range(-7.0, 7.0)
+		p.hydrocarbons = clampf(rng.randf_range(-0.2, 1.0), 0.0, 1.0)
+		p.minerals = clampf(rng.randf_range(-0.1, 1.0), 0.0, 1.0)
 		p.volcanism = clampf(0.15 + 0.3 * p.mass_earth + rng.randf_range(-0.1, 0.25), 0.05, 1.0)
 		if zone < -0.25:
 			# Interno: roccia calda e chiara, poca acqua.
@@ -259,7 +270,11 @@ func build_system_data(index: int) -> SystemData:
 	# Il collasso dura circa quanto nel ciclo breve di M1 (48.000 anni), qualunque sia la vita della stella.
 	cycle.collapse_fraction = clampf(48000.0 / cycle.cycle_years, 0.03, 0.2)
 	cycle.formation_fraction = clampf(19200.0 / cycle.cycle_years, 0.01, 0.1)
-	cycle.collapse_luminosity_boost = 30.0
+	cycle.collapse_luminosity_boost = 1.0 if star.remnant else 30.0
+	if star.remnant:
+		# Un resto stellare non cambia più: luce costante.
+		cycle.luminosity_start = 1.0
+		cycle.luminosity_end = 1.0
 	data.cycle = cycle
 	return data
 

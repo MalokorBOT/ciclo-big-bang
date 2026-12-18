@@ -44,6 +44,7 @@ var _planet_climate: Label
 var _window_label: Label
 var _window_bar: ProgressBar
 var _planet_life: Label
+var _origin_label: Label
 var _energy_label: Label
 var _closer_button: Button
 var _farther_button: Button
@@ -150,6 +151,10 @@ func _build_bottom() -> void:
 	_window_label = _label(col, 16)
 	_window_bar = _bar(col, Color("3ad6b0"))
 	_planet_life = _label(col, 16)
+	_planet_life.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_origin_label = _label(col, 15)
+	_origin_label.modulate = Color("ffd9a0")
+	_origin_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	col.add_child(row)
@@ -279,8 +284,9 @@ func refresh() -> void:
 	var sim: SolarSystemSim = Cosmos.sim
 	var g: GalaxySim = Cosmos.galaxy
 	var here: StarSystemState = Cosmos.current_system()
-	_cycle_label.text = "Ciclo %d · %s · %s · stella %.2f × Sole" % [
-		Cosmos.cycle_index + 1, here.display_name, SolarSystemSim.PHASE_NAMES[sim.phase], sim.luminosity]
+	_cycle_label.text = "Ciclo %d · %s (%s) · %s · luce %s × Sole" % [
+		Cosmos.cycle_index + 1, here.display_name, StarCatalog.kind_name(here.star_kind).to_lower(),
+		SolarSystemSim.PHASE_NAMES[sim.phase], ("%.2f" if sim.luminosity >= 0.1 else "%.3f") % sim.luminosity]
 	_cycle_bar.value = g.progress()
 	_score_label.text = "Eredità del ciclo: %d · record: %d" % [roundi(Cosmos.cycle_score()), int(Cosmos.legacy.get("best_score", 0))]
 	var state: String = "libero di viaggiare"
@@ -319,7 +325,7 @@ func refresh() -> void:
 	var lava: int = roundi(p.lava_cover() * 100.0)
 	parts.append("lava %d%%" % lava if lava > 0 else "niente lava")
 	_surface_label.text = " · ".join(parts)
-	_planet_climate.text = "Temperatura media %d K (%d °C) · placche %d/20" % [
+	_planet_climate.text = "Temperatura media %d K (%d °C) · regioni integre %d/20" % [
 		roundi(p.mean_temperature_k), roundi(p.mean_temperature_k - 273.15), p.attached_plates()]
 	_air_label.text = "Atmosfera: %s (%d%%) · effetto serra +%d K" % [
 		_air_name(p.atmosphere), roundi(p.atmosphere * 100.0), roundi(p.greenhouse_now_k())]
@@ -329,11 +335,13 @@ func refresh() -> void:
 	_window_label.modulate = Color("7dffd9") if open else Color(1, 1, 1, 0.75)
 	_window_bar.value = p.window_strength
 	if p.life_alive:
-		_planet_life.text = "Vita: %d placche colonizzate · biomassa %.1f" % [p.colonized_plates(), p.total_biomass()]
+		_planet_life.text = "Vita %s · %d regioni su 20" % [LifeChemistry.describe(p.dominant_genome()), p.colonized_plates()]
 	elif p.life_ever_born:
 		_planet_life.text = "Vita: estinta"
 	else:
 		_planet_life.text = "Vita: nessuna, sistema sterile"
+	_origin_label.text = _origin_text(p)
+	_origin_label.visible = _origin_label.text != ""
 	var charges: int = floori(sim.gardener_energy)
 	_energy_label.text = "Interventi: %d/%d" % [charges, int(SolarSystemSim.GARDENER_ENERGY_MAX)]
 	_closer_button.disabled = charges < 1
@@ -365,6 +373,26 @@ func _air_name(atmosphere: float) -> String:
 	return "densa"
 
 
+## Come è nata la vita su questo pianeta, e se le colonie si stanno unendo in una mente sola.
+func _origin_text(p: PlanetState) -> String:
+	if p.origin.is_empty():
+		return ""
+	var g: Genome = p.origin["genome"]
+	var when: String = TimeControls.format_years(p.origin["years"])
+	var text: String
+	if p.origin["arrived"]:
+		text = "Origine: arrivata da un'altra stella dopo %s; qui vive %s." % [when, LifeChemistry.MEDIUM_PLACES[LifeChemistry.medium_of(g)]]
+	else:
+		text = "Origine: nata per caso dopo %s %s, dall'energia di %s. Corpo di %s." % [
+			when, LifeChemistry.MEDIUM_PLACES[LifeChemistry.medium_of(g)],
+			LifeChemistry.ENERGY_NAMES[LifeChemistry.energy_of(g)], LifeChemistry.MATERIAL_NAMES[LifeChemistry.material_of(g)]]
+	if p.collective:
+		text += "\nMente collettiva: %d regioni pensano come un solo essere." % p.mind_links
+	elif p.mind_links >= 2:
+		text += "\nRete: %d regioni collegate (a %d diventa una mente sola)." % [p.mind_links, GenomeSystem.MIND_THRESHOLD]
+	return text
+
+
 ## Una riga che dice al giocatore cosa serve al pianeta adesso.
 func _climate_hint(sim: SolarSystemSim, planet: int) -> String:
 	var p: PlanetState = sim.planets[planet]
@@ -376,15 +404,22 @@ func _climate_hint(sim: SolarSystemSim, planet: int) -> String:
 		return "Superficie fusa: la vita qui non regge finché la lava non si raffredda."
 	if p.shield_steps > 0:
 		return "Protetto dal Razziatore ancora per %s." % TimeControls.format_years(p.shield_steps * SimClock.STEP_YEARS)
+	var place: String = LifeChemistry.MEDIUM_PLACES[p.window_medium]
+	if p.life_alive:
+		return "La vita cresce %s." % LifeChemistry.MEDIUM_PLACES[LifeChemistry.medium_of(p.dominant_genome())]
+	if p.window_strength > AbiogenesisSystem.WINDOW_THRESHOLD:
+		return "Qui la vita può nascere %s: ora è questione di caso." % place
+	if p.window_strength > 0.25:
+		return "Quasi: %s le condizioni ci sono a metà. Prova a spostare l'orbita." % place
 	var diff: float = p.mean_temperature_k - AbiogenesisSystem.IDEAL_TEMPERATURE_K
 	if diff < -10.0:
 		if diff < -45.0:
-			return "Mondo gelido (%d K sotto l'ideale): troppo lontano perché tu possa scaldarlo." % roundi(-diff)
-		return "Troppo freddo per la vita (%d K sotto l'ideale): avvicina l'orbita." % roundi(-diff)
+			return "Mondo gelido (%d K sotto l'ideale): niente acqua liquida. Qui può nascere solo vita diversa dalla nostra." % roundi(-diff)
+		return "Troppo freddo per la vita ad acqua (%d K sotto l'ideale): avvicina l'orbita." % roundi(-diff)
 	if diff > 10.0:
 		if diff > 45.0:
-			return "Mondo rovente (%d K sopra l'ideale): troppo vicino perché tu possa raffreddarlo." % roundi(diff)
-		return "Troppo caldo per la vita (%d K sopra l'ideale): allontana l'orbita." % roundi(diff)
+			return "Mondo rovente (%d K sopra l'ideale): niente acqua liquida. Qui può nascere solo vita diversa dalla nostra." % roundi(diff)
+		return "Troppo caldo per la vita ad acqua (%d K sopra l'ideale): allontana l'orbita." % roundi(diff)
 	if not p.life_alive and p.atmosphere < SurfaceSystem.MIN_ATMOSPHERE:
 		return "Temperatura giusta ma senz'aria: l'acqua non resta liquida. Aspetta i vulcani."
 	if not p.life_alive and p.ocean < 0.05:
@@ -464,7 +499,8 @@ func _build_intro() -> void:
 	text.text = "\n".join(PackedStringArray([
 		"Ogni ciclo nasce una galassia e muore con le sue stelle. Tu sei il giardiniere.",
 		"1. Ogni sistema ha da 1 a 5 pianeti, ognuno con il suo clima: mari, ghiacci, piogge, lava.",
-		"   Tocca un pianeta e avvicina o allontana l'orbita: la vita nasce dove l'acqua resta liquida.",
+		"   La vita non è solo acqua: può nascere nel metano, nella lava, nei cristalli, tra le nubi.",
+		"   Tocca un pianeta e sposta la sua orbita per cambiare le condizioni; poi decide il caso.",
 		"   Con Superficie (o con due dita) scendi a guardare dall'alto gli esseri che ci vivono.",
 		"2. Se nasce una specie resti vincolato al suo sistema finché vive.",
 		"3. Se cresce abbastanza viaggia tra le stelle: dalla Galassia scegli come incontra le altre specie.",

@@ -4,7 +4,7 @@ extends RefCounted
 ## Ogni placca ha un'idoneità 0..1 data da temperatura, integrità, luce e stagioni.
 ## Sopra la soglia la finestra è aperta e a ogni passo c'è una piccola probabilità di scintilla.
 
-## Temperatura ideale e ampiezza della campana (K): acqua liquida.
+## Temperatura ideale e ampiezza della campana (K) per la vita ad acqua; gli altri mezzi hanno le loro.
 const IDEAL_TEMPERATURE_K: float = 288.0
 const TEMPERATURE_WIDTH_K: float = 22.0
 ## Escursione stagionale che dimezza circa l'idoneità (K).
@@ -18,12 +18,15 @@ const SPARK_CHANCE: float = 0.0005
 static func suitability_of(planet: PlanetState, plate: int) -> float:
 	if planet.detached[plate] != 0:
 		return 0.0
-	var dt: float = (planet.temperature_k[plate] - IDEAL_TEMPERATURE_K) / TEMPERATURE_WIDTH_K
-	var thermal: float = exp(-dt * dt)
-	var light: float = smoothstep(0.2, 0.7, planet.mean_flux)
+	# Non solo acqua: conta il mezzo migliore tra quelli che la placca offre (vedi LifeChemistry),
+	# alla sua temperatura giusta, e la migliore fonte di energia disponibile.
+	var medium: float = 0.0
+	for m: int in LifeChemistry.Medium.size():
+		medium = maxf(medium, LifeChemistry.medium_score(planet, plate, m))
+	var energy: float = smoothstep(0.05, 0.4, LifeChemistry.best_energy_amount(planet, plate))
 	var seasons: float = exp(-pow(planet.seasonal_swing_k / SWING_SCALE_K, 2.0))
 	var clean: float = 1.0 - planet.corruption[plate]
-	return thermal * light * seasons * planet.integrity[plate] * clean * SurfaceSystem.wetness(planet, plate)
+	return medium * energy * seasons * planet.integrity[plate] * clean
 
 
 ## Probabilità di scintilla in un passo per un'idoneità data.
@@ -36,14 +39,18 @@ static func spark_chance(suitability: float) -> float:
 
 ## Aggiorna idoneità e finestra; restituisce la placca dove è nata la vita, o -1.
 static func update(planet: PlanetState, rng: RandomNumberGenerator, allow_spark: bool = true) -> int:
-	var best: float = 0.0
+	var best: float = -1.0
 	var born: int = -1
 	for i: int in PlanetState.PLATES:
 		var s: float = suitability_of(planet, i)
 		planet.suitability[i] = s
-		best = maxf(best, s)
+		if s > best:
+			best = s
+			planet.window_medium = LifeChemistry.best_medium(planet, i)
 		if allow_spark and planet.colonies[i] == null and born < 0 and rng.randf() < spark_chance(s):
-			planet.colonies[i] = Colony.new(Genome.random(rng))
+			var genome: Genome = Genome.random(rng)
+			LifeChemistry.adapt(genome, planet, i, rng)
+			planet.colonies[i] = Colony.new(genome)
 			born = i
-	planet.window_strength = best
+	planet.window_strength = maxf(best, 0.0)
 	return born

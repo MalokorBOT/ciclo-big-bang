@@ -15,14 +15,15 @@ static func bias(g: Genome, response: Genome.Response) -> float:
 
 ## Gli esseri con poca spinta a diffondersi restano fermi.
 static func is_sessile(g: Genome) -> bool:
-	return bias(g, Genome.Response.SPREAD) < -0.25
+	# Chi vive dentro il cristallo non si muove mai.
+	return bias(g, Genome.Response.SPREAD) < -0.25 or LifeChemistry.medium_of(g) == LifeChemistry.Medium.CRYSTAL
 
 
 ## Numero che cambia solo quando la forma cambia in modo visibile.
 static func signature(g: Genome) -> int:
 	var s: int = 0
 	for i: int in Genome.RESPONSE_COUNT + Genome.TRAIT_COUNT:
-		s = s * 7 + int(floor((g.genes[BIAS + i] + 1.0) * 3.0))
+		s = s * 7 + int(floor((g.trait_value(i - Genome.RESPONSE_COUNT) if i >= Genome.RESPONSE_COUNT else g.genes[BIAS + i]) * 3.0 + 3.0))
 	return s
 
 
@@ -41,6 +42,26 @@ static func build(g: Genome) -> ArrayMesh:
 	var dark: Color = main.darkened(0.45)
 	var accent: Color = Color.from_hsv(fposmod(main.h + 0.45, 1.0), 0.7, 1.0)
 	var glow: Color = Color(1.0, 0.9, 0.5)
+	# La materia del corpo si vede: silicio opaco e sabbioso, metallo grigio, diamante chiaro e a punte.
+	var material: int = LifeChemistry.material_of(g)
+	var medium: int = LifeChemistry.medium_of(g)
+	match material:
+		LifeChemistry.Matter.SILICON:
+			main = main.lerp(Color(0.78, 0.72, 0.6), 0.55)
+			dark = main.darkened(0.35)
+		LifeChemistry.Matter.METAL:
+			main = main.lerp(Color(0.72, 0.76, 0.82), 0.7)
+			dark = Color(0.3, 0.32, 0.36)
+		LifeChemistry.Matter.DIAMOND:
+			main = main.lerp(Color(0.85, 0.97, 1.0), 0.7)
+			dark = main.darkened(0.2)
+			accent = Color(0.7, 1.0, 1.0)
+	if medium == LifeChemistry.Medium.LAVA:
+		dark = Color(0.14, 0.09, 0.08)
+		glow = Color(1.0, 0.45, 0.1)
+		accent = glow
+	elif medium == LifeChemistry.Medium.METHANE:
+		main = main.lerp(Color(0.5, 0.7, 1.0), 0.3)
 	if is_sessile(g):
 		# Essere fisso: fusto, chioma, a volte un bulbo luminoso.
 		var tall: float = 0.5 + 0.45 * (growth * 0.5 + 0.5)
@@ -51,8 +72,14 @@ static func build(g: Genome) -> ArrayMesh:
 		if absorb > 0.0:
 			boxes.append([Vector3(0, tall * 0.7, 0), Vector3(crown * 1.5, 0.1, 0.25), main.lightened(0.15)])
 			boxes.append([Vector3(0, tall * 0.55, 0), Vector3(0.25, 0.1, crown * 1.5), main.lightened(0.15)])
-		if emit > 0.0:
+		if emit > 0.0 or medium == LifeChemistry.Medium.LAVA:
 			boxes.append([Vector3(0, tall + crown * 0.75, 0), Vector3(0.2, 0.2, 0.2), glow])
+		if material == LifeChemistry.Matter.DIAMOND or medium == LifeChemistry.Medium.CRYSTAL:
+			# Punte di cristallo attorno al fusto.
+			for k: int in 4:
+				var angle: float = k * TAU / 4.0 + 0.4
+				var lean := Vector3(cos(angle), 0.0, sin(angle)) * 0.28
+				boxes.append([lean + Vector3(0, 0.3 + 0.12 * k, 0), Vector3(0.14, 0.6 + 0.24 * k, 0.14), accent])
 		return _mesh(boxes)
 	# Essere mobile.
 	var bulk: float = 1.0 + 0.25 * clampf(cold, -1.0, 1.0)
@@ -79,7 +106,15 @@ static func build(g: Genome) -> ArrayMesh:
 	if absorb > 0.2:
 		for side: float in [-1.0, 1.0]:
 			boxes.append([Vector3(side * (width * 0.5 + 0.2), body_y + body_h * 0.4, 0), Vector3(0.4, 0.06, length * 0.6), accent])
-	if emit > 0.1:
+	if material == LifeChemistry.Matter.DIAMOND:
+		for i: int in 2:
+			boxes.append([Vector3(0, body_y + body_h * 0.5 + 0.18, lerpf(-length * 0.25, length * 0.2, i)), Vector3(0.12, 0.36, 0.12), accent])
+	if material == LifeChemistry.Matter.METAL:
+		boxes.append([Vector3(0, body_y + body_h * 0.52, 0), Vector3(width * 0.9, 0.06, length * 0.9), dark])
+	if medium == LifeChemistry.Medium.AIR:
+		# Sacca di gas che lo tiene sollevato.
+		boxes.append([Vector3(0, body_y + body_h * 0.5 + 0.3, 0), Vector3(width * 1.3, 0.5, length * 0.9), main.lightened(0.3)])
+	if emit > 0.1 or medium == LifeChemistry.Medium.LAVA:
 		for i: int in 3:
 			boxes.append([Vector3(0, body_y + body_h * 0.5 + 0.1, lerpf(-length * 0.3, length * 0.3, i / 2.0)), Vector3(0.1, 0.2, 0.1), glow])
 	return _mesh(boxes)

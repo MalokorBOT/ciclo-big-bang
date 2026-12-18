@@ -27,7 +27,7 @@ const ORBIT_SEGMENTS: int = 96
 const SYSTEM_VIEW_DISTANCE: float = 15.0
 const PLANET_VIEW_DISTANCE: float = 3.0
 ## Distanza minima della camera dal centro di un pianeta, in raggi: è la vista dall'alto sulla superficie.
-const SURFACE_VIEW_RADII: float = 1.95
+const SURFACE_VIEW_RADII: float = 1.6
 const SYSTEM_MIN_DISTANCE: float = 1.6
 
 var _planet_views: Array[PlanetView] = []
@@ -95,6 +95,7 @@ func _on_system_entered(_system: int) -> void:
 	_orbit_meshes.clear()
 
 	var sim: SolarSystemSim = Cosmos.sim
+	_star.configure(sim.data.star)
 	var names := PackedStringArray()
 	for i: int in sim.planets.size():
 		var view := PlanetView.new()
@@ -124,6 +125,11 @@ func _on_system_entered(_system: int) -> void:
 		if sim.phase != SolarSystemSim.Phase.COLLAPSE:
 			_hud.toast("Un pezzo di %s si è sgretolato." % sim.planets[planet].data.display_name))
 	sim.phase_changed.connect(_on_phase_changed)
+	sim.mind_awakened.connect(func(planet: int) -> void:
+		if Cosmos.is_quiet():
+			return
+		_sfx.play(&"contact")
+		_hud.toast("Su %s le colonie si sono unite: è nata una mente collettiva." % sim.planets[planet].data.display_name, 6.0))
 	sim.erupted.connect(func(planet: int, _plate: int) -> void:
 		if Cosmos.is_quiet():
 			return
@@ -174,7 +180,7 @@ func _process(delta: float) -> void:
 		tech = here.tech
 	for i: int in _planet_views.size():
 		_planet_views[i].civilization = tech
-		_planet_views[i].set_camera_distance(_rig.distance if i == _selected else 99.0)
+		_planet_views[i].set_camera_distance(_rig.distance if i == _selected else 99.0, _rig.camera().global_position)
 	_hud.set_surface_view(_selected >= 0 and _selected < _planet_views.size()
 		and _rig.wanted_distance() < _planet_views[_selected].world_radius() * SURFACE_VIEW_RADII * 1.4)
 	_refresh_timer -= delta
@@ -310,7 +316,10 @@ func _on_life_born(planet: int, _plate: int) -> void:
 	if Cosmos.is_quiet():
 		return
 	_sfx.play(&"life_born")
-	_hud.toast("È nata la vita su %s!" % Cosmos.sim.planets[planet].data.display_name, 6.0)
+	var newborn: PlanetState = Cosmos.sim.planets[planet]
+	var genome: Genome = newborn.dominant_genome()
+	_hud.toast("È nata la vita su %s%s" % [newborn.data.display_name,
+		": %s." % LifeChemistry.describe(genome) if genome != null else "!"], 8.0)
 	# Solo la prima nascita del sistema ferma il gioco: le successive sono la stessa specie che riparte.
 	if Cosmos.sim.species_born <= 1:
 		_slow_down()

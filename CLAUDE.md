@@ -45,4 +45,11 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   leggendo lo stato delle 20 regioni della simulazione (le "placche" restano solo matematica, non si vedono).
   `entities/creature/creature_builder.gd` costruisce gli esseri in cubetti dal genoma; si vedono scendendo con
   "Superficie" (vista dall'alto). `tests/planet_shot.tscn -- cartella` fa i primi piani.
+  Da vicino (meno di 3 raggi) si aggiunge una zona fine sotto la camera (raggio 66, costruita a pezzi per fotogramma).
+- Stelle: `systems/star_catalog.gd` (nane rosse, arancioni, gialle, stelle bianche, giganti blu e rosse, nane bianche,
+  stelle di neutroni, buchi neri): massa, luce, durata, radiazione. I resti stellari non collassano più.
+- Vita non solo ad acqua: `systems/life_chemistry.gd`. Ogni genoma ha mezzo (acqua, metano, lava, aria, cristallo),
+  energia (luce, calore, fulmini, radiazioni, maree) e materia (carbonio, silicio, metallo, diamante), scelti a caso
+  alla nascita tra ciò che il pianeta offre. `GenomeSystem.update_mind` unisce le colonie connesse in una mente
+  collettiva. `tests/chemistry_report.gd -- 3` dice che vita nasce attorno a quali stelle.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

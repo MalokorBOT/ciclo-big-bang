@@ -21,11 +21,16 @@ const SPIN_SPEED: float = 0.15
 ## Raggio in cubetti del pianeta lontano e di quello vicino.
 const COARSE_RADIUS: int = 10
 const FINE_RADIUS: int = 22
+## Zona sotto la camera: cubetti tre volte più piccoli, solo dove si guarda.
+const PATCH_RADIUS: int = 66
+const PATCH_ANGLE: float = 0.5
+const PATCH_DISTANCE: float = 3.0
+const PATCH_CELLS_PER_FRAME: int = 22000
 const PLATES: int = PlateTopology.PLATE_COUNT
 const MAX_CREATURES_PER_PLATE: int = 6
 ## Distanza della camera (in raggi del pianeta) sotto la quale compaiono gli esseri.
 const CREATURE_DISTANCE: float = 3.2
-const CREATURE_SIZE: float = 0.1
+const CREATURE_SIZE: float = 0.085
 
 var state: PlanetState
 ## Quanto è avanzata la specie del sistema, 0..1: oltre 0,3 compaiono gli insediamenti.
@@ -53,6 +58,12 @@ var _rng := RandomNumberGenerator.new()
 var _values: Dictionary[StringName, PackedFloat32Array] = {}
 var _life_colors := PackedColorArray()
 var _near_shown: bool = false
+var _patch_builder: VoxelPlanetBuilder
+var _patch: MultiMeshInstance3D
+var _patch_material: ShaderMaterial
+var _patch_building: bool = false
+var _patch_ready: bool = false
+var _camera_dir := Vector3.UP
 
 
 func setup(p_state: PlanetState, seed_offset: float) -> void:
@@ -91,6 +102,16 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_spin.add_child(_coarse)
 	_material.set_shader_parameter("level_step", builder.level_step)
 	_fine_builder = VoxelPlanetBuilder.new(_seed, FINE_RADIUS)
+	_patch_builder = VoxelPlanetBuilder.new(_seed, PATCH_RADIUS)
+	_patch_material = ShaderMaterial.new()
+	_patch_material.shader = VOXEL_SHADER
+	_patch_material.set_shader_parameter("base_color", state.data.base_color)
+	_patch_material.set_shader_parameter("level_step", _patch_builder.level_step)
+	_patch = MultiMeshInstance3D.new()
+	_patch.name = "VoxelsPatch"
+	_patch.material_override = _patch_material
+	_patch.visible = false
+	_spin.add_child(_patch)
 
 	_creatures_root = Node3D.new()
 	_creatures_root.name = "Creatures"
@@ -113,7 +134,7 @@ func setup(p_state: PlanetState, seed_offset: float) -> void:
 	_atmosphere.material_override = _atmosphere_material
 	add_child(_atmosphere)
 
-	for key: StringName in [&"p_integrity", &"p_water", &"p_ice", &"p_lava", &"p_heat", &"p_corruption", &"p_window", &"p_life"]:
+	for key: StringName in [&"p_integrity", &"p_water", &"p_ice", &"p_lava", &"p_heat", &"p_corruption", &"p_window", &"p_life", &"p_link"]:
 		var values := PackedFloat32Array()
 		values.resize(PLATES)
 		_values[key] = values
@@ -137,8 +158,9 @@ func world_radius() -> float:
 
 ## La camera dice quanto è vicina (distanza dal centro in unità del mondo). Da vicino il pianeta
 ## passa ai cubetti fini, rallenta la rotazione, dirada le nubi e mostra gli esseri.
-func set_camera_distance(distance: float) -> void:
+func set_camera_distance(distance: float, camera_position: Vector3 = Vector3.ZERO) -> void:
 	_camera_distance = distance / maxf(world_radius(), 0.001)
+	_update_patch(camera_position)
 	var near: bool = _camera_distance < 8.0
 	if near and _fine == null:
 		_fine = MultiMeshInstance3D.new()
@@ -160,9 +182,40 @@ func set_camera_distance(distance: float) -> void:
 	_atmosphere_material.set_shader_parameter("clouds", smoothstep(1.5, 3.0, _camera_distance))
 
 
+## Tiene la zona fine sotto la camera: la costruisce quando si scende e la rifà quando ci si sposta.
+func _update_patch(camera_position: Vector3) -> void:
+	var wanted: bool = _camera_distance < PATCH_DISTANCE
+	if not wanted:
+		if _patch.visible:
+			_patch.visible = false
+			_material.set_shader_parameter("patch_cos", 2.0)
+		return
+	var offset: Vector3 = camera_position - global_position
+	if offset.length() < 0.001:
+		return
+	_camera_dir = (_spin.global_basis.orthonormalized().inverse() * offset).normalized()
+	if not _patch_building and (not _patch_ready or _camera_dir.dot(_patch_builder.patch_dir) < cos(0.13)):
+		_patch_builder.patch_begin(_camera_dir, PATCH_ANGLE)
+		_patch_building = true
+	if _patch_building and _patch_builder.patch_step(PATCH_CELLS_PER_FRAME):
+		_patch_building = false
+		_patch_ready = true
+		_patch.multimesh = _patch_builder.patch_multimesh()
+	if _patch_ready and not _patch_building or _patch.visible:
+		if not _patch.visible and _patch_ready:
+			_patch.visible = true
+		if _patch.visible and not _patch_building:
+			_material.set_shader_parameter("patch_dir", _patch_builder.patch_dir)
+			_material.set_shader_parameter("patch_cos", cos(PATCH_ANGLE - 0.04))
+
+
+func patch_voxels() -> int:
+	return _patch_builder.patch_count if _patch_ready else 0
+
+
 func _process(delta: float) -> void:
 	# Da vicino il pianeta gira piano, così la superficie si può guardare.
-	_spin.rotate_object_local(Vector3.UP, SPIN_SPEED * delta * lerpf(0.06, 1.0, smoothstep(1.6, 4.0, _camera_distance)))
+	_spin.rotate_object_local(Vector3.UP, SPIN_SPEED * delta * lerpf(0.02, 1.0, smoothstep(1.6, 4.0, _camera_distance)))
 	for i: int in range(_debris.size() - 1, -1, -1):
 		var d: Dictionary = _debris[i]
 		var node: MeshInstance3D = d["node"]
@@ -200,13 +253,15 @@ func refresh() -> void:
 		_values[&"p_window"][i] = clampf((state.suitability[i] - AbiogenesisSystem.WINDOW_THRESHOLD) / (1.0 - AbiogenesisSystem.WINDOW_THRESHOLD), 0.0, 1.0)
 		var colony: Colony = state.colonies[i]
 		_values[&"p_life"][i] = clampf(colony.biomass, 0.08, 1.0) if colony != null else 0.0
+		_values[&"p_link"][i] = 1.0 if state.linked[i] != 0 else 0.0
 		if colony != null:
 			_life_colors[i] = colony.genome.color()
-	for key: StringName in _values:
-		_material.set_shader_parameter(key, _values[key])
-	_material.set_shader_parameter("p_life_color", _life_colors)
-	_material.set_shader_parameter("rain", state.rain)
-	_material.set_shader_parameter("sea_level", sea_level())
+	for mat: ShaderMaterial in [_material, _patch_material]:
+		for key: StringName in _values:
+			mat.set_shader_parameter(key, _values[key])
+		mat.set_shader_parameter("p_life_color", _life_colors)
+		mat.set_shader_parameter("rain", state.rain)
+		mat.set_shader_parameter("sea_level", sea_level())
 	_core_material.set_shader_parameter("heat", clampf(0.6 + hottest, 0.0, 1.0))
 	_atmosphere.visible = state.atmosphere > 0.02
 	_atmosphere_material.set_shader_parameter("density", state.atmosphere)
@@ -342,6 +397,8 @@ func _spawn(plate: int, mesh: ArrayMesh, hut: bool, sig: int, sessile: bool) -> 
 		"node": node, "plate": plate, "hut": hut, "sig": sig, "sessile": sessile,
 		"dir": dir, "heading": heading, "phase": _rng.randf() * TAU,
 		"speed": _rng.randf_range(0.03, 0.07), "size": CREATURE_SIZE * (1.3 if hut else 0.8),
+		# Chi vive tra le nubi galleggia sopra il suolo.
+		"hover": 0.035 if not hut and LifeChemistry.medium_of(state.colonies[plate].genome) == LifeChemistry.Medium.AIR else 0.0,
 	}
 	_creatures.append(c)
 	_place(c, 0.0)
@@ -370,7 +427,7 @@ func _place(c: Dictionary, hop: float) -> void:
 	var plate: int = c["plate"]
 	var sea: float = sea_level() if state.liquid[plate] + state.ice[plate] > 0.02 else 0.0
 	var level: float = maxf(_fine_builder.height(dir), sea)
-	var radius: float = _fine_builder.radius_at_level(level) + _fine_builder.voxel_size * 0.5 + hop
+	var radius: float = _fine_builder.radius_at_level(level) + _patch_builder.voxel_size * 0.5 + hop + (c["hover"] as float)
 	var node: MeshInstance3D = c["node"]
 	var heading: Vector3 = c["heading"]
 	var side: Vector3 = dir.cross(heading).normalized()

@@ -9,6 +9,8 @@ var position: Vector2 = Vector2.ZERO
 var seed_value: int = 0
 ## Massa e luminosità della stella (solari) e quanto le orbite si adattano alla vita (0..1).
 var star_mass: float = 1.0
+## Tipo di stella (StarCatalog.Kind).
+var star_kind: int = 2
 var orbit_fit: float = 1.0
 ## Finestra orbitale astratta: periodo (passi) e fase.
 var window_period: float = 2000.0

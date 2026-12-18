@@ -11,6 +11,7 @@ signal raider_struck(planet: int, plate: int)
 signal orbit_nudged(planet: int)
 signal planet_purified(planet: int)
 signal erupted(planet: int, plate: int)
+signal mind_awakened(planet: int)
 signal cycle_ended(summary: Dictionary)
 
 enum Phase { FORMATION, STABLE, COLLAPSE, ENDED }
@@ -111,6 +112,9 @@ func step() -> void:
 		var p: PlanetState = planets[pi]
 		p.shield_steps = maxi(0, p.shield_steps - 1)
 		ClimateSystem.update(p, time_years(), luminosity, formation_left)
+		var peri: float = OrbitMath.periapsis_au(p.semi_major_axis_au, p.eccentricity)
+		p.radiation = clampf(data.star.radiation / (p.semi_major_axis_au * p.semi_major_axis_au), 0.0, 1.0)
+		p.tide = clampf(PlateStressSystem.tidal_stress(data.star.mass_solar, peri) / PlateStressSystem.STRENGTH, 0.0, 1.0)
 		for plate: int in PlateStressSystem.update(p, data.star.mass_solar, forming):
 			plates_lost += 1
 			plate_detached.emit(pi, plate)
@@ -123,11 +127,17 @@ func step() -> void:
 				if first_life_step < 0:
 					first_life_step = steps_done
 				if not p.life_alive:
+					if p.origin.is_empty():
+						p.origin = {"years": time_years(), "genome": p.colonies[born].genome, "arrived": false}
 					p.life_alive = true
 					p.life_ever_born = true
 					species_born += 1
 					life_born.emit(pi, born)
 			GenomeSystem.update(p, _rng_life)
+			var was_mind: bool = p.collective
+			GenomeSystem.update_mind(p)
+			if p.collective and not was_mind:
+				mind_awakened.emit(pi)
 			AtmosphereSystem.update(p)
 			if p.life_alive and p.colonized_plates() == 0:
 				p.life_alive = false
@@ -200,7 +210,12 @@ func seed_life(genome: Genome, plates: int) -> int:
 		if best_planet < 0:
 			break
 		var target: PlanetState = planets[best_planet]
-		target.colonies[best_plate] = Colony.new(genome.mutated(_rng_life, 0.03), 0.5, 1.0)
+		# Chi arriva da fuori si adatta al posto: prende il mezzo e l'energia che trova.
+		var settler: Genome = genome.mutated(_rng_life, 0.03)
+		LifeChemistry.adapt(settler, target, best_plate, _rng_life)
+		target.colonies[best_plate] = Colony.new(settler, 0.5, 1.0)
+		if target.origin.is_empty():
+			target.origin = {"years": time_years(), "genome": settler, "arrived": true}
 		target.life_alive = true
 		target.life_ever_born = true
 		placed += 1
@@ -288,7 +303,7 @@ func _update_star() -> void:
 				if p.life_alive:
 					score += SCORE_SURVIVOR_BONUS
 		luminosity = base * (1.0 + (cfg.collapse_luminosity_boost - 1.0) * v * v)
-		star_radius_factor = 1.0 + 5.0 * v
+		star_radius_factor = 1.0 if data.star.remnant else 1.0 + 5.0 * v
 	else:
 		luminosity = base
 		star_radius_factor = 1.0

@@ -18,6 +18,11 @@ uniform float p_heat[20];
 uniform float p_corruption[20];
 uniform float p_window[20];
 uniform float p_life[20];
+// 1 dove la colonia è collegata alla mente collettiva: quelle regioni pulsano insieme.
+uniform float p_link[20];
+// Zona vista da vicino, coperta dai cubetti fini: qui i cubetti grossi si nascondono.
+uniform vec3 patch_dir = vec3(0.0, 1.0, 0.0);
+uniform float patch_cos = 2.0;
 uniform vec3 p_life_color[20] : source_color;
 
 varying vec3 v_color;
@@ -67,6 +72,7 @@ void vertex() {
 		float alive = step(rnd2 + max(0.0, level - sea) * 0.6, life * 1.2) * step(sea, level) * step(0.001, life);
 		color = mix(color, p_life_color[pi] * (0.4 + 0.3 * rnd), alive * 0.9);
 		glow += p_life_color[pi] * alive * 0.12 * (0.5 + 0.5 * sin(TIME * 2.0 + rnd * 30.0));
+		glow += mix(p_life_color[pi], vec3(1.0), 0.4) * alive * p_link[pi] * 0.55 * (0.5 + 0.5 * sin(TIME * 2.5));
 		// Finestra di vita aperta: le rive brillano piano.
 		glow += vec3(0.2, 0.8, 0.6) * p_window[pi] * 0.1 * step(level, sea + level_step * 2.0) * step(sea, level) * (0.5 + 0.5 * sin(TIME * 1.5 + rnd * 20.0));
 		// Ghiaccio: prima le cime, poi tutto.
@@ -86,6 +92,7 @@ void vertex() {
 	// Sgretolamento: con l'integrità che scende i cubetti si sollevano e spariscono.
 	float c = fract(rnd * 7.13 + 0.2);
 	float gone = smoothstep(0.0, 0.12, c - p_integrity[pi] * 1.15);
+	show *= step(dot(dir, patch_dir), patch_cos);
 	VERTEX = VERTEX * (1.0 - gone) * show + dir * gone * 1.5;
 
 	v_color = color;

@@ -47,6 +47,17 @@ var atmosphere: float = 0.5
 ## Passi di protezione rimasti: finché è > 0 i colpi del Razziatore vengono respinti.
 var shield_steps: int = 0
 var life_ever_born: bool = false
+## Come è nata la vita qui: anni, mezzo, energia, materia (vuoto finché non nasce).
+var origin: Dictionary = {}
+## Radiazione della stella che arriva qui e forza delle maree, 0..1 (le calcola la simulazione).
+var radiation: float = 0.0
+var tide: float = 0.0
+## Mezzo più adatto alla vita sulla placca migliore (LifeChemistry.Medium).
+var window_medium: int = 2
+## Mente collettiva: placche collegate in rete e se la rete ha superato la soglia.
+var linked: PackedByteArray = PackedByteArray()
+var mind_links: int = 0
+var collective: bool = false
 var life_alive: bool = false
 
 
@@ -59,6 +70,7 @@ func _init(p_data: PlanetData) -> void:
 	detached.resize(PLATES)
 	life_heat_k.resize(PLATES)
 	colonies.resize(PLATES)
+	linked.resize(PLATES)
 	liquid.resize(PLATES)
 	ice.resize(PLATES)
 	lava.resize(PLATES)
@@ -87,6 +99,15 @@ func lava_cover() -> float:
 			total += lava[i]
 			count += 1
 	return total / count if count > 0 else 0.0
+
+
+## Genoma della colonia più grande, o null se non c'è vita.
+func dominant_genome() -> Genome:
+	var best: Colony = null
+	for c: Colony in colonies:
+		if c != null and (best == null or c.biomass > best.biomass):
+			best = c
+	return best.genome if best != null else null
 
 
 func total_biomass() -> float:

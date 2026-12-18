@@ -50,17 +50,22 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator) -> void:
 
 		var dt: float = (temp - g.preferred_temperature_k()) / g.tolerance_k()
 		var fitness: float = exp(-dt * dt)
-		var light: float = clampf(planet.mean_flux, 0.0, 1.5)
-		var intake: float = absorb * light * fitness * active * INTAKE
+		# Ogni vita mangia la sua energia e ha bisogno del suo mezzo: senza, si spegne.
+		var food: float = LifeChemistry.energy_available(planet, i, LifeChemistry.energy_of(g)) * 1.2
+		var medium: float = 0.15 + 0.85 * LifeChemistry.medium_available(planet, i, LifeChemistry.medium_of(g))
+		var material: int = LifeChemistry.material_of(g)
+		var intake: float = absorb * food * medium * fitness * active * INTAKE
 		var upkeep: float = (BASE_UPKEEP + GROWTH_COST * growth + SPREAD_COST * spread
 			+ ABSORB_COST * absorb + EMIT_COST * emit) * active + DORMANT_UPKEEP * (1.0 - active)
 		colony.energy = clampf(colony.energy + intake - upkeep * (0.5 + colony.biomass), 0.0, 2.0)
 
 		if colony.energy > 0.2:
-			colony.biomass += growth * active * GROWTH_RATE * minf(colony.energy, 1.0) * (1.0 - colony.biomass)
+			colony.biomass += (growth * active * GROWTH_RATE * minf(colony.energy, 1.0) * (1.0 - colony.biomass)
+				* LifeChemistry.MATERIAL_GROWTH[material])
 		elif colony.energy <= 0.0:
 			colony.biomass -= STARVATION
-		colony.biomass -= planet.corruption[i] * CORRUPTION_DAMAGE + (1.0 - fitness) * UNFIT_DAMAGE * active
+		colony.biomass -= ((planet.corruption[i] * CORRUPTION_DAMAGE + (1.0 - fitness) * UNFIT_DAMAGE * active)
+			* LifeChemistry.MATERIAL_DAMAGE[material])
 		colony.biomass = minf(colony.biomass, 1.0)
 		colony.age_steps += 1
 
@@ -74,6 +79,42 @@ static func update(planet: PlanetState, rng: RandomNumberGenerator) -> void:
 			if target >= 0:
 				colony.energy -= SPREAD_ENERGY
 				planet.colonies[target] = Colony.new(g.mutated(rng, MUTATION_RATE), 0.1, SPREAD_ENERGY)
+
+
+## Mente collettiva. Le colonie con il gene di connessione alto si collegano a quelle vicine dello stesso
+## tipo; le placche in rete mettono l'energia in comune. Oltre MIND_THRESHOLD placche il pianeta è una mente sola.
+const MIND_CONNECTION: float = 0.15
+const MIND_BIOMASS: float = 0.35
+const MIND_THRESHOLD: int = 7
+const MIND_SHARING: float = 0.08
+
+
+static func update_mind(planet: PlanetState) -> void:
+	var ready := PackedByteArray()
+	ready.resize(PlanetState.PLATES)
+	for i: int in PlanetState.PLATES:
+		var c: Colony = planet.colonies[i]
+		ready[i] = 1 if (c != null and c.biomass >= MIND_BIOMASS
+			and c.genome.trait_value(Genome.Trait.CONNECTION) >= MIND_CONNECTION) else 0
+	var count: int = 0
+	var energy: float = 0.0
+	for i: int in PlanetState.PLATES:
+		planet.linked[i] = 0
+		if ready[i] == 0:
+			continue
+		for n: int in PlateTopology.neighbors(i):
+			if ready[n] == 1:
+				planet.linked[i] = 1
+				count += 1
+				energy += planet.colonies[i].energy
+				break
+	planet.mind_links = count
+	planet.collective = count >= MIND_THRESHOLD
+	if count >= 2:
+		var mean: float = energy / count
+		for i: int in PlanetState.PLATES:
+			if planet.linked[i] == 1:
+				planet.colonies[i].energy = lerpf(planet.colonies[i].energy, mean, MIND_SHARING)
 
 
 static func _neighbor_density(planet: PlanetState, plate: int) -> float:
