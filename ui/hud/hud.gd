@@ -52,6 +52,7 @@ var _summary_panel: PanelContainer
 var _summary_label: Label
 var _summary_time: float = 0.0
 var _flash: ColorRect
+var _big_bang: BigBangView
 var _flash_material: ShaderMaterial
 var _map: GalaxyMap
 var _galaxy_label: Label
@@ -68,6 +69,8 @@ func _ready() -> void:
 	_map.approach_chosen.connect(approach_chosen.emit)
 	_map.close_requested.connect(set_map_open.bind(false))
 	_build_flash()
+	_big_bang = BigBangView.new()
+	add_child(_big_bang)
 	_build_top()
 	_build_bottom()
 	_build_summary()
@@ -436,6 +439,13 @@ func toast(text: String, seconds: float = 3.5) -> void:
 
 
 func play_big_bang() -> void:
+	# L'esplosione simulata: i frammenti che diventano le stelle di questa galassia.
+	var g: GalaxySim = Cosmos.galaxy
+	if g != null and g.birth != null and not _intro.visible:
+		var kinds := PackedInt32Array()
+		for s: StarSystemState in g.systems:
+			kinds.append(s.star_kind)
+		_big_bang.play(g.birth, kinds)
 	var tween: Tween = create_tween()
 	tween.tween_method(func(v: float) -> void: _flash_material.set_shader_parameter("progress", v), 0.0, 1.0, 1.8)
 
@@ -534,6 +544,8 @@ func close_intro() -> void:
 	if not Cosmos.is_universal():
 		Sim.set_speed(_speed_before_intro)
 	started.emit()
+	if Cosmos.galaxy != null and Cosmos.galaxy.steps_done < 600:
+		play_big_bang()
 
 
 func _process(delta: float) -> void:

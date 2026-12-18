@@ -52,4 +52,8 @@ Single player contro i bot: Pausa, x1, x4, x16. Universo condiviso online: tempo
   energia (luce, calore, fulmini, radiazioni, maree) e materia (carbonio, silicio, metallo, diamante), scelti a caso
   alla nascita tra ciò che il pianeta offre. `GenomeSystem.update_mind` unisce le colonie connesse in una mente
   collettiva. `tests/chemistry_report.gd -- 3` dice che vita nasce attorno a quali stelle.
+- Big Bang: `systems/big_bang_sim.gd` simula l'esplosione (520 frammenti di gas, ghiaccio, carbonio, silicio, metallo,
+  spinti in modo non uniforme). Dove sono più fitti nascono le stelle: posizione, tipo (dalla massa raccolta) e materia
+  dei pianeti (`StarSystemState.matter`) vengono da lì. `ui/big_bang/big_bang_view.gd` lo mostra a inizio ciclo.
+  `tests/big_bang_shot.gd -- cartella` fa le catture.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

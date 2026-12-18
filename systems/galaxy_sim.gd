@@ -48,6 +48,8 @@ var neighbor_pairs: Array[Vector2i] = []
 var relations: Dictionary[int, float] = {}
 var steps_done: int = 0
 var total_steps: int = 0
+## L'esplosione da cui è nata questa galassia (frammenti, addensamenti, materia).
+var birth: BigBangSim
 var ended: bool = false
 
 # --- Giocatore ---
@@ -147,16 +149,16 @@ func set_focus(index: int) -> void:
 # ---------------- Generazione ----------------
 
 func _generate() -> void:
+	# La galassia nasce dall'esplosione: posizioni, tipi di stella e materia vengono da lì.
+	birth = BigBangSim.new(_rng, config.system_count)
 	for i: int in config.system_count:
 		var s := StarSystemState.new()
 		s.index = i
 		s.seed_value = _rng.randi()
 		s.display_name = _make_name()
-		# Disco a spirale: angolo che cresce con il raggio, più un po' di disordine.
-		var radius: float = 12.0 + 88.0 * sqrt((i + 0.5) / config.system_count)
-		var angle: float = i * 2.39996 + _rng.randf_range(-0.25, 0.25)
-		s.position = Vector2(cos(angle), sin(angle)) * radius
-		s.star_kind = StarCatalog.pick(_rng)
+		s.position = birth.system_position[i]
+		s.matter = birth.system_matter[i]
+		s.star_kind = birth.star_kind(i, _rng)
 		var info: Dictionary = StarCatalog.INFO[s.star_kind]
 		s.star_mass = _rng.randf_range(info["mass"][0], info["mass"][1])
 		s.orbit_fit = _rng.randf_range(0.55, 1.0)
@@ -263,6 +265,12 @@ func build_system_data(index: int) -> SystemData:
 			p.greenhouse_k = rng.randf_range(25.0, 45.0)
 			p.water_start = rng.randf_range(0.4, 0.95)
 			p.atmosphere_start = rng.randf_range(0.2, 0.7)
+		# La materia raccolta dal Big Bang decide di cosa sono fatti i pianeti di questo sistema.
+		p.atmosphere_start = clampf(p.atmosphere_start * lerpf(0.6, 1.4, (s.matter[BigBangSim.Element.GAS] - 0.25) / 2.25 * 2.0), 0.0, 1.0)
+		p.water_start = clampf(p.water_start * s.matter[BigBangSim.Element.ICE], 0.0, 1.0)
+		p.hydrocarbons = clampf(p.hydrocarbons * s.matter[BigBangSim.Element.CARBON], 0.0, 1.0)
+		p.minerals = clampf(p.minerals * s.matter[BigBangSim.Element.SILICON], 0.0, 1.0)
+		p.volcanism = clampf(p.volcanism * lerpf(0.7, 1.3, clampf(s.matter[BigBangSim.Element.METAL] - 0.5, 0.0, 1.0)), 0.05, 1.0)
 		planets.append(p)
 	data.planets = planets
 	var cycle := CycleConfig.new()

@@ -30,6 +30,7 @@ const TESTS: Array[String] = [
 	"test_voxel_planet_and_creatures",
 	"test_surface_water_ice_lava",
 	"test_alternative_life",
+	"test_big_bang",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -600,4 +601,57 @@ func test_alternative_life() -> bool:
 	old.genes.resize(33)
 	check(LifeChemistry.medium_of(old) == LifeChemistry.Medium.WATER and LifeChemistry.energy_of(old) == LifeChemistry.Energy.LIGHT
 		and LifeChemistry.material_of(old) == LifeChemistry.Matter.CARBON, "vita diversa: i genomi salvati prima restano vita ad acqua, luce e carbonio")
+	return true
+
+
+func test_big_bang() -> bool:
+	# 200 semi: sempre 14 sistemi, dentro la mappa, non sovrapposti, nessuno isolato; ogni seme dà una galassia diversa.
+	var worst_gap: float = 0.0
+	var closest: float = INF
+	var farthest: float = 0.0
+	var short: int = 0
+	var shapes: Dictionary[String, bool] = {}
+	var kinds: Dictionary[int, int] = {}
+	var dust: int = 0
+	for seed_value: int in 200:
+		var b := BigBangSim.new(SimRandom.make(seed_value, "prova"), 14)
+		if b.system_position.size() != 14:
+			short += 1
+			continue
+		shapes[str(b.system_position)] = true
+		var rng: RandomNumberGenerator = SimRandom.make(seed_value, "tipi")
+		for a: int in 14:
+			farthest = maxf(farthest, b.system_position[a].length())
+			var nearest: float = INF
+			for c: int in 14:
+				if a != c:
+					nearest = minf(nearest, b.system_position[a].distance_to(b.system_position[c]))
+			closest = minf(closest, nearest)
+			worst_gap = maxf(worst_gap, nearest)
+			var kind: int = b.star_kind(a, rng)
+			kinds[kind] = kinds.get(kind, 0) + 1
+		for i: int in BigBangSim.FRAGMENTS:
+			if b.system_of[i] < 0:
+				dust += 1
+	check(short == 0 and shapes.size() == 200, "big bang: 200 semi danno 200 galassie diverse, tutte con 14 sistemi (%d incomplete)" % short)
+	check(closest >= 4.0 and farthest <= 130.0 and worst_gap <= BigBangSim.MAX_GAP + 1.0,
+		"big bang: stelle separate (min %.1f), dentro la mappa (max %.0f) e mai isolate (vuoto max %.0f)" % [closest, farthest, worst_gap])
+	check(kinds.size() == 9, "big bang: dalla massa raccolta escono tutti e 9 i tipi di stella (%s)" % str(kinds))
+	var dust_share: float = float(dust) / (200.0 * BigBangSim.FRAGMENTS)
+	check(dust_share > 0.05 and dust_share < 0.7, "big bang: una parte della materia resta polvere (%d%%)" % roundi(dust_share * 100.0))
+	var one := BigBangSim.new(SimRandom.make(5, "prova"), 14)
+	var two := BigBangSim.new(SimRandom.make(5, "prova"), 14)
+	check(str(one.system_position) == str(two.system_position) and str(one.system_matter) == str(two.system_matter), "big bang: stesso seme = stessa esplosione")
+	# La materia raccolta cambia i pianeti: più ghiaccio = più acqua.
+	var g := GalaxySim.new(load(GALAXY_PATH), 7, 0, RaiderMemory.new())
+	g.systems[2].matter = PackedFloat32Array([1.0, 0.3, 1.0, 1.0, 1.0])
+	var dry: SystemData = g.build_system_data(2)
+	g.systems[2].matter = PackedFloat32Array([1.0, 2.0, 1.0, 1.0, 1.0])
+	var wet: SystemData = g.build_system_data(2)
+	var dry_water: float = 0.0
+	var wet_water: float = 0.0
+	for k: int in dry.planets.size():
+		dry_water += dry.planets[k].water_start
+		wet_water += wet.planets[k].water_start
+	check(wet_water > dry_water, "big bang: una nube ricca di ghiaccio dà pianeti con più acqua (%.2f contro %.2f)" % [wet_water, dry_water])
 	return true

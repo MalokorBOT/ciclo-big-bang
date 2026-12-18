@@ -11,6 +11,8 @@ var seed_value: int = 0
 var star_mass: float = 1.0
 ## Tipo di stella (StarCatalog.Kind).
 var star_kind: int = 2
+## Materia raccolta dal Big Bang, rispetto alla media (1 = nella media): gas, ghiaccio, carbonio, silicio, metallo.
+var matter: PackedFloat32Array = PackedFloat32Array([1.0, 1.0, 1.0, 1.0, 1.0])
 var orbit_fit: float = 1.0
 ## Finestra orbitale astratta: periodo (passi) e fase.
 var window_period: float = 2000.0

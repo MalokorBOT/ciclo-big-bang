@@ -135,6 +135,12 @@ func _draw() -> void:
 		return
 	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND)
 	var k: float = _map_scale()
+	# Polvere: i frammenti del Big Bang che non sono finiti in nessuna stella.
+	if g.birth != null:
+		for i: int in BigBangSim.FRAGMENTS:
+			if g.birth.system_of[i] < 0:
+				var c: Color = BigBangSim.ELEMENT_COLORS[g.birth.element[i]]
+				draw_rect(Rect2(_to_screen(g.birth.free_position[i]) - Vector2(1, 1), Vector2(2, 2)), Color(c, 0.3))
 	var pulse: float = 0.6 + 0.4 * sin(Time.get_ticks_msec() / 250.0)
 	# Regioni: aloni delle specie che sanno viaggiare.
 	for s: StarSystemState in g.systems:
@@ -253,6 +259,7 @@ func _describe(g: GalaxySim, s: StarSystemState) -> String:
 	var left: float = (s.collapse_step - g.steps_done) * SimClock.STEP_YEARS
 	var text: String = "%s di %.1f masse solari · " % [StarCatalog.kind_name(s.star_kind), s.star_mass]
 	text += "non collassa più.\n" if StarCatalog.is_remnant(s.star_kind) else "collassa tra %s.\n" % TimeControls.format_years(left)
+	text += BigBangSim.describe_matter(s.matter) + "\n"
 	if not s.has_life():
 		var open: bool = s.index != Cosmos.view_index and g.window_of(s) > 0.6
 		return text + ("Sterile, ma la finestra di vita è aperta." if open else "Sterile.")
