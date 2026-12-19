@@ -11,7 +11,7 @@ uniform int grid[25];
 uniform int raider = -1;
 // Il colore dell'alone attorno al pianeta: lo dà il bioma del sistema scelto.
 uniform vec3 glow = vec3(0.25, 0.55, 1.0);
-// 0 = terreni sul pianeta (lo stile di sempre), 1 = un piccolo pianeta dentro ogni casella.
+// 0 = terreni sul pianeta, 1 = un pianeta in shader dentro ogni casella, 2 = solo la cornice (il pianeta lo disegna la vista).
 uniform int style = 0;
 
 const float SQRT3 = 1.7320508;
@@ -73,12 +73,13 @@ void fragment() {
 	col += vec3(0.8, 0.85, 1.0) * step(0.9965, star) * (0.5 + 0.5 * sin(TIME * 2.0 + star * 90.0));
 	col += glow * 0.5 * exp(-max(rd - 5.0, 0.0) * 2.6);
 
-	if (style == 1) {
+	if (style >= 1) {
 		// Spazio profondo con un velo di nebulosa e due cerchi olografici attorno alla plancia.
 		col += glow * 0.10 * fbm(u * 0.35 + 4.0) + vec3(0.25, 0.1, 0.4) * 0.08 * fbm(u * 0.5 - 9.0);
-		col += vec3(0.35, 0.75, 1.0) * (0.35 * smoothstep(0.03, 0.0, abs(rd - 5.0)) + 0.15 * smoothstep(0.03, 0.0, abs(rd - 5.35)));
+		col += vec3(0.35, 0.75, 1.0) * (0.22 * smoothstep(0.025, 0.0, abs(rd - 5.0)) + 0.1 * smoothstep(0.025, 0.0, abs(rd - 5.35)));
+		col -= glow * 0.5 * exp(-max(rd - 5.0, 0.0) * 2.6) * 0.85;
 	}
-	if (rd < 5.0) {
+	if (rd < 5.0 || style >= 1) {
 		// Il mare: più chiaro vicino alla terra, onde che vanno verso la costa.
 		float depth = smoothstep(2.6, 4.9, rd);
 		vec3 sea = mix(vec3(0.07, 0.42, 0.56), vec3(0.02, 0.1, 0.3), depth);
@@ -88,10 +89,10 @@ void fragment() {
 		sea *= 0.82 + 0.3 * swell;
 		// Il bordo del pianeta si scurisce e prende il colore dell'aria.
 		float rim = smoothstep(4.2, 5.0, rd);
-		if (style == 0) {
+		if (style >= 1) {
+			// Nessun pianeta sotto: solo spazio.
+		} else if (style == 0) {
 			col = mix(sea, glow * 0.9, rim * 0.55) * (1.0 - 0.35 * rim);
-		} else {
-			col = vec3(0.02, 0.035, 0.08) + glow * (0.03 + 0.12 * rim) + vec3(0.2, 0.1, 0.35) * 0.06 * fbm(u * 0.6 - 9.0);
 		}
 
 		// La casella sotto il punto.
@@ -118,14 +119,14 @@ void fragment() {
 				vec2 centre = vec2(SQRT3 * (rq + rr * 0.5), 1.5 * rr);
 				vec2 a = abs(u - centre);
 				float edge = 0.8660254 - max(a.x, a.x * 0.5 + a.y * 0.8660254);
-				if (style == 1) {
+				if (style >= 1) {
 					// Cornice olografica e, dentro, un pianeta illuminato dall'alto a sinistra.
-					vec3 tile = col + vec3(0.015, 0.035, 0.07);
+					vec3 tile = vec3(0.022, 0.04, 0.085) + glow * 0.025;
 					tile += vec3(0.35, 0.75, 1.0) * 0.55 * smoothstep(0.035, 0.0, edge);
 					vec2 p = (u - centre) / 0.72;
 					float r2 = dot(p, p);
 					// Un anello attorno ai mondi dorati.
-					if (t == 2) {
+					if (style == 1 && t == 2) {
 						vec2 q = vec2(p.x * 0.94 + p.y * 0.34, (p.y * 0.94 - p.x * 0.34) * 3.2);
 						float band = length(q);
 						float ring = smoothstep(1.1, 1.16, band) * smoothstep(1.42, 1.36, band);
@@ -133,7 +134,7 @@ void fragment() {
 							tile = mix(tile, vec3(0.95, 0.8, 0.5) * (0.6 + 0.4 * noise(vec2(band * 30.0, 0.0))), ring * 0.8);
 						}
 					}
-					if (r2 < 1.0) {
+					if (style == 1 && r2 < 1.0) {
 						float z = sqrt(1.0 - r2);
 						vec2 wrap = p / (1.0 + z) * 2.2 + float(cell) * 3.1 + vec2(TIME * 0.02, 0.0);
 						float n1 = fbm(wrap * 3.2);
@@ -142,7 +143,7 @@ void fragment() {
 						vec3 air = t == 5 ? vec3(0.9, 0.3, 0.1) : mix(surface, vec3(0.5, 0.75, 1.0), 0.6);
 						vec3 ball = surface * (0.12 + 1.15 * lit1) + air * pow(1.0 - z, 3.0) * 0.5 * (0.3 + lit1);
 						tile = mix(tile, ball, smoothstep(1.0, 0.94, r2));
-					} else {
+					} else if (r2 >= 1.0) {
 						tile += glow * 0.3 * exp(-(sqrt(r2) - 1.0) * 14.0);
 					}
 					if (cell == raider) {

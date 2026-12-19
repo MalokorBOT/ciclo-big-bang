@@ -6,6 +6,7 @@ extends Control
 signal universe_born(count: int)
 
 const COUNT: int = 640
+const KEYART: Texture2D = preload("res://assets/table/keyart.webp")
 const SQUASH: float = 0.62
 const PALETTES: Array[Array] = [
 	[Color("ffe2a8"), Color("7cc4ff")], [Color("fff0c9"), Color("c38bff")], [Color("ffd9b0"), Color("7fdc8a")],
@@ -186,9 +187,13 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.012, 0.014, 0.04))
+	# Il dipinto del Big Bang riempie lo schermo, un po' scurito perché scritte e cubetti si leggano.
+	var fit: float = maxf(size.x / KEYART.get_width(), size.y / KEYART.get_height())
+	var art_size: Vector2 = Vector2(KEYART.get_size()) * fit
+	draw_texture_rect(KEYART, Rect2((size - art_size) * Vector2(0.5, 0.0), art_size), false, Color(0.78, 0.78, 0.85))
 	var glow: float = minf(size.x, size.y) * 0.42
 	for k: int in 7:
-		draw_circle(_center, glow * (1.0 - 0.13 * k), Color(_glow, 0.03 + 0.012 * k))
+		draw_circle(_center, glow * (1.0 - 0.13 * k), Color(_glow, 0.012 + 0.006 * k))
 	for i: int in COUNT:
 		var s: float = _side[i]
 		draw_rect(Rect2(_pos[i] - Vector2(s, s) * 0.5, Vector2(s, s)), _color[i])

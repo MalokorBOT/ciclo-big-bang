@@ -35,8 +35,13 @@ var game: TableGame
 ## Il posto della persona (-1 = giocano solo i bot, per le prove).
 var human: int = 0
 var bot_delay: float = 0.5
-## Lo stile delle caselle: 0 = terreni (quello di sempre), 1 = pianeti. Si sceglie nelle opzioni.
-static var tile_style: int = 0
+## Lo stile delle caselle: 1 = pianeti dipinti (predefinito), 0 = terreni sul pianeta. Si sceglie nelle opzioni.
+static var tile_style: int = 1
+const PLANETS: Array[Texture2D] = [preload("res://assets/table/planet0.png"), preload("res://assets/table/planet1.png"), preload("res://assets/table/planet2.png"),
+	preload("res://assets/table/planet3.png"), preload("res://assets/table/planet4.png"), preload("res://assets/table/planet5.png")]
+const ART_OUTPOST: Texture2D = preload("res://assets/table/outpost.png")
+const ART_CITY: Texture2D = preload("res://assets/table/city.png")
+const ART_RAIDER: Texture2D = preload("res://assets/table/raider.png")
 ## Il colore di ogni posto.
 var colors: Array[Color] = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
 ## Partita in rete: i comandi passano dal server e si applicano quando tornano, uguali per tutti.
@@ -89,9 +94,10 @@ const BANG_SECS: float = 2.6
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var saved := ConfigFile.new()
 	if saved.load("user://opzioni.cfg") == OK:
-		tile_style = int(saved.get_value("grafica", "caselle", 0))
+		tile_style = int(saved.get_value("grafica", "caselle2", 1))
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_font = get_theme_default_font()
@@ -370,7 +376,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		return
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
-	ground.set_shader_parameter(&"style", tile_style)
+	ground.set_shader_parameter(&"style", 2 if tile_style == 1 else 0)
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
@@ -709,10 +715,19 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.97)
 		var t: int = b.terrain[h]
 		var hot: bool = fresh_roll and b.token[h] == rolled and h != g.raider_hex
+		if tile_style == 1:
+			# Il pianeta della casella: gira piano su se stesso; quello del Razziatore si spegne.
+			var art: Texture2D = PLANETS[t]
+			var wide: float = _side * 1.5
+			var planet_size := Vector2(wide, wide * art.get_height() / art.get_width())
+			draw_circle(center, wide * 0.56, Color(0.35, 0.75, 1.0, 0.07))
+			draw_set_transform(center + Vector2(0, sin(_time * 0.8 + h) * 1.2), sin(_time * 0.25 + h * 1.7) * 0.05)
+			draw_texture_rect(art, Rect2(-planet_size * 0.5, planet_size), false, Color(0.45, 0.4, 0.45) if h == g.raider_hex else Color.WHITE)
+			draw_set_transform(Vector2.ZERO)
 		if hot:
 			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.12 + 0.2 * pulse))
 		corners.append(corners[0])
-		draw_polyline(corners, Color(GREEN, 0.5 + 0.4 * pulse) if what == &"raider" and h != g.raider_hex else Color(0, 0, 0, 0.45), 2.0, true)
+		draw_polyline(corners, Color(GREEN, 0.5 + 0.4 * pulse) if what == &"raider" and h != g.raider_hex else Color(0, 0, 0, 0.0 if tile_style == 1 else 0.45), 2.0, true)
 		if t != TableBoard.Terrain.WASTE:
 			draw_res(center + Vector2(0, -_side * 0.48), t, _side * 0.13, Color(RES_COLORS[t], 0.85))
 			var n: int = b.token[h]
@@ -725,13 +740,13 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			for d: int in dots:
 				draw_circle(center + Vector2((d - (dots - 1) * 0.5) * 4.0, _side * 0.34), 1.3, RED if strong else DIM)
 		if h == g.raider_hex:
-			var star := PackedVector2Array()
-			for i: int in 10:
-				star.append(center + Vector2(_side * 0.45, -_side * 0.05) + Vector2.from_angle(TAU * i / 10.0 + _time * 0.5) * _side * (0.24 if i % 2 == 0 else 0.11))
 			var beat: float = fposmod(_time * 0.7, 1.0)
 			draw_arc(center, _side * (0.5 + 0.4 * beat), 0.0, TAU, 28, Color(1.0, 0.2, 0.25, 0.7 * (1.0 - beat)), 2.5, true)
-			draw_colored_polygon(star, Color("b3202a"))
-			draw_circle(center + Vector2(_side * 0.45, -_side * 0.05), _side * 0.07, Color("12060a"))
+			# La nave del Razziatore resta sospesa sopra la casella.
+			var ship := Vector2(_side * 1.05, _side * 1.05 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
+			var hover: Vector2 = center + Vector2(_side * 0.36, -_side * 0.34 + sin(_time * 2.0) * 2.0)
+			draw_circle(center + Vector2(_side * 0.36, _side * 0.1), _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
+			draw_texture_rect(ART_RAIDER, Rect2(hover - ship * 0.5, ship), false)
 	# I sentieri.
 	for e: int in b.edge_a.size():
 		var a: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
@@ -761,21 +776,22 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			continue
 		var p: Vector2 = _point(b.vertex_pos[v])
 		var k: float = _side * 0.2
-		var shape: PackedVector2Array
-		if g.vertex_level[v] == 1:
-			shape = PackedVector2Array([p + Vector2(-k, k * 0.8), p + Vector2(-k, -k * 0.2), p + Vector2(0, -k), p + Vector2(k, -k * 0.2), p + Vector2(k, k * 0.8)])
-		else:
-			shape = PackedVector2Array([p + Vector2(-k * 1.4, k * 0.9), p + Vector2(-k * 1.4, -k * 0.2), p + Vector2(-k * 0.2, -k * 0.2),
-				p + Vector2(-k * 0.2, -k * 1.0), p + Vector2(k * 0.6, -k * 1.6), p + Vector2(k * 1.4, -k * 1.0), p + Vector2(k * 1.4, k * 0.9)])
 		# Appena costruito scende dall'alto con un piccolo rimbalzo.
 		var landed: float = clampf((_time - float(_born_vertex.get(v, -9.0))) / 0.4, 0.0, 1.0)
 		var drop: float = -_side * 1.3 * (1.0 - landed) * (1.0 - landed) - _side * 0.12 * sin(landed * PI) * (1.0 if landed > 0.6 else 0.0)
 		draw_circle(p + Vector2(0, k * 0.9), k * (0.6 + 0.5 * landed), Color(0, 0, 0, 0.35 * landed))
+		# La pedina: il modello chiaro prende il colore del giocatore, con un alone sotto.
+		var city: bool = g.vertex_level[v] == 2
+		var art2: Texture2D = ART_CITY if city else ART_OUTPOST
+		var piece_w: float = _side * (0.92 if city else 0.72)
+		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
+		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.7 + 0.1), colors[o].v)
 		draw_set_transform(Vector2(0, drop))
-		draw_colored_polygon(shape, colors[o])
-		draw_line(p + Vector2(-k * 0.5, -k * 0.15), p + Vector2(0, -k * 0.75), Color(1, 1, 1, 0.5), 1.5, true)
-		shape.append(shape[0])
-		draw_polyline(shape, Color(0, 0, 0, 0.9), 2.0, true)
+		var at2 := Rect2(p - Vector2(piece.x * 0.5, piece.y * 0.68), piece)
+		# Un bordo scuro tutto attorno, poi il modello nel colore del giocatore.
+		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+			draw_texture_rect(art2, Rect2(at2.position + off, at2.size), false, Color(0, 0, 0, 0.85))
+		draw_texture_rect(art2, at2, false, tone2)
 		draw_set_transform(Vector2.ZERO)
 	var spots := PackedInt32Array()
 	match what:

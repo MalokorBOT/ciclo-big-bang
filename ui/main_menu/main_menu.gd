@@ -17,6 +17,25 @@ const HOW_TO: Array[String] = [
 	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo a 10 punti.",
 ]
 
+## Il riquadro d'invito nel browser: il link e due pulsanti veri (condividi, copia).
+const INVITE_JS: String = """(function(u,t){
+var old=document.getElementById('bkb-invito'); if(old){old.remove();}
+var d=document.createElement('div'); d.id='bkb-invito';
+d.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#0b1220f2;border:1px solid #5ad6ff;border-radius:14px;padding:12px;font-family:system-ui,sans-serif;color:#e9edf7;box-shadow:0 0 24px #000';
+var i=document.createElement('input'); i.value=u; i.readOnly=true;
+i.style.cssText='width:100%%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #33415c;background:#060a14;color:#ffd98a;font-size:14px;margin-bottom:10px';
+var row=document.createElement('div'); row.style.cssText='display:flex;gap:8px';
+function b(label,gold,fn){var e=document.createElement('button'); e.textContent=label; e.onclick=fn;
+e.style.cssText='flex:1;padding:12px 4px;border-radius:10px;font-size:15px;font-weight:700;border:1px solid '+(gold?'#ffd98a':'#5ad6ff')+';background:'+(gold?'#3a2a08':'#0f2231')+';color:'+(gold?'#ffd98a':'#e9edf7'); row.appendChild(e); return e;}
+function copy(e){var done=function(){e.textContent='Copiato!';};
+if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(done,function(){i.focus();i.select();i.setSelectionRange(0,9999);document.execCommand('copy');done();});}
+else{i.focus();i.select();i.setSelectionRange(0,9999);document.execCommand('copy');done();}}
+if(navigator.share){b('Condividi',true,function(){navigator.share({title:'BIG KATAN BANG',text:t,url:u}).catch(function(){});});}
+var c=b('Copia',!navigator.share,function(){copy(c);});
+b('Chiudi',false,function(){d.remove();});
+d.appendChild(i); d.appendChild(row); document.body.appendChild(d);
+})(%s,%s)"""
+
 var background: MenuBackground
 ## Vero se c'è una partita al tavolo da riprendere (lo dice Hud).
 var table_running: bool = false
@@ -54,7 +73,7 @@ func _ready() -> void:
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side: String in ["left", "right"]:
 		pad.add_theme_constant_override("margin_" + side, 28)
-	pad.add_theme_constant_override("margin_top", 70)
+	pad.add_theme_constant_override("margin_top", 34)
 	pad.add_theme_constant_override("margin_bottom", 26)
 	add_child(pad)
 	var col := VBoxContainer.new()
@@ -62,10 +81,14 @@ func _ready() -> void:
 	col.add_theme_constant_override("separation", 6)
 	pad.add_child(col)
 
-	var title: Label = _text(col, "BIG KATAN\nBANG", 44)
-	title.theme_type_variation = UiTheme.TITLE
-	title.add_theme_color_override("font_color", UiTheme.GOLD)
-	title.add_theme_constant_override("line_spacing", -6)
+	var title := TextureRect.new()
+	title.texture = preload("res://assets/table/logo.png")
+	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title.custom_minimum_size = Vector2(300, 224)
+	title.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(title)
 	_text(col, "Dadi, pianeti e amici. Vince chi arriva a 10 punti.", 15, UiTheme.INK)
 	_spacer(col)
 
@@ -178,6 +201,7 @@ func _build_room(holder: Control) -> void:
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
 	_text(page, "I posti vuoti li giocano i bot.", 13, UiTheme.DIM)
 	_button(page, "Esci dalla stanza", func() -> void:
+		_close_invite()
 		net.leave()
 		_net_note.text = ""
 		_show(&"friends"))
@@ -197,11 +221,13 @@ func invite_link(code: String) -> String:
 func _invite() -> void:
 	var link: String = invite_link(net.code)
 	if OS.has_feature("web"):
+		# Su iPhone copia e condivisione partono solo da un tocco su un pulsante vero della pagina: lo si mostra sopra il gioco.
 		var text: String = "Vieni a giocare a BIG KATAN BANG! Stanza %s" % net.code
-		JavaScriptBridge.eval("(function(u,t){var c=function(){if(navigator.clipboard){navigator.clipboard.writeText(u);}};if(navigator.share){navigator.share({title:'BIG KATAN BANG',text:t,url:u}).catch(c);}else{c();}})(%s,%s)" % [JSON.stringify(link), JSON.stringify(text)])
+		JavaScriptBridge.eval(INVITE_JS % [JSON.stringify(link), JSON.stringify(text)])
+		_invite_note.text = "Tocca Condividi o Copia nel riquadro in basso."
 	else:
 		DisplayServer.clipboard_set(link)
-	_invite_note.text = "Link pronto: incollalo in chat se la condivisione non si è aperta."
+		_invite_note.text = "Link copiato: incollalo in chat."
 
 
 ## Chi apre il gioco da un link d'invito (…?stanza=ABCD) trova il codice già scritto.
@@ -225,7 +251,14 @@ func _check_invite() -> void:
 	_show(&"friends")
 
 
+func _close_invite() -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){var d=document.getElementById('bkb-invito'); if(d){d.remove();}})()")
+
+
 func _on_room_changed() -> void:
+	if net.playing:
+		_close_invite()
 	_room_code.text = net.code
 	var lines := PackedStringArray()
 	for k: int in net.players.size():
@@ -312,7 +345,7 @@ func _build_options(holder: Control) -> void:
 		TableView.tile_style = 1 - TableView.tile_style
 		var file := ConfigFile.new()
 		file.load("user://opzioni.cfg")
-		file.set_value("grafica", "caselle", TableView.tile_style)
+		file.set_value("grafica", "caselle2", TableView.tile_style)
 		file.save("user://opzioni.cfg")
 		_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni")
 	_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni"
