@@ -229,6 +229,13 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   `net_chat`). Il server nuovo: nomi doppi, comandi puliti, `lobby` (rivincita «Alla stanza»), `notice`, ping.
   Prove: `tests/monkey_test.gd -- <espansione> <semi> [giocatori] [ricca]` (tocchi a caso, blocchi, replay);
   `tests/net_test.gd -- server=... tocchi` gioca in rete dai tocchi (Razziatore, vittima, scambi, chat).
+- Plancia in voxel (dal 19 dic 2026, richiesta del proprietario: il bioma dentro ogni tessera in cubetti):
+  `ui/table/board_voxels.gd` (`BoardVoxels`, un SubViewport con camera ortografica inclinata di `TILT_DEG`) costruisce
+  ogni casella in cubetti dal suo terreno (alberi, campi, gradoni, vette innevate, dune, Covi, Colonie, settori
+  inesplorati; Vuoto e plasma restano spazio) con `shaders/board_voxel.gdshader` (ornamenti al vento, `glow`, `dim`).
+  TableView lo mette sotto il disegno 2D (`_voxel_rect`); `_point`/`_unpoint` schiacciano il piano (`SQUASH`, `LIFT`,
+  `BoardVoxels.TOP`) così pedine, rotte e tocchi restano in 2D allineati. Le illustrazioni `tile0..5.webp` non si
+  disegnano più sulla plancia.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

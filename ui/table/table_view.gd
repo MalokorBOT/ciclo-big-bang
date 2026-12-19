@@ -155,6 +155,11 @@ var _trade_note: String = ""
 var _text_top: float = 0.0
 ## Il pianeta sotto la plancia (shader), e gli effetti in corso: costruzioni appena nate, Razziatore che arriva.
 var _ground: ColorRect
+## Il bioma di ogni casella in cubetti 3D (BoardVoxels), disegnato sotto pedine e rotte.
+var _voxels: BoardVoxels
+var _voxel_rect: TextureRect
+const SQUASH: float = 0.7880108
+const LIFT: float = 0.6156615
 var _pops: Array[Dictionary] = []
 var _seen_levels := PackedInt32Array()
 var _seen_edges := PackedInt32Array()
@@ -229,6 +234,17 @@ func _ready() -> void:
 	material_ground.shader = load("res://shaders/table_board.gdshader") as Shader
 	_ground.material = material_ground
 	add_child(_ground)
+	_voxels = BoardVoxels.new()
+	add_child(_voxels)
+	_voxel_rect = TextureRect.new()
+	_voxel_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_voxel_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_voxel_rect.show_behind_parent = true
+	_voxel_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_voxel_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_voxel_rect.texture = _voxels.get_texture()
+	_voxel_rect.visible = false
+	add_child(_voxel_rect)
 	for key: StringName in SOUNDS:
 		var player := AudioStreamPlayer.new()
 		player.stream = SOUNDS[key]
@@ -469,6 +485,39 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 
 
 ## Finché il sistema non è scelto il pianeta è vuoto; poi compaiono le sue caselle e lo spazio prende il colore del bioma.
+## I cubetti seguono la plancia: terreni mostrati, entrata delle caselle, salto di quelle uscite col dado.
+func _sync_voxels() -> void:
+	var shown: bool = game.phase > TableGame.Phase.SYSTEM and game.board != null and visible
+	_voxel_rect.visible = shown
+	if not shown:
+		return
+	var b: TableBoard = game.board
+	var xp: bool = game.expansion == TableExplorers.ID
+	var terrains := PackedInt32Array()
+	var grow := PackedFloat32Array()
+	var built: float = _time - _build_time
+	var building: bool = built < BUILD_SECS
+	for h: int in b.hexes.size():
+		terrains.append(b.shown_terrain(h) if xp else b.terrain[h])
+		var ring: int = HexGrid.distance(b.hexes[h], Vector2i.ZERO)
+		grow.append(clampf((built - 0.5 - ring * 0.32 - (h % 3) * 0.05) / 0.4, 0.0, 1.0) if building else 1.0)
+	_voxels.build(b, terrains)
+	var hot := PackedInt32Array()
+	if _time - _roll_time < 1.6:
+		var rolled: int = game.dice.x + game.dice.y
+		for h: int in b.hexes.size():
+			if b.token[h] == rolled and h != game.raider_hex:
+				hot.append(h)
+	var pick := PackedInt32Array()
+	if need() == &"raider" and not xp:
+		for h: int in b.hexes.size():
+			if game.raider_allowed(h):
+				pick.append(h)
+	_voxels.animate(_time, grow, hot, game.raider_hex, pick)
+	var pixels: float = clampf(get_viewport_transform().get_scale().x * get_global_transform().get_scale().x, 1.0, 2.0)
+	_voxels.align(size, pixels, _origin, _side)
+
+
 func _sync_board() -> void:
 	var early: bool = game.phase <= TableGame.Phase.SYSTEM
 	if game.board == _shown_board and early == _shown_early:
@@ -483,7 +532,8 @@ func _sync_board() -> void:
 	var cells := PackedInt32Array()
 	cells.resize(25)
 	cells.fill(-1)
-	if not early and game.expansion == 0 and not game.board.big:
+	# Il terreno delle caselle lo disegnano i cubetti: lo shader sotto fa solo lo spazio.
+	if false:
 		for h: int in game.board.hexes.size():
 			cells[_cell(h)] = game.board.terrain[h]
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
@@ -1280,6 +1330,7 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_layout()
+	_sync_voxels()
 	# Una scelta da fare sulla plancia (Metropoli, Sentinella scacciata) chiude il pannello che la coprirebbe.
 	if _panel != &"" and human >= 0:
 		var asked: StringName = need()
@@ -1300,7 +1351,7 @@ func _process(delta: float) -> void:
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
-	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 and game.expansion == 0 and not game.board.big else -1)
+	ground.set_shader_parameter(&"raider", -1)
 	if online and net_pending > 0 and _time - _pending_since > 10.0:
 		# Un comando perso per strada non deve fermare la partita.
 		net_pending = 0
@@ -1419,10 +1470,11 @@ func _layout() -> void:
 func _board_box(b: TableBoard) -> Rect2:
 	if b == null or b.vertex_pos.is_empty():
 		return Rect2(-5, -5, 10, 10)
-	var box := Rect2(b.vertex_pos[0], Vector2.ZERO)
+	var box := Rect2(Vector2(b.vertex_pos[0].x, b.vertex_pos[0].y * SQUASH - BoardVoxels.TOP * LIFT), Vector2.ZERO)
 	for v: Vector2 in b.vertex_pos:
-		box = box.expand(v)
-	return box.grow(0.95)
+		box = box.expand(Vector2(v.x, v.y * SQUASH - BoardVoxels.TOP * LIFT))
+	# In alto un po' di spazio in più: le vette e gli alberi salgono sopra il piano.
+	return box.grow_individual(0.95, 1.25, 0.95, 0.95)
 
 
 ## Ingrandisce la plancia tenendo fermo il punto toccato.
@@ -1431,15 +1483,32 @@ func _zoom_at(at: Vector2, wanted: float) -> void:
 	_zoom = clampf(wanted, 1.0, ZOOM_MAX)
 	if is_equal_approx(before, _zoom):
 		return
-	var unit: Vector2 = (at - _origin) / _side
+	var unit: Vector2 = _unpoint(at)
 	_layout()
 	_pan += at - _point(unit)
 	_layout()
 	queue_redraw()
 
 
+## Dal piano della plancia (lato dell'esagono = 1) allo schermo: la camera dei cubetti è inclinata, quindi il piano
+## si schiaccia in verticale e sta alla quota delle caselle.
 func _point(unit: Vector2) -> Vector2:
-	return _origin + unit * _side
+	return _origin + Vector2(unit.x, unit.y * SQUASH - BoardVoxels.TOP * LIFT) * _side
+
+
+## Il contrario di _point: dal punto dello schermo al piano della plancia.
+func _unpoint(at: Vector2) -> Vector2:
+	var p: Vector2 = (at - _origin) / _side
+	return Vector2(p.x, (p.y + BoardVoxels.TOP * LIFT) / SQUASH)
+
+
+## Il contorno di una casella sullo schermo (schiacciato come la plancia).
+func _hex_ring(h: int, scale: float, grow_out: float = 1.0) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var c: Vector2 = game.board.hex_center(h) * grow_out
+	for corner: Vector2 in HexGrid.corners(Vector2.ZERO, scale):
+		out.append(_point(c + corner))
+	return out
 
 
 # ---------------- Tocchi ----------------
@@ -1546,7 +1615,7 @@ func _tap_at(at: Vector2) -> void:
 	var asked: StringName = need()
 	var step: StringName = _card_need() if asked == &"card" else &""
 	if step == &"hex":
-		var cell: Vector2i = HexGrid.from_point(click.position - _origin, _side)
+		var cell: Vector2i = HexGrid.from_point(_unpoint(click.position), 1.0)
 		if b.hexes.find(cell) >= 0:
 			tap_hex(b.hexes.find(cell))
 		return
@@ -1565,7 +1634,7 @@ func _tap_at(at: Vector2) -> void:
 			if best_e >= 0:
 				tap_edge(best_e)
 		&"raider", &"xhex":
-			var hex: Vector2i = HexGrid.from_point(click.position - _origin, _side)
+			var hex: Vector2i = HexGrid.from_point(_unpoint(click.position), 1.0)
 			var h: int = b.hexes.find(hex)
 			if h < 0:
 				# Un tocco sul bordo o appena fuori: vale la casella più vicina.
@@ -1935,7 +2004,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		# Entra un po' più grande e si assesta.
 		var k: float = grow + 0.35 * sin(grow * PI) * (1.0 - grow)
 		var center: Vector2 = _point(b.hex_center(h) * (1.0 + 0.25 * (1.0 - grow)))
-		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.96 * k)
+		var corners: PackedVector2Array = _hex_ring(h, 0.96 * k, 1.0 + 0.25 * (1.0 - grow))
 		var t: int = b.shown_terrain(h) if xp else b.terrain[h]
 		if t == TableBoard.Terrain.VOID or t == TableBoard.Terrain.PLASMA:
 			# Il Vuoto: solo una traccia sul radar; acceso dove può andare il Corsaro.
@@ -1956,17 +2025,10 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			continue
 		var raided: bool = h == g.raider_hex
 		var hot: bool = fresh_roll and b.token[h] == rolled and not raided
-		var uvs := PackedVector2Array()
-		for corner: Vector2 in corners:
-			uvs.append(Vector2(0.5, 0.5) + (corner - center) / (_side * 2.0 * k))
-		var shade: float = 0.42 if raided else 1.0
-		draw_colored_polygon(corners, Color(shade, shade, shade * 1.05, grow), uvs, _tile_art(t))
-		if hot:
-			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.14 + 0.22 * pulse))
+		# Il bioma lo disegnano i cubetti (BoardVoxels); qui solo il bordo della casella.
 		corners.append(corners[0])
 		var pick: bool = what == &"raider" and g.raider_allowed(h) and not xp
-		draw_polyline(corners, Color(0.06, 0.07, 0.09, grow), 4.5, true)
-		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.62, 0.66, 0.72, 0.55 * grow), 1.4, true)
+		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.05, 0.06, 0.08, 0.55 * grow), 2.6 if pick else 1.6, true)
 		if xp and not building:
 			_draw_sector(h, t, center)
 		if t != TableBoard.Terrain.WASTE and (not xp or (b.token[h] > 0 and t < TableBoard.Terrain.VOID)):
@@ -2472,7 +2534,7 @@ func _draw_buttons(what: StringName) -> void:
 		return
 	if what == &"xhex":
 		for h: int in _xhex_opts:
-			var ring: PackedVector2Array = HexGrid.corners(_point(g.board.hex_center(h)), _side * 0.9)
+			var ring: PackedVector2Array = _hex_ring(h, 0.9)
 			ring.append(ring[0])
 			draw_polyline(ring, Color(GREEN, 0.6 + 0.4 * sin(_time * 5.0)), 3.0)
 		_button(Rect2(8.0, top + 30.0, w, 54.0), "Annulla", true, func() -> void: _mode = &"")
