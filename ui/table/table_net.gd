@@ -10,7 +10,7 @@ signal seat_left(seat: int)
 signal failed(text: String)
 
 ## L'indirizzo del server delle stanze. Si cambia con l'argomento "server=ws://..." o in user://opzioni.cfg (rete/server).
-const DEFAULT_URL: String = "ws://localhost:8787"
+const DEFAULT_URL: String = "wss://big-katan-bang-stanze.onrender.com"
 
 var code: String = ""
 var players := PackedStringArray()

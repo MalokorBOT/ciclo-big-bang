@@ -27,6 +27,8 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   (`server/server.js`, Node + ws) fa solo da tramite: stanze con codice di 4 lettere, seme, ordine dei comandi; non
   conosce le regole. Va ospitato fuori da GitHub Pages (serve `wss://`); l'indirizzo si dà con `?server=wss://...`
   nel browser, `server=...` da riga di comando o `rete/server` in `user://opzioni.cfg`.
+  Server pubblico: `wss://big-katan-bang-stanze.onrender.com` (Render, piano gratuito, `render.yaml`; dorme dopo
+  15 minuti senza giocatori e si risveglia in circa un minuto). È il predefinito (`TableNet.DEFAULT_URL`).
 
 ## Mappa del codice (M1 + M2)
 
