@@ -29,6 +29,7 @@ var _room_code: Label
 var _room_list: Label
 var _room_start: Button
 var _room_wait: Label
+var _invite_note: Label
 var _swatches: Array[Button] = []
 
 var _pages: Dictionary[StringName, Control] = {}
@@ -73,6 +74,7 @@ func _ready() -> void:
 	_build_home(holder)
 	_build_new_game(holder)
 	_build_friends(holder)
+	_check_invite.call_deferred()
 	_build_room(holder)
 	_build_how(holder)
 	_build_options(holder)
@@ -156,7 +158,8 @@ func _build_room(holder: Control) -> void:
 	_text(page, "Codice della stanza", 13, UiTheme.DIM)
 	_room_code = _text(page, "----", 44, UiTheme.GOLD)
 	_room_code.theme_type_variation = UiTheme.TITLE
-	_text(page, "Dillo agli amici: lo scrivono in «Entra nella stanza».", 13, UiTheme.DIM)
+	_button(page, "Invita un amico", _invite)
+	_invite_note = _text(page, "Manda il link: chi lo apre entra con un tocco.", 13, UiTheme.DIM)
 	_room_list = _text(page, "", 17)
 	_text(page, "Il tuo colore", 13, UiTheme.DIM)
 	var row := HBoxContainer.new()
@@ -177,6 +180,48 @@ func _build_room(holder: Control) -> void:
 		net.leave()
 		_net_note.text = ""
 		_show(&"friends"))
+
+
+## L'indirizzo che porta dritti nella stanza.
+func invite_link(code: String) -> String:
+	var base: String = "https://malokorbot.github.io/ciclo-big-bang/"
+	if OS.has_feature("web"):
+		var here: Variant = JavaScriptBridge.eval("location.origin + location.pathname")
+		if here is String and str(here).begins_with("http"):
+			base = str(here)
+	return "%s?stanza=%s" % [base, code]
+
+
+## Condivide il link d'invito (su telefono si apre la condivisione, altrimenti si copia).
+func _invite() -> void:
+	var link: String = invite_link(net.code)
+	if OS.has_feature("web"):
+		var text: String = "Vieni a giocare a BIG KATAN BANG! Stanza %s" % net.code
+		JavaScriptBridge.eval("(function(u,t){var c=function(){if(navigator.clipboard){navigator.clipboard.writeText(u);}};if(navigator.share){navigator.share({title:'BIG KATAN BANG',text:t,url:u}).catch(c);}else{c();}})(%s,%s)" % [JSON.stringify(link), JSON.stringify(text)])
+	else:
+		DisplayServer.clipboard_set(link)
+	_invite_note.text = "Link pronto: incollalo in chat se la condivisione non si è aperta."
+
+
+## Chi apre il gioco da un link d'invito (…?stanza=ABCD) trova il codice già scritto.
+func _check_invite() -> void:
+	var asked: String = ""
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("stanza="):
+			asked = arg.trim_prefix("stanza=")
+	if OS.has_feature("web"):
+		var found: Variant = JavaScriptBridge.eval("new URLSearchParams(location.search).get('stanza') || ''")
+		if found is String:
+			asked = str(found)
+	var code: String = ""
+	for letter: String in asked.to_upper():
+		if letter >= "A" and letter <= "Z":
+			code += letter
+	if code.length() != 4 or net == null:
+		return
+	_code_edit.text = code
+	_net_note.text = "Sei stato invitato nella stanza %s: scrivi il tuo nome e premi «Entra nella stanza»." % code
+	_show(&"friends")
 
 
 func _on_room_changed() -> void:

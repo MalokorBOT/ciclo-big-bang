@@ -8,6 +8,7 @@ var _out: String = "user://"
 var _wait: int = 0
 var _shots: Dictionary[String, bool] = {}
 var _end: int = 0
+var _frames: int = 0
 
 
 func _ready() -> void:
@@ -30,6 +31,9 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	_frames += 1
+	if _frames == 40:
+		_shot("00_big_bang")
 	var g: TableGame = _table.game
 	var what: StringName = _table.need()
 	if what == &"over":

@@ -155,6 +155,9 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   `system`); `systems/table_system.gd` (`TableSystem`) li ricava dal seme: quattro biomi (Nebulosa Viva, Cintura di
   Fornace, Anello dei Relitti, Vuoto Criogenico) che decidono caselle per risorsa, approdi e numeri tolti; costi e
   regole non cambiano. La plancia nasce alla scelta (`TableBoard.make(seed, mix, approdi, numeri tolti)`).
+  Invito: «Invita un amico» in stanza dà il link `…?stanza=ABCD` (`MainMenu.invite_link`, `_check_invite`); chi lo apre
+  trova il codice già scritto. A inizio partita `TableView._draw_bang` mostra il Big Bang (2,6 s); il badge accanto al
+  titolo dice la scala (ORIGIN prima della scelta del sistema, poi SYS). Pannelli e carte: `_open_panel`, `_draw_cards`.
   Colori: sei in `TableView.PALETTE`, scelti in sala d'attesa (il server blocca i doppioni).
   Documento di riferimento del proprietario: "Catan Spaziale Mobile" (biomi, eventi sul 7, pedine, HUD in vetro,
   scale cosmiche per le espansioni). Il nome a schermo è "BIG KATAN BANG" (gioco tra amici, non in vendita).
