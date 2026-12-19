@@ -159,6 +159,9 @@ var _shown_early: bool = false
 ## Quando è nato ogni sentiero e ogni costruzione (per farli comparire con un movimento).
 var _born_edge: Dictionary[int, float] = {}
 var _born_vertex: Dictionary[int, float] = {}
+## Il Razziatore: quando è arrivato sulla casella di oggi e da quale casella se n'è andato (solo per gli sprite).
+var _raider_since: float = -10.0
+var _raider_left: int = -1
 ## Quando è cominciata la partita: per qualche secondo si vede il Big Bang.
 var _bang_time: float = -10.0
 var _build_time: float = -10.0
@@ -1144,9 +1147,12 @@ func _draw_ships(pulse: float) -> void:
 		if held:
 			draw_arc(cur, _side * (0.62 + 0.06 * pulse), 0.0, TAU, 28, Color(LAMP, 0.9), 2.5, true)
 		draw_set_transform(cur, dir.angle())
-		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
-			draw_texture_rect(ART_SHIP, Rect2(-body * 0.5 + off, body), false, Color(0, 0, 0, 0.85))
-		draw_texture_rect(ART_SHIP, Rect2(-body * 0.5, body), false, Color.WHITE if held else coat)
+		if SpriteSet.has("ship"):
+			SpriteSet.draw(self, "ship", "idle", 0.0, Vector2.ZERO, a.distance_to(c), Color.WHITE if held else coat)
+		else:
+			for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+				draw_texture_rect(ART_SHIP, Rect2(-body * 0.5 + off, body), false, Color(0, 0, 0, 0.85))
+			draw_texture_rect(ART_SHIP, Rect2(-body * 0.5, body), false, Color.WHITE if held else coat)
 		draw_set_transform(Vector2.ZERO)
 		# Il carico: una pastiglia per ogni cosa a bordo.
 		var cargo: PackedInt32Array = g.xship_cargo[k]
@@ -1364,6 +1370,8 @@ func _after_command() -> void:
 		_sound(&"raid")
 	if game.raider_hex != _seen_raider and game.raider_hex >= 0:
 		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
+		_raider_left = _seen_raider
+		_raider_since = _time
 		_sound(&"raid")
 	if game.expansion == TableExplorers.ID:
 		if game.reveal_serial != _reveal_seen:
@@ -2036,17 +2044,33 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			draw_arc(center, _side * (0.5 + 0.4 * beat), 0.0, TAU, 28, Color(1.0, 0.2, 0.25, 0.7 * (1.0 - beat)), 2.5, true)
 			# Il dischetto di blocco accanto al numero e la corvetta sospesa sopra la casella.
 			_draw_block(center + Vector2(-_side * 0.4, _side * 0.34), _side * 0.22)
-			var ship := Vector2(_side * 1.15, _side * 1.15 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
-			var hover: Vector2 = center + Vector2(_side * 0.3, -_side * 0.36 + sin(_time * 2.0) * 2.0)
-			draw_circle(center + Vector2(_side * 0.3, _side * 0.05), _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
-			draw_texture_rect(ART_RAIDER, Rect2(hover - ship * 0.5, ship), false)
+			var base: Vector2 = center + Vector2(_side * 0.3, _side * 0.05)
+			draw_circle(base, _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
+			if SpriteSet.has("raider"):
+				# Il buco nero: entra, poi gira su se stesso.
+				var since: float = _time - _raider_since
+				var enter: float = SpriteSet.duration("raider", "enter")
+				if since < enter:
+					SpriteSet.draw(self, "raider", "enter", since, base, _side)
+				else:
+					SpriteSet.draw(self, "raider", "idle_warp", since - enter, base, _side)
+			else:
+				var ship := Vector2(_side * 1.15, _side * 1.15 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
+				var hover: Vector2 = center + Vector2(_side * 0.3, -_side * 0.36 + sin(_time * 2.0) * 2.0)
+				draw_texture_rect(ART_RAIDER, Rect2(hover - ship * 0.5, ship), false)
+		elif h == _raider_left and SpriteSet.has("raider") and _time - _raider_since < SpriteSet.duration("raider", "exit"):
+			# La casella appena lasciata: il buco nero si richiude.
+			SpriteSet.draw(self, "raider", "exit", _time - _raider_since, center + Vector2(_side * 0.3, _side * 0.05), _side)
 	if g.expansion > 0 and g.pirate_hex >= 0 and not building:
 		# Il Corsaro sulla sua casella di Vuoto.
 		var lair: Vector2 = _point(b.hex_center(g.pirate_hex))
 		var throb: float = fposmod(_time * 0.7, 1.0)
 		draw_arc(lair, _side * (0.5 + 0.4 * throb), 0.0, TAU, 28, Color(1.0, 0.3, 0.9, 0.7 * (1.0 - throb)), 2.5, true)
-		var hull := Vector2(_side * 1.05 * ART_CORSAIR.get_width() / ART_CORSAIR.get_height(), _side * 1.05)
-		draw_texture_rect(ART_CORSAIR, Rect2(lair - hull * 0.5 + Vector2(0, sin(_time * 2.0) * 2.0), hull), false)
+		if SpriteSet.has("corsair"):
+			SpriteSet.draw(self, "corsair", "idle", 0.0, lair + Vector2(0, _side * 0.3 + sin(_time * 2.0) * 2.0), _side)
+		else:
+			var hull := Vector2(_side * 1.05 * ART_CORSAIR.get_width() / ART_CORSAIR.get_height(), _side * 1.05)
+			draw_texture_rect(ART_CORSAIR, Rect2(lair - hull * 0.5 + Vector2(0, sin(_time * 2.0) * 2.0), hull), false)
 	if building:
 		_say(Vector2(0, _dice_top - 4.0), "tocca per saltare", 10, Color(DIM, 0.8), false, HORIZONTAL_ALIGNMENT_CENTER, size.x)
 	# Le rotte: un condotto nel colore del giocatore.
@@ -2063,9 +2087,12 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			var body := Vector2(long, long * ART_SHIP.get_height() / ART_SHIP.get_width())
 			var held: bool = what == &"move" and _move_from == e
 			draw_set_transform((a + c) * 0.5, (c - a).angle())
-			for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
-				draw_texture_rect(ART_SHIP, Rect2(-body * 0.5 + off, body), false, Color(0, 0, 0, 0.85))
-			draw_texture_rect(ART_SHIP, Rect2(-body * 0.5, body), false, Color.WHITE if held else coat)
+			if SpriteSet.has("ship"):
+				SpriteSet.draw(self, "ship", "idle", 0.0, Vector2.ZERO, a.distance_to(c), Color.WHITE if held else coat)
+			else:
+				for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+					draw_texture_rect(ART_SHIP, Rect2(-body * 0.5 + off, body), false, Color(0, 0, 0, 0.85))
+				draw_texture_rect(ART_SHIP, Rect2(-body * 0.5, body), false, Color.WHITE if held else coat)
 			draw_set_transform(Vector2.ZERO)
 			continue
 		# Appena costruita si accende da un capo all'altro in un quarto di secondo.
@@ -2077,9 +2104,13 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var thick: float = _side * ROUTE_THICK
 		var from: Vector2 = slot.origin - slot.x.normalized() * full * 0.5
 		draw_set_transform(from, slot.x.angle())
-		draw_rect(Rect2(-1.5, -thick * 0.5 - 1.5, full * grown + 3.0, thick + 3.0), Color(0, 0, 0, 0.75))
-		draw_texture_rect_region(ART_ROUTE, Rect2(0, -thick * 0.5, full * grown, thick), Rect2(0, 0, ART_ROUTE.get_width() * grown, ART_ROUTE.get_height()), paint)
-		if grown < 1.0:
+		if SpriteSet.has("route"):
+			# La Rotta di Blender: si estrude da un capo all'altro (Action «connect»).
+			SpriteSet.draw(self, "route", "connect", _time - float(_born_edge.get(e, -9.0)), Vector2.ZERO, slot.x.length(), paint)
+		else:
+			draw_rect(Rect2(-1.5, -thick * 0.5 - 1.5, full * grown + 3.0, thick + 3.0), Color(0, 0, 0, 0.75))
+			draw_texture_rect_region(ART_ROUTE, Rect2(0, -thick * 0.5, full * grown, thick), Rect2(0, 0, ART_ROUTE.get_width() * grown, ART_ROUTE.get_height()), paint)
+		if grown < 1.0 and not SpriteSet.has("route"):
 			draw_circle(Vector2(full * grown, 0), 6.0, Color(1, 1, 1, 0.95))
 			draw_rect(Rect2(0, -1.0, full * grown, 2.0), Color(1, 1, 1, 0.8))
 		draw_set_transform(Vector2.ZERO)
@@ -2116,6 +2147,11 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var piece_w: float = _side * (PIECE_WIDTH[&"metro"] if metro else (PIECE_WIDTH[&"city"] if city else PIECE_WIDTH[&"outpost"]))
 		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
 		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v)
+		var sprite: String = "metropolis" if metro else (("spaceport" if xp else "city") if city else "outpost")
+		if SpriteSet.has(sprite):
+			# Il modello di Blender: la base esatta sull'angolo, l'Action «build» quando nasce.
+			SpriteSet.draw(self, sprite, "build", _time - float(_born_vertex.get(v, -9.0)), p, _side, tone2.lerp(Color.WHITE, 0.1))
+			continue
 		draw_set_transform(Vector2(0, drop))
 		var at2 := Rect2(p - piece * PIECE_PIVOT, piece)
 		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:

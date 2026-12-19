@@ -52,6 +52,9 @@ jobs:
           ~/godot-cache/godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee test.log
           if grep -E '^[[:space:]]*(SCRIPT ERROR:|ERROR:|Parse Error:)' test.log; then exit 1; fi
           grep -Eq '^Results: [1-9][0-9]* passed, 0 failed' test.log
+          ~/godot-cache/godot --headless --path . --script res://tests/asset_check.gd 2>&1 | tee asset.log
+          if grep -E '^[[:space:]]*(SCRIPT ERROR:|Parse Error:)' asset.log; then exit 1; fi
+          grep -Eq '^Risultati: [1-9][0-9]* passati, 0 falliti' asset.log
 
       - name: Esporta la build Web
         run: |

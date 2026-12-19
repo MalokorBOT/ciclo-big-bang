@@ -234,7 +234,18 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   sono i soli punti dove passa il piano della plancia. Agganci degli asset: `vertex_anchor`, `edge_anchor`,
   `PIECE_WIDTH`, `PIECE_PIVOT`, `ROUTE_THICK`, `ROUTE_GAP`. Il 19 dic 2026 sono stati tolti keyart, metal, cardframe,
   logo, die, block, res0..4, token: al loro posto segnaposto disegnati (`_draw_block`, tasselli con l'iniziale) in
-  attesa del nuovo HUD. `SCHEDA_GIOCO.md` è la scheda del gioco per il proprietario. Chat anche nella sala d'attesa (`MainMenu._room_chat`).
+  attesa del nuovo HUD. `SCHEDA_GIOCO.md` è la scheda del gioco per il proprietario.
+  Pipeline degli asset cel-shaded (dal 19 dic 2026): `scripts/blender/setup_scene.py` costruisce in Blender la scena
+  (idempotente, `--background`; lato di esagono = 1.0, collezione `Base_Ref`, materiale `Toon_SpacePunk` con Shader to
+  RGB, contorni Solidify a normali invertite; modelli chiari da tingere con le misure della Sezione 8 e Action in NLA:
+  `build`, `connect`, `idle`, `enter`/`idle_warp`/`exit`); `scripts/blender/render_sprites.py` li renderizza con EEVEE e
+  camera ortografica in fogli `assets/table/sprites/*.png` più `manifest.json` (fotogrammi, larghezza in lati, pivot).
+  `ui/table/sprite_set.gd` (`SpriteSet`) li disegna sugli agganci in base al tempo trascorso: solo grafica; se manca un
+  foglio si torna alle immagini di prima. Il `.blend` non va nel repo (`assets/blender/`, `.gdignore`).
+  `tests/asset_check.gd` controlla manifest, misure, Action, pivot e rotte senza buchi (anche in CI).
+  Comandi: `blender --background --factory-startup --python scripts/blender/setup_scene.py -- --save
+  assets/blender/pieces.blend`, poi `blender --background --factory-startup assets/blender/pieces.blend --python
+  scripts/blender/render_sprites.py -- --out assets/table/sprites [--only city,route]`. Chat anche nella sala d'attesa (`MainMenu._room_chat`).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter
