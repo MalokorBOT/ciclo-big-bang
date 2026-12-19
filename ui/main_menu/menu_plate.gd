@@ -3,7 +3,6 @@ extends Button
 ## Un pulsante del menu fatto come una targa di metallo: figurina a sinistra, titolo, nota sotto, spia o etichetta a destra.
 ## Il titolo è `text`; tutto il resto è disegnato qui (il tema non disegna niente).
 
-const METAL: Texture2D = preload("res://assets/table/metal.webp")
 const INK: Color = Color("efe9d8")
 const DIM: Color = Color("9aa3ad")
 const LAMP: Color = Color("ff9d2e")
@@ -67,7 +66,7 @@ static func plate(on: CanvasItem, rect: Rect2, tint: Color, edge: Color, radius:
 	var span: float = maxf(rect.size.x, rect.size.y)
 	for pt: Vector2 in pts:
 		uvs.append((pt - rect.position) / span)
-	on.draw_colored_polygon(pts, tint, uvs, METAL)
+	on.draw_colored_polygon(pts, tint, uvs)
 	pts.append(pts[0])
 	on.draw_polyline(pts, Color(0.01, 0.015, 0.02, 0.95), 2.5, true)
 	on.draw_line(rect.position + Vector2(radius, 2.5), Vector2(rect.end.x - radius, rect.position.y + 2.5), Color(1, 1, 1, 0.2), 1.0)
@@ -82,7 +81,7 @@ func _draw() -> void:
 	var rect := Rect2(Vector2.ZERO, size)
 	var down: bool = button_pressed or is_pressed()
 	var live: float = 0.45 if disabled else 1.0
-	var tint: Color = Color(0.78, 0.52, 0.2) if primary else Color(0.5, 0.54, 0.58)
+	var tint: Color = Color(0.62, 0.38, 0.1) if primary else Color(0.15, 0.17, 0.2)
 	if is_hovered() and not disabled:
 		tint = tint.lightened(0.12)
 	if down:

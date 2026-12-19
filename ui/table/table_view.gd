@@ -49,8 +49,8 @@ static var match_events: bool = false
 static var match_expansion: int = 0
 const TILES: Array[Texture2D] = [preload("res://assets/table/tile0.webp"), preload("res://assets/table/tile1.webp"), preload("res://assets/table/tile2.webp"),
 	preload("res://assets/table/tile3.webp"), preload("res://assets/table/tile4.webp"), preload("res://assets/table/tile5.webp"), preload("res://assets/table/tile6.webp")]
-const RES_ART: Array[Texture2D] = [preload("res://assets/table/res0.png"), preload("res://assets/table/res1.png"), preload("res://assets/table/res2.png"),
-	preload("res://assets/table/res3.png"), preload("res://assets/table/res4.png")]
+## Le lettere dei segnaposto delle risorse (finché non arrivano le icone nuove).
+const RES_LETTERS: PackedStringArray = ["B", "F", "N", "A", "M"]
 const ART_ROUTE: Texture2D = preload("res://assets/table/route.png")
 const ART_SHIP: Texture2D = preload("res://assets/table/ship.png")
 const ART_CORSAIR: Texture2D = preload("res://assets/table/corsair.png")
@@ -76,11 +76,6 @@ const HELP_KNIGHTS: Array[String] = [
 	"Le Mura alzano di 2 il limite di carte in mano quando esce il 7.",
 ]
 const ART_PORT: Texture2D = preload("res://assets/table/port.png")
-const ART_TOKEN: Texture2D = preload("res://assets/table/token.png")
-const ART_DIE: Texture2D = preload("res://assets/table/die.png")
-const ART_BLOCK: Texture2D = preload("res://assets/table/block.png")
-const ART_CARD: Texture2D = preload("res://assets/table/cardframe.png")
-const METAL: Texture2D = preload("res://assets/table/metal.webp")
 const SOUNDS: Dictionary[StringName, AudioStream] = {
 	&"whoosh": preload("res://assets/audio/tb_whoosh.mp3"),
 	&"click": preload("res://assets/audio/tb_click.mp3"),
@@ -1693,7 +1688,7 @@ func _glass(rect: Rect2, fill: Color, edge: Color, brackets: bool = false, radiu
 		var span: float = maxf(rect.size.x, rect.size.y)
 		for pt: Vector2 in pts:
 			uvs.append((pt - rect.position) / span)
-		draw_colored_polygon(pts, Color(minf(1.0, 0.62 + fill.r * 1.6), minf(1.0, 0.66 + fill.g * 1.6), minf(1.0, 0.74 + fill.b * 1.6), minf(1.0, fill.a + 0.14)), uvs, METAL)
+		draw_colored_polygon(pts, Color(0.1 + fill.r, 0.11 + fill.g, 0.14 + fill.b, minf(1.0, fill.a + 0.14)), uvs)
 	pts.append(pts[0])
 	draw_polyline(pts, Color(0.01, 0.015, 0.03, 0.95), 2.0, true)
 	# Lo smusso: chiaro in alto, scuro in basso.
@@ -1746,8 +1741,8 @@ func _draw_icon(c: Vector2, kind: StringName, color: Color) -> void:
 			art = ART_CITY
 			high = 24.0
 		&"card":
-			art = ART_CARD
-			high = 25.0
+			_box(Rect2(c - Vector2(8, 12), Vector2(16, 24)), Color(color, 0.25), color, 3)
+			return
 		&"ship":
 			art = ART_SHIP
 			high = 20.0
@@ -1755,8 +1750,8 @@ func _draw_icon(c: Vector2, kind: StringName, color: Color) -> void:
 			art = ART_KNIGHT
 			high = 24.0
 		&"wall":
-			art = ART_BLOCK
-			high = 22.0
+			_draw_block(c, 11.0, color)
+			return
 	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
 	draw_texture_rect(art, Rect2(c - art_size * 0.5, art_size), false, color)
 
@@ -1771,12 +1766,17 @@ func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
 		var good_size := Vector2(good.get_width(), good.get_height()) * scale_by
 		draw_texture_rect(good, Rect2(c - good_size * 0.5, good_size), false, Color(1, 1, 1, color.a))
 		return
-	var art: Texture2D = RES_ART[r]
-	var high: float = k * 3.3
-	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
-	if r == 4:
-		art_size *= 0.82
-	draw_texture_rect(art, Rect2(c - art_size * 0.5, art_size), false, Color(1, 1, 1, color.a))
+	# Segnaposto: un tassello del colore della risorsa con la sua iniziale.
+	var half: float = k * 1.35
+	_box(Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0), Color(RES_COLORS[r], 0.9 * color.a), Color(0, 0, 0, 0.6 * color.a), 3)
+	_say(c + Vector2(-half, half * 0.55), RES_LETTERS[r], maxi(7, int(half * 1.3)), Color(0.05, 0.06, 0.08, color.a), true, HORIZONTAL_ALIGNMENT_CENTER, half * 2.0)
+
+
+## Segnaposto del blocco (approdo chiuso, casella vietata, Razziatore): un disco rosso sbarrato.
+func _draw_block(c: Vector2, r: float, color: Color = Color.WHITE) -> void:
+	draw_circle(c, r, Color(0.75, 0.1, 0.12, 0.95 * color.a))
+	draw_arc(c, r, 0.0, TAU, 24, Color(0, 0, 0, 0.7 * color.a), 1.5, true)
+	draw_line(c + Vector2(-r * 0.55, 0), c + Vector2(r * 0.55, 0), Color(1, 1, 1, color.a), maxf(2.0, r * 0.28))
 
 
 func _draw() -> void:
@@ -1961,7 +1961,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var tag := Rect2(at + Vector2(-_side * 0.36, _side * 0.14), Vector2(_side * 0.72, _side * 0.34))
 		_box(tag, Color(0.03, 0.04, 0.06, 0.92 * shown), Color(0, 0, 0, 0), 4)
 		if closed:
-			draw_texture_rect(ART_BLOCK, Rect2(at - Vector2(_side, _side) * 0.24, Vector2(_side, _side) * 0.48), false)
+			_draw_block(at, _side * 0.24)
 			_say(tag.position + Vector2(0, tag.size.y - 3.0), "CHIUSO", 8, RED, true, HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
 		elif kind == TableBoard.ANY:
 			_say(tag.position + Vector2(0, tag.size.y - 3.0), "3:1", 10, Color(LAMP, shown), true, HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
@@ -2022,18 +2022,20 @@ func _draw_board(what: StringName, pulse: float) -> void:
 				if strong and not raided:
 					draw_circle(mid2, disc * (1.25 + 0.12 * pulse), Color(1.0, 0.2, 0.15, 0.3 + 0.15 * pulse))
 				draw_circle(mid2 + Vector2(0, 2), disc, Color(0, 0, 0, 0.45))
-				draw_texture_rect(ART_TOKEN, Rect2(mid2 - Vector2(disc, disc), Vector2(disc, disc) * 2.0), false, Color(1.0, 0.5, 0.45) if strong else (Color(1.0, 0.95, 0.7) if hot else Color.WHITE))
+				# Segnaposto del gettone: disco scuro con l'anello.
+				draw_circle(mid2, disc, Color(0.08, 0.09, 0.12))
+				draw_arc(mid2, disc - 1.0, 0.0, TAU, 32, Color("ff6a5c") if strong else (Color(1.0, 0.95, 0.7) if hot else Color(0.62, 0.66, 0.72)), 2.0, true)
 				_say(mid2 + Vector2(-_side, _side * 0.1), str(n), 16 if strong else 14, Color("ffd9d2") if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
 				var dots: int = TableBoard.pips(n)
 				for d: int in dots:
 					draw_circle(mid2 + Vector2((d - (dots - 1) * 0.5) * 3.6, _side * 0.21), 1.2, Color("ff8a80") if strong else DIM)
 		if h == g.banned_hex and what == &"raider":
-			draw_texture_rect(ART_BLOCK, Rect2(center - Vector2(_side, _side) * 0.3, Vector2(_side, _side) * 0.6), false, Color(1, 1, 1, 0.9))
+			_draw_block(center, _side * 0.3, Color(1, 1, 1, 0.9))
 		if raided and not building:
 			var beat: float = fposmod(_time * 0.7, 1.0)
 			draw_arc(center, _side * (0.5 + 0.4 * beat), 0.0, TAU, 28, Color(1.0, 0.2, 0.25, 0.7 * (1.0 - beat)), 2.5, true)
 			# Il dischetto di blocco accanto al numero e la corvetta sospesa sopra la casella.
-			draw_texture_rect(ART_BLOCK, Rect2(center + Vector2(-_side * 0.62, _side * 0.12), Vector2(_side, _side) * 0.44), false)
+			_draw_block(center + Vector2(-_side * 0.4, _side * 0.34), _side * 0.22)
 			var ship := Vector2(_side * 1.15, _side * 1.15 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
 			var hover: Vector2 = center + Vector2(_side * 0.3, -_side * 0.36 + sin(_time * 2.0) * 2.0)
 			draw_circle(center + Vector2(_side * 0.3, _side * 0.05), _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
@@ -2175,9 +2177,9 @@ func _draw_dice() -> void:
 	for i: int in 2:
 		var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
 		var face := Rect2(tray.position + Vector2(42 + i * 40.0, 6.0) + shake, Vector2(34.0, 34.0))
-		draw_texture_rect(ART_DIE, Rect2(face.position + Vector2(0, 3), face.size), false, Color(0, 0, 0, 0.5))
-		var blank: Color = Color.WHITE if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62)
-		draw_texture_rect(ART_DIE, face, false, blank * Color(1.0, 0.62, 0.58) if cav and i == 1 else blank)
+		_box(Rect2(face.position + Vector2(0, 3), face.size), Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6)
+		var blank: Color = Color("f2efe6") if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62)
+		_box(face, blank * Color(1.0, 0.62, 0.58) if cav and i == 1 else blank, Color(0, 0, 0, 0.4), 6)
 		if g.dice != Vector2i.ZERO:
 			_draw_pips(face, (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y))
 	if cav:
@@ -2986,7 +2988,7 @@ func _draw_cards() -> void:
 	var card_h: float = 262.0
 	var rect: Rect2 = _open_panel(84.0 + rows * (card_h + 8.0), "Le tue carte")
 	var card_w: float = (rect.size.x - 24.0 - 16.0) / 3.0
-	var k: float = card_w / ART_CARD.get_width()
+	var k: float = card_w / 280.0
 	for i: int in kinds.size():
 		var kind: int = kinds[i]
 		var ready: int = g.devs[human][kind]
@@ -2995,12 +2997,10 @@ func _draw_cards() -> void:
 		var tone: Color = RED if kind == TableGame.Dev.GUARD else (GOLD if kind == TableGame.Dev.FINDING else LAMP)
 		@warning_ignore("integer_division")
 		var card := Rect2(rect.position.x + 12.0 + (i % 3) * (card_w + 8.0), rect.position.y + 56.0 + (i / 3) * (card_h + 8.0), card_w, card_h - 34.0)
-		# La cornice in tre fette: lo schermo in alto, la targa del testo che si allunga, il bordo in basso.
+		# Segnaposto della carta: riquadro con lo schermo in alto e il testo sotto.
 		var top_h: float = 250.0 * k
-		var foot_h: float = 42.0 * k
-		draw_texture_rect_region(ART_CARD, Rect2(card.position, Vector2(card_w, top_h)), Rect2(0, 0, 280, 250))
-		draw_texture_rect_region(ART_CARD, Rect2(card.position + Vector2(0, top_h), Vector2(card_w, card.size.y - top_h - foot_h)), Rect2(0, 250, 280, 68))
-		draw_texture_rect_region(ART_CARD, Rect2(Vector2(card.position.x, card.end.y - foot_h), Vector2(card_w, foot_h)), Rect2(0, 318, 280, 42))
+		_box(card, Color(0.09, 0.1, 0.13), Color(tone, 0.7), 6)
+		_box(Rect2(card.position + Vector2(6, 6), Vector2(card_w - 12.0, top_h - 10.0)), Color(0.02, 0.03, 0.05), Color(0, 0, 0, 0), 4)
 		_draw_dev_art(card.position + Vector2(card_w * 0.5, top_h * 0.5 - 2.0), kind, LAMP)
 		_say(card.position + Vector2(0, 22), "×%d" % total, 11, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, card_w - 16.0)
 		draw_circle(Vector2(card.end.x - 11.0, card.end.y - 9.0), 3.0, tone)

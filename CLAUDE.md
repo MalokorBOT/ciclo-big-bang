@@ -231,7 +231,10 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   `tests/net_test.gd -- server=... tocchi` gioca in rete dai tocchi (Razziatore, vittima, scambi, chat).
 - Plancia: i voxel sono stati provati e tolti il 19 dic 2026 (il proprietario prepara asset cel-shaded per le
   tessere). Le caselle si disegnano in 2D con `_tile_art` (oggi `tile0..5.webp`); `_point`/`_unpoint`/`_hex_ring`
-  sono i soli punti dove passa il piano della plancia. Chat anche nella sala d'attesa (`MainMenu._room_chat`).
+  sono i soli punti dove passa il piano della plancia. Agganci degli asset: `vertex_anchor`, `edge_anchor`,
+  `PIECE_WIDTH`, `PIECE_PIVOT`, `ROUTE_THICK`, `ROUTE_GAP`. Il 19 dic 2026 sono stati tolti keyart, metal, cardframe,
+  logo, die, block, res0..4, token: al loro posto segnaposto disegnati (`_draw_block`, tasselli con l'iniziale) in
+  attesa del nuovo HUD. `SCHEDA_GIOCO.md` è la scheda del gioco per il proprietario. Chat anche nella sala d'attesa (`MainMenu._room_chat`).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

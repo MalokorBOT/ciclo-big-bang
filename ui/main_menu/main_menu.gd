@@ -90,7 +90,6 @@ var online_running: bool = false
 ## 0 = la meta classica della variante scelta.
 const GOALS: Array[int] = [0, 8, 10, 12, 13, 15, 17, 20]
 const CLASSIC: Array[int] = [10, 10, 13, 17]
-const METAL: Texture2D = preload("res://assets/table/metal.webp")
 
 
 func _ready() -> void:
@@ -112,14 +111,12 @@ func _ready() -> void:
 	col.add_theme_constant_override("separation", 8)
 	pad.add_child(col)
 
-	var title := TextureRect.new()
-	title.texture = preload("res://assets/table/logo.png")
-	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# Segnaposto del logo: il nome scritto.
+	var title := _text(col, "BIG Katan BENG!", 34, UiTheme.GOLD)
+	title.theme_type_variation = UiTheme.TITLE
 	title.custom_minimum_size = Vector2(300, 118)
-	title.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(title)
 	_text(col, "SIMULATORE COSMICO DA TAVOLO", 11, UiTheme.DIM)
 
 	_screen = MenuScreen.new()
@@ -184,7 +181,7 @@ func _ready() -> void:
 
 ## La parete di metallo dietro tutto: lastra, prese d'aria, strisce di pericolo, rivetti.
 func _draw() -> void:
-	draw_texture_rect(METAL, Rect2(Vector2.ZERO, size), true, Color(0.5, 0.55, 0.58))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.1, 0.11, 0.13))
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.04, 0.05, 0.22))
 	for side: float in [0.0, 1.0]:
 		var x: float = side * (size.x - 9.0)
