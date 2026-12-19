@@ -3,13 +3,13 @@ extends RefCounted
 ## L'aspetto unico dell'interfaccia: colori, pannelli, pulsanti e barre in un solo Theme.
 ## Si costruisce in codice (niente file da tenere allineati) e si assegna alla finestra: ogni pannello lo eredita.
 
-const INK: Color = Color("e9edf7")
-const DIM: Color = Color("93a0bd")
-const GOLD: Color = Color("e8c46a")
-const PANEL: Color = Color(0.04, 0.055, 0.11, 0.9)
-const LINE: Color = Color(0.55, 0.68, 1.0, 0.2)
-const BUTTON: Color = Color(0.13, 0.17, 0.29, 0.96)
-const ACTION: Color = Color(0.08, 0.25, 0.27, 0.96)
+const INK: Color = Color("efe9d8")
+const DIM: Color = Color("9aa3ad")
+const GOLD: Color = Color("ffc23a")
+const PANEL: Color = Color(0.06, 0.07, 0.09, 0.94)
+const LINE: Color = Color(1.0, 0.62, 0.18, 0.28)
+const BUTTON: Color = Color(0.14, 0.16, 0.19, 0.97)
+const ACTION: Color = Color(0.32, 0.2, 0.04, 0.97)
 const DANGER: Color = Color(0.42, 0.16, 0.07, 0.9)
 
 ## Varianti di tipo: si scelgono con `theme_type_variation`.
@@ -49,7 +49,7 @@ static func make() -> Theme:
 
 	_button_styles(theme, &"Button", BUTTON, LINE)
 	theme.set_type_variation(ACTION_BUTTON, &"Button")
-	_button_styles(theme, ACTION_BUTTON, ACTION, Color(0.35, 0.9, 0.85, 0.35))
+	_button_styles(theme, ACTION_BUTTON, ACTION, Color(1.0, 0.62, 0.18, 0.55))
 	theme.set_type_variation(SELECTED_BUTTON, &"Button")
 	_button_styles(theme, SELECTED_BUTTON, GOLD, GOLD)
 	for state: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_hover_pressed_color"]:

@@ -8,6 +8,7 @@ signal started(game_seed: int, names: PackedStringArray, seat: int, bots: Array,
 signal command_received(cmd: Dictionary)
 signal seat_left(seat: int)
 signal failed(text: String)
+signal chat_received(who: String, tone: int, text: String)
 
 ## L'indirizzo del server delle stanze. Si cambia con l'argomento "server=ws://..." o in user://opzioni.cfg (rete/server).
 const DEFAULT_URL: String = "wss://big-katan-bang-stanze.onrender.com"
@@ -64,6 +65,10 @@ func start_game() -> void:
 
 func send_cmd(cmd: Dictionary) -> void:
 	_send({"t": "cmd", "cmd": cmd})
+
+
+func send_chat(text: String) -> void:
+	_send({"t": "chat", "text": text})
 
 
 func leave() -> void:
@@ -134,6 +139,8 @@ func _receive(message: Dictionary) -> void:
 			var cmd: Variant = message.get("cmd")
 			if cmd is Dictionary:
 				command_received.emit(cmd)
+		"chat":
+			chat_received.emit(str(message.get("name", "")), int(message.get("color", 0)), str(message.get("text", "")))
 		"left":
 			host = bool(message.get("host", false))
 			seat_left.emit(int(message.get("seat", -1)))

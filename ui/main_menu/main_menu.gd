@@ -11,9 +11,9 @@ signal reset_requested
 const OPTIONS_PATH: String = "user://opzioni.cfg"
 const HOW_TO: Array[String] = [
 	"Si gioca sulla superficie di un pianeta, divisa in caselle. Ogni casella ha un numero e dà una risorsa.",
-	"Ognuno tira i dadi: chi fa di più sceglie il sistema solare, che decide quali risorse abbondano. Poi fondi due avamposti, ognuno con un sentiero.",
+	"Ognuno tira i dadi: chi fa di più sceglie il sistema solare, che decide quali risorse abbondano. Poi fondi due avamposti, ognuno con una rotta.",
 	"A ogni turno tiri i dadi: le caselle con quel numero danno risorse a chi ha fondato sui loro angoli.",
-	"Con le risorse stendi sentieri, fondi avamposti, li fai diventare città e compri carte. Puoi scambiare con i rivali e con la riserva.",
+	"Con le risorse stendi rotte, fondi avamposti, li fai diventare città e compri carte. Puoi scambiare con i rivali e con la riserva.",
 	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo a 10 punti.",
 ]
 
@@ -21,16 +21,16 @@ const HOW_TO: Array[String] = [
 const INVITE_JS: String = """(function(u,t){
 var old=document.getElementById('bkb-invito'); if(old){old.remove();}
 var d=document.createElement('div'); d.id='bkb-invito';
-d.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#0b1220f2;border:1px solid #5ad6ff;border-radius:14px;padding:12px;font-family:system-ui,sans-serif;color:#e9edf7;box-shadow:0 0 24px #000';
+d.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#14171cf2;border:1px solid #ff9d2e;border-radius:14px;padding:12px;font-family:system-ui,sans-serif;color:#efe9d8;box-shadow:0 0 24px #000';
 var i=document.createElement('input'); i.value=u; i.readOnly=true;
-i.style.cssText='width:100%%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #33415c;background:#060a14;color:#ffd98a;font-size:14px;margin-bottom:10px';
+i.style.cssText='width:100%%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #33415c;background:#060a14;color:#ffc23a;font-size:14px;margin-bottom:10px';
 var row=document.createElement('div'); row.style.cssText='display:flex;gap:8px';
 function b(label,gold,fn){var e=document.createElement('button'); e.textContent=label; e.onclick=fn;
-e.style.cssText='flex:1;padding:12px 4px;border-radius:10px;font-size:15px;font-weight:700;border:1px solid '+(gold?'#ffd98a':'#5ad6ff')+';background:'+(gold?'#3a2a08':'#0f2231')+';color:'+(gold?'#ffd98a':'#e9edf7'); row.appendChild(e); return e;}
+e.style.cssText='flex:1;padding:12px 4px;border-radius:10px;font-size:15px;font-weight:700;border:1px solid '+(gold?'#ffc23a':'#ff9d2e')+';background:'+(gold?'#3a2a08':'#1b1e24')+';color:'+(gold?'#ffc23a':'#efe9d8'); row.appendChild(e); return e;}
 function copy(e){var done=function(){e.textContent='Copiato!';};
 if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(done,function(){i.focus();i.select();i.setSelectionRange(0,9999);document.execCommand('copy');done();});}
 else{i.focus();i.select();i.setSelectionRange(0,9999);document.execCommand('copy');done();}}
-if(navigator.share){b('Condividi',true,function(){navigator.share({title:'BIG KATAN BANG',text:t,url:u}).catch(function(){});});}
+if(navigator.share){b('Condividi',true,function(){navigator.share({title:'BIG Katan BENG!',text:t,url:u}).catch(function(){});});}
 var c=b('Copia',!navigator.share,function(){copy(c);});
 b('Chiudi',false,function(){d.remove();});
 d.appendChild(i); d.appendChild(row); document.body.appendChild(d);
@@ -58,6 +58,8 @@ var _resume: Button
 var _reset: Button
 var _reset_armed: bool = false
 var _volume: float = 1.0
+var _music: AudioStreamPlayer
+var _preview: Array[TextureRect] = []
 
 
 func _ready() -> void:
@@ -85,7 +87,7 @@ func _ready() -> void:
 	title.texture = preload("res://assets/table/logo.png")
 	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	title.custom_minimum_size = Vector2(300, 224)
+	title.custom_minimum_size = Vector2(300, 132)
 	title.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(title)
@@ -107,8 +109,22 @@ func _ready() -> void:
 	background.universe_born.connect(func(count: int) -> void:
 		_hint.text = "Universi creati: %d. Ultimo: %s." % [count, background.shape_name])
 	visibility_changed.connect(show_home)
+	_music = AudioStreamPlayer.new()
+	_music.stream = preload("res://assets/audio/tb_menu.mp3")
+	_music.volume_db = -14.0
+	add_child(_music)
+	visibility_changed.connect(_sync_music)
+	_sync_music.call_deferred()
 	_load_options()
 	show_home()
+
+
+func _sync_music() -> void:
+	var want: bool = is_visible_in_tree()
+	if want and not _music.playing:
+		_music.play()
+	elif not want and _music.playing:
+		_music.stop()
 
 
 func show_home() -> void:
@@ -197,6 +213,20 @@ func _build_room(holder: Control) -> void:
 		swatch.pressed.connect(func() -> void: net.set_color(k))
 		row.add_child(swatch)
 		_swatches.append(swatch)
+	# Le tue pedine nel colore scelto.
+	var pieces := HBoxContainer.new()
+	pieces.alignment = BoxContainer.ALIGNMENT_CENTER
+	pieces.add_theme_constant_override("separation", 14)
+	page.add_child(pieces)
+	for art: Texture2D in [TableView.ART_OUTPOST, TableView.ART_CITY]:
+		var piece := TextureRect.new()
+		piece.texture = art
+		piece.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		piece.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		piece.custom_minimum_size = Vector2(72, 60)
+		piece.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		pieces.add_child(piece)
+		_preview.append(piece)
 	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true)
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
 	_text(page, "I posti vuoti li giocano i bot.", 13, UiTheme.DIM)
@@ -222,7 +252,7 @@ func _invite() -> void:
 	var link: String = invite_link(net.code)
 	if OS.has_feature("web"):
 		# Su iPhone copia e condivisione partono solo da un tocco su un pulsante vero della pagina: lo si mostra sopra il gioco.
-		var text: String = "Vieni a giocare a BIG KATAN BANG! Stanza %s" % net.code
+		var text: String = "Vieni a giocare a BIG Katan BENG!! Stanza %s" % net.code
 		JavaScriptBridge.eval(INVITE_JS % [JSON.stringify(link), JSON.stringify(text)])
 		_invite_note.text = "Tocca Condividi o Copia nel riquadro in basso."
 	else:
@@ -263,7 +293,11 @@ func _on_room_changed() -> void:
 	var lines := PackedStringArray()
 	for k: int in net.players.size():
 		var tone: int = int(net.colors[k]) if k < net.colors.size() else 0
-		lines.append("%s · %s%s" % [net.players[k], TableView.PALETTE_NAMES[tone], "  (tu)" if k == net.you else ""])
+		lines.append("● %s · %s%s%s" % [net.players[k], TableView.PALETTE_NAMES[tone], "  (tu)" if k == net.you else "", "  · guida la stanza" if k == 0 else "  · pronto"])
+		if k == net.you:
+			var mine_tone: Color = TableView.PALETTE[clampi(tone, 0, TableView.PALETTE.size() - 1)]
+			for piece: TextureRect in _preview:
+				piece.modulate = Color.from_hsv(mine_tone.h, minf(1.0, mine_tone.s * 1.5 + 0.1), mine_tone.v)
 	_room_list.text = "\n".join(lines)
 	_room_start.visible = net.host
 	# Le tessere dei colori: la tua ha il bordo bianco, quelle prese dagli altri sono spente e bloccate.

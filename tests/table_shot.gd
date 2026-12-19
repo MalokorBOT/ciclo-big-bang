@@ -36,8 +36,19 @@ func _process(_delta: float) -> void:
 	_frames += 1
 	if _frames == 40:
 		_shot("00_big_bang")
+	if _frames < 46:
+		return
+	_table.set("_bang_time", -10.0)
+	# Il montaggio della mappa: si aspetta che sia a metà, si cattura, poi si salta.
+	var built: float = float(_table.get("_time")) - float(_table.get("_build_time"))
+	if built < 1.5:
+		return
+	if built < 2.6:
+		if _once("0b_montaggio"): return
+		_table.set("_build_time", -10.0)
 	var g: TableGame = _table.game
 	var what: StringName = _table.need()
+	if what == &"start_roll" and _once("0a_chi_comincia"): return
 	if what == &"over":
 		_end += 1
 		if _end == 15:

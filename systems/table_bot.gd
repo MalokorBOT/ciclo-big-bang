@@ -147,7 +147,7 @@ static func _raid(g: TableGame, p: int) -> Dictionary:
 	var best: int = -1
 	var best_score: float = -1.0
 	for h: int in g.board.hexes.size():
-		if h == g.raider_hex:
+		if not g.raider_allowed(h):
 			continue
 		var score: float = 0.01
 		for v: int in g.board.hex_vertices[h]:
@@ -177,7 +177,7 @@ static func _targets(g: TableGame, p: int) -> Array:
 	if has_spot:
 		out.append(["build_outpost", TableGame.COST_OUTPOST])
 	if not has_spot and g.trails_left[p] > 0 and not g.trail_edges(p).is_empty():
-		out.append(["build_trail", TableGame.COST_TRAIL])
+		out.append(["build_trail", g.trail_cost(p)])
 	if not g.deck.is_empty() and (not has_city or g.hand_total(p) >= 6):
 		out.append(["buy_dev", TableGame.COST_DEV])
 	return out
@@ -213,8 +213,8 @@ static func _main(g: TableGame, p: int) -> Dictionary:
 		var swap: Dictionary = _bank_toward(g, p, first_cost)
 		if not swap.is_empty():
 			return swap
-	# Troppe risorse in mano sono un rischio con il 7: meglio un sentiero.
-	if g.hand_total(p) > TableGame.HAND_LIMIT and g.can_pay(p, TableGame.COST_TRAIL) and g.trails_left[p] > 0:
+	# Troppe risorse in mano sono un rischio con il 7: meglio una rotta.
+	if g.hand_total(p) > TableGame.HAND_LIMIT and g.can_pay(p, g.trail_cost(p)) and g.trails_left[p] > 0:
 		var edge: int = _best_edge(g, p, g.trail_edges(p))
 		if edge >= 0:
 			return {"p": p, "verb": "build_trail", "at": edge}

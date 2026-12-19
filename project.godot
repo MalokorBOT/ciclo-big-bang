@@ -3,10 +3,15 @@ config_version=5
 
 [application]
 
-config/name="BIG KATAN BANG"
-config/version="0.41.0"
+config/name="BIG Katan BENG!"
+config/version="0.42.0"
 run/main_scene="res://world/solar_system.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/image="res://assets/table/splash.png"
+boot_splash/fullsize=false
+boot_splash/minimum_display_time=1600
+config/icon="res://icon.png"
 
 [autoload]
 

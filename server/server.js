@@ -134,6 +134,13 @@ function onMessage(member, message) {
       room.members.forEach((m) => send(m.ws, { t: 'cmd', cmd: message.cmd }));
       break;
     }
+    case 'chat': {
+      // La chat della stanza: passa a tutti, non entra nel registro della partita.
+      const text = String(message.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120);
+      if (!room || !text) return;
+      room.members.forEach((m) => send(m.ws, { t: 'chat', name: member.name, color: member.color, text }));
+      break;
+    }
     case 'leave':
       leave(member);
       break;

@@ -160,7 +160,7 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   titolo dice la scala (ORIGIN prima della scelta del sistema, poi SYS). Pannelli e carte: `_open_panel`, `_draw_cards`.
   Colori: sei in `TableView.PALETTE`, scelti in sala d'attesa (il server blocca i doppioni).
   Documento di riferimento del proprietario: "Catan Spaziale Mobile" (biomi, eventi sul 7, pedine, HUD in vetro,
-  scale cosmiche per le espansioni). Il nome a schermo è "BIG KATAN BANG" (gioco tra amici, non in vendita).
+  scale cosmiche per le espansioni). Gioco tra amici, non in vendita.
   Arte (dal 19 dic 2026 il proprietario vuole arte vera, non forme disegnate a tratti): `assets/table/` contiene logo,
   sfondo del menu (`keyart.webp`), pedine chiare da tingere (`outpost.png`, `city.png`), nave del Razziatore e sei
   pianeti (`planet0..5.png`, uno per terreno), generati con Ludo. Caselle: stile «Pianeti» predefinito
@@ -168,6 +168,16 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   (`grafica/caselle2`). Invito nel browser: riquadro HTML con pulsanti veri (`MainMenu.INVITE_JS`).
   Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,
   espansioni una alla volta secondo il tipo di pianeta.
+  Stile definitivo (dal 19 dic 2026, documento «Catan Spaziale Mobile» da 13 pagine): Retro-Futuristic / NASA-punk, HUD
+  «concept 05» con i dadi in basso; nome a schermo «BIG Katan BENG!»; il Sentiero si chiama Rotta. `assets/table/`:
+  `tile0..5.webp` (settori illustrati, ritagliati a esagono in `_draw_board`), `res0..4.png` (contenitori delle risorse,
+  `draw_res`), `token.png`, `die.png`, `block.png`, `port.png`, `route.png`, `cardframe.png` (tre fette), `metal.webp`
+  (lastre di `_glass`), `splash.png` (avvio «Rokolam's Lab») e `icon.png`. Accento unico ambra (`LAMP`, `AMBER`).
+  Montaggio della mappa dopo la scelta del sistema (`BUILD_SECS`, un tocco lo salta, i bot aspettano). Suoni
+  `assets/audio/tb_*.mp3` (Ludo), musica `tb_music` in partita e `tb_menu` nel menu. Eventi cosmici sul 7 (facoltativi,
+  verbo `events` prima del primo tiro; `TableGame.EVENT_NAMES`, `last_event`, `closed_harbor`, `banned_hex`,
+  `trail_cost`, `raider_allowed`). Fine partita: `points_detail`, `roll_counts`, «Stesso seme». Chat della stanza
+  (solo online): messaggi `chat` del server, fuori dal registro; `TableNet.send_chat`, `TableView.receive_chat`.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

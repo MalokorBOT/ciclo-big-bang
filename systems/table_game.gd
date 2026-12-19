@@ -8,15 +8,23 @@ extends RefCounted
 enum Phase { ORDER, SYSTEM, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
 enum Dev { GUARD, FINDING, TRAILS, PLENTY, MONOPOLY }
 
-const DEV_NAMES: Array[String] = ["Guardiano", "Scoperta", "Due sentieri", "Abbondanza", "Monopolio"]
+const DEV_NAMES: Array[String] = ["Guardiano", "Scoperta", "Due rotte", "Abbondanza", "Monopolio"]
 const DEV_TEXT: Array[String] = [
 	"Sposti il Razziatore e rubi una risorsa. Tre Guardiani: guardia più grande, 2 punti.",
 	"Vale 1 punto. Resta nascosta fino alla fine.",
-	"Costruisci subito due sentieri senza pagare.",
+	"Costruisci subito due rotte senza pagare.",
 	"Prendi due risorse a scelta dalla riserva.",
 	"Scegli una risorsa: tutti i rivali ti danno quelle che hanno.",
 ]
 const DEV_MIX: Array[int] = [14, 5, 2, 2, 2]
+## Gli eventi cosmici sul 7 (regola a scelta): uno per bioma, nell'ordine di TableSystem.Biome.
+const EVENT_NAMES: Array[String] = ["Tempesta di spore", "Brillamento coronale", "Eco dei Razziatori", "Stasi gravitazionale"]
+const EVENT_TEXT: Array[String] = [
+	"Ogni avamposto accanto a Selva o Bassopiano libera dal Razziatore dà 1 risorsa di quella casella (al massimo 2 a testa).",
+	"Chi ha più di 4 tra Metalli e Argilla ne perde 1 e riceve 1 della risorsa che ha di meno tra le altre tre.",
+	"Chi è stato derubato paga la prossima rotta una risorsa in meno; l'approdo 2 a 1 più vicino al Razziatore chiude fino al prossimo 7.",
+	"Al prossimo 7 il Razziatore non può tornare sulla casella lasciata; un approdo del rivale più avanti chiude fino al prossimo 7.",
+]
 const COST_TRAIL: Array[int] = [1, 0, 0, 1, 0]
 const COST_OUTPOST: Array[int] = [1, 1, 1, 1, 0]
 const COST_CITY: Array[int] = [0, 0, 2, 0, 3]
@@ -80,8 +88,24 @@ var offers_this_turn: int = 0
 var record: Array[Dictionary] = []
 var events: Array[String] = []
 
+## Regola a scelta «eventi cosmici sul 7»: si accende con il verbo "events" prima del primo tiro iniziale.
+var events_on: bool = false
+## L'approdo chiuso da un evento (indice in board.harbor_edge, -1 = nessuno): riapre al prossimo 7 tirato.
+var closed_harbor: int = -1
+## La casella dove il Razziatore non può tornare al prossimo 7 tirato (-1 = nessuna).
+var banned_hex: int = -1
+## 1 = il giocatore ha un contratto di recupero: la sua prossima rotta pagata costa una risorsa in meno.
+var contract := PackedInt32Array()
+## L'ultimo evento cosmico: turn, biome, name, text (vuoto = nessuno finora).
+var last_event: Dictionary = {}
+## Quante volte è uscito ogni totale nei tiri di produzione (indice = somma dei dadi, da 2 a 12).
+var roll_counts := PackedInt32Array()
+## Vero mentre si risolve un 7 tirato (non un Guardiano): solo allora vale la casella vietata e scatta l'evento.
+var raider_from_seven: bool = false
+
 var _rng := RandomNumberGenerator.new()
 var _raider_back: Phase = Phase.MAIN
+var _opening_rolled: bool = false
 
 
 func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"])) -> void:
@@ -94,6 +118,8 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	raider_hex = board.waste
 	bank.resize(TableBoard.RES_COUNT)
 	bank.fill(BANK_EACH)
+	roll_counts.resize(13)
+	contract.resize(players)
 	vertex_owner.resize(board.vertex_pos.size())
 	vertex_owner.fill(-1)
 	vertex_level.resize(board.vertex_pos.size())
@@ -156,7 +182,7 @@ func actor() -> int:
 
 func digest() -> String:
 	return str([phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
-		raider_hex, route_holder, guard_holder, dice]).md5_text()
+		raider_hex, route_holder, guard_holder, dice, events_on, closed_harbor, banned_hex, contract, roll_counts]).md5_text()
 
 
 # ---------------- Domande ----------------
@@ -200,11 +226,71 @@ func public_points(p: int) -> int:
 	return total
 
 
+## Da dove vengono i punti del giocatore: outposts e cities sono punti (1 per avamposto, 2 per città; i pezzi sono in
+## outpost_count e city_count), cards le Scoperte, longest e guard 2 oppure 0. total è sempre points(p).
+func points_detail(p: int) -> Dictionary:
+	var outpost_count: int = 0
+	var city_count: int = 0
+	for v: int in vertex_owner.size():
+		if vertex_owner[v] == p:
+			outpost_count += 1 if vertex_level[v] == 1 else 0
+			city_count += 1 if vertex_level[v] == 2 else 0
+	var total: int = points(p)
+	return {
+		"outposts": outpost_count, "cities": city_count * 2,
+		"cards": total - public_points(p),
+		"longest": 2 if route_holder == p else 0, "guard": 2 if guard_holder == p else 0,
+		"total": total, "outpost_count": outpost_count, "city_count": city_count,
+	}
+
+
+## Vero se il giocatore ha costruito su uno dei due angoli dell'approdo.
+func harbor_owned(index: int, p: int) -> bool:
+	var e: int = board.harbor_edge[index]
+	return vertex_owner[board.edge_a[e]] == p or vertex_owner[board.edge_b[e]] == p
+
+
+## Quanto costa adesso una rotta al giocatore: con un contratto di recupero una delle due risorse è condonata
+## (quella che ha di meno; a pari merito la prima del costo).
+func trail_cost(p: int) -> Array[int]:
+	var cost: Array[int] = COST_TRAIL.duplicate()
+	if contract[p] <= 0:
+		return cost
+	var waive: int = -1
+	for r: int in TableBoard.RES_COUNT:
+		if cost[r] > 0 and (waive == -1 or hand[p][r] < hand[p][waive]):
+			waive = r
+	if waive >= 0:
+		cost[waive] -= 1
+	return cost
+
+
+## Vero se il Razziatore può andare su quella casella adesso.
+func raider_allowed(hex: int) -> bool:
+	if hex < 0 or hex >= board.hexes.size() or hex == raider_hex:
+		return false
+	return not (raider_from_seven and hex == banned_hex)
+
+
+func raider_hexes() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for h: int in board.hexes.size():
+		if raider_allowed(h):
+			out.append(h)
+	return out
+
+
 ## Quante carte uguali servono per averne una dalla riserva: 4, 3 con un approdo generico, 2 con quello giusto.
+## Un approdo chiuso da un evento non conta.
 func ratio(p: int, res: int) -> int:
 	var best: int = 4
+	var shut_a: int = -1
+	var shut_b: int = -1
+	if closed_harbor >= 0 and closed_harbor < board.harbor_edge.size():
+		shut_a = board.edge_a[board.harbor_edge[closed_harbor]]
+		shut_b = board.edge_b[board.harbor_edge[closed_harbor]]
 	for v: int in vertex_owner.size():
-		if vertex_owner[v] != p:
+		if vertex_owner[v] != p or v == shut_a or v == shut_b:
 			continue
 		var kind: int = board.vertex_harbor[v]
 		if kind == res:
@@ -303,6 +389,8 @@ func _apply(cmd: Dictionary) -> String:
 		return _discard(p, cmd.get("cards", []))
 	if verb == "answer":
 		return _answer(p, bool(cmd.get("yes", false)))
+	if verb == "events":
+		return _set_events(bool(cmd.get("on", false)))
 	if not offer.is_empty():
 		return "C'è una proposta di scambio in attesa di risposta."
 	if p != current:
@@ -339,9 +427,19 @@ func _apply(cmd: Dictionary) -> String:
 	return "Comando sconosciuto."
 
 
+## La regola degli eventi cosmici si decide prima che qualcuno tiri: la può dare qualunque posto.
+func _set_events(on: bool) -> String:
+	if phase != Phase.ORDER or _opening_rolled:
+		return "Gli eventi cosmici si decidono prima del primo tiro."
+	events_on = on
+	_say("Eventi cosmici sul 7: %s." % ("accesi" if on else "spenti"))
+	return ""
+
+
 func _start_roll(p: int) -> String:
 	if phase != Phase.ORDER:
 		return "L'ordine è già deciso."
+	_opening_rolled = true
 	dice = Vector2i(_rng.randi_range(1, 6), _rng.randi_range(1, 6))
 	start_roll[p] = dice.x + dice.y
 	_say("%s tira %d." % [names[p], start_roll[p]])
@@ -406,9 +504,9 @@ func _setup_spot(p: int, v: int) -> String:
 
 func _setup_trail(p: int, e: int) -> String:
 	if phase != Phase.TRAIL:
-		return "Non è il momento del sentiero."
+		return "Non è il momento della rotta."
 	if not setup_edges().has(e):
-		return "Il sentiero deve partire dall'avamposto appena fondato."
+		return "La rotta deve partire dall'avamposto appena fondato."
 	edge_owner[e] = p
 	trails_left[p] -= 1
 	# La seconda fondazione porta subito una risorsa per ogni casella vicina.
@@ -439,7 +537,9 @@ func _roll(p: int) -> String:
 	roll_serial += 1
 	last_gains.clear()
 	var total: int = dice.x + dice.y
+	roll_counts[total] += 1
 	if total == 7:
+		raider_from_seven = true
 		var someone: bool = false
 		for q: int in players:
 			discard_need[q] = hand_total(q) / 2 if hand_total(q) > HAND_LIMIT else 0
@@ -520,9 +620,12 @@ func _raid(p: int, hex: int, victim: int) -> String:
 		return "Il Razziatore non si muove adesso."
 	if hex < 0 or hex >= board.hexes.size() or hex == raider_hex:
 		return "Il Razziatore deve cambiare casella."
+	if not raider_allowed(hex):
+		return "Stasi gravitazionale: il Razziatore non può tornare su quella casella."
 	var victims: PackedInt32Array = raider_victims(hex, p)
 	if not victims.is_empty() and not victims.has(victim):
 		return "Scegli chi derubare."
+	var left: int = raider_hex
 	raider_hex = hex
 	if victims.is_empty():
 		_say("%s sposta il Razziatore." % names[p])
@@ -536,26 +639,149 @@ func _raid(p: int, hex: int, victim: int) -> String:
 			pick -= hand[victim][r]
 		_say("%s sposta il Razziatore e ruba a %s." % [names[p], names[victim]])
 	phase = _raider_back
+	# Il 7 tirato è risolto: riapre l'approdo chiuso, cade il divieto, e se la regola è accesa scatta l'evento.
+	if raider_from_seven:
+		raider_from_seven = false
+		closed_harbor = -1
+		banned_hex = -1
+		if events_on and system >= 0:
+			_cosmic_event(p, left, -1 if victims.is_empty() else victim)
 	return ""
+
+
+func _cosmic_event(p: int, left: int, robbed: int) -> void:
+	var biome: int = int(offers[system]["biome"])
+	var text: String = ""
+	match biome:
+		TableSystem.Biome.NEBULA:
+			text = _event_spores(p)
+		TableSystem.Biome.FORGE:
+			text = _event_flare()
+		TableSystem.Biome.WRECKS:
+			text = _event_echo(robbed)
+		TableSystem.Biome.VOID:
+			text = _event_stasis(p, left)
+	last_event = {"turn": turn, "biome": biome, "name": EVENT_NAMES[biome], "text": "%s: %s" % [EVENT_NAMES[biome], text]}
+	_say(str(last_event["text"]))
+
+
+## Tempesta di spore: +1 per ogni avamposto (non città) accanto a Selva o Bassopiano liberi dal Razziatore, al
+## massimo 2 a testa; la risorsa è quella della casella (la più bassa di indice). Si serve per primo chi ha tirato.
+func _event_spores(p: int) -> String:
+	var got: PackedInt32Array = _zeros(players)
+	for i: int in players:
+		var q: int = (p + i) % players
+		for v: int in vertex_owner.size():
+			if got[q] >= 2:
+				break
+			if vertex_owner[v] != q or vertex_level[v] != 1:
+				continue
+			for h: int in board.vertex_hexes[v]:
+				var t: int = board.terrain[h]
+				if h == raider_hex or (t != TableBoard.Terrain.WILD and t != TableBoard.Terrain.FERTILE):
+					continue
+				if bank[t] > 0:
+					bank[t] -= 1
+					hand[q][t] += 1
+					got[q] += 1
+				break
+	var parts := PackedStringArray()
+	for q: int in players:
+		if got[q] > 0:
+			parts.append("%s +%d" % [names[q], got[q]])
+	return ", ".join(parts) if not parts.is_empty() else "nessuno raccoglie"
+
+
+## Brillamento coronale: chi ha più di 4 tra Metalli e Argilla ne converte una.
+func _event_flare() -> String:
+	var parts := PackedStringArray()
+	for q: int in players:
+		var metal: int = hand[q][TableBoard.Terrain.PEAK]
+		var clay: int = hand[q][TableBoard.Terrain.CLAY]
+		if metal + clay <= 4:
+			continue
+		var lose: int = TableBoard.Terrain.PEAK if metal >= clay else TableBoard.Terrain.CLAY
+		var gain: int = -1
+		for r: int in [TableBoard.Terrain.WILD, TableBoard.Terrain.PLAIN, TableBoard.Terrain.FERTILE]:
+			if bank[r] > 0 and (gain == -1 or hand[q][r] < hand[q][gain]):
+				gain = r
+		if gain == -1:
+			continue
+		hand[q][lose] -= 1
+		bank[lose] += 1
+		hand[q][gain] += 1
+		bank[gain] -= 1
+		parts.append("%s cambia 1 %s in 1 %s" % [names[q], TableBoard.RES_NAMES[lose], TableBoard.RES_NAMES[gain]])
+	return ", ".join(parts) if not parts.is_empty() else "nessuno ne risente"
+
+
+## Eco dei Razziatori: contratto di recupero al derubato, e chiude l'approdo 2 a 1 più vicino al Razziatore.
+func _event_echo(robbed: int) -> String:
+	var parts := PackedStringArray()
+	if robbed >= 0:
+		contract[robbed] = 1
+		parts.append("%s ha un contratto di recupero (prossima rotta a una risorsa in meno)" % names[robbed])
+	var near: int = -1
+	var near_d: float = 0.0
+	var here: Vector2 = board.hex_center(raider_hex)
+	for i: int in board.harbor_edge.size():
+		if board.harbor_kind[i] == TableBoard.ANY:
+			continue
+		var d: float = here.distance_to(board.edge_mid(board.harbor_edge[i]))
+		if near == -1 or d < near_d - 0.001:
+			near = i
+			near_d = d
+	if near >= 0:
+		closed_harbor = near
+		parts.append("chiude l'approdo di %s" % TableBoard.RES_NAMES[board.harbor_kind[near]])
+	return ", ".join(parts) if not parts.is_empty() else "niente da recuperare"
+
+
+## Stasi gravitazionale: il Razziatore non potrà tornare da dove è partito, e chiude un approdo del rivale più
+## avanti tra quelli che ne hanno uno (punti visibili; a pari merito il posto più basso; prima i 2 a 1).
+func _event_stasis(p: int, left: int) -> String:
+	banned_hex = left
+	var text: String = "al prossimo 7 il Razziatore non può tornare indietro"
+	var target: int = -1
+	var target_harbor: int = -1
+	for q: int in players:
+		if q == p:
+			continue
+		var pick: int = -1
+		for i: int in board.harbor_edge.size():
+			if not harbor_owned(i, q):
+				continue
+			if pick == -1 or (board.harbor_kind[pick] == TableBoard.ANY and board.harbor_kind[i] != TableBoard.ANY):
+				pick = i
+		if pick >= 0 and (target == -1 or public_points(q) > public_points(target)):
+			target = q
+			target_harbor = pick
+	if target >= 0:
+		closed_harbor = target_harbor
+		var kind: int = board.harbor_kind[target_harbor]
+		text += ", chiude l'approdo %s di %s" % ["generico" if kind == TableBoard.ANY else "di " + TableBoard.RES_NAMES[kind], names[target]]
+	return text
 
 
 func _build_trail(p: int, e: int) -> String:
 	if phase != Phase.MAIN and not (phase == Phase.ROLL and free_trails > 0):
 		return "Prima tira i dadi."
 	if trails_left[p] <= 0:
-		return "Hai finito i sentieri."
+		return "Hai finito le rotte."
 	if not trail_edges(p).has(e):
-		return "Il sentiero deve continuare la tua rete."
+		return "La rotta deve continuare la tua rete."
 	if free_trails > 0:
 		free_trails -= 1
-	elif not _pay(p, COST_TRAIL):
+	elif not _pay(p, trail_cost(p)):
 		return "Ti mancano risorse."
+	else:
+		contract[p] = 0
 	edge_owner[e] = p
 	trails_left[p] -= 1
 	_update_routes()
 	if free_trails > 0 and (trails_left[p] <= 0 or trail_edges(p).is_empty()):
 		free_trails = 0
-	_say("%s stende un sentiero." % names[p])
+	_say("%s stende una rotta." % names[p])
 	return ""
 
 
@@ -565,7 +791,7 @@ func _build_outpost(p: int, v: int) -> String:
 	if outposts_left[p] <= 0:
 		return "Hai finito gli avamposti: trasformane uno in città."
 	if not outpost_spots(p).has(v):
-		return "Serve un angolo libero raggiunto da un tuo sentiero, a due lati dagli altri."
+		return "Serve un angolo libero raggiunto da una tua rotta, a due lati dagli altri."
 	if not _pay(p, COST_OUTPOST):
 		return "Ti mancano risorse."
 	vertex_owner[v] = p
@@ -802,7 +1028,7 @@ func _update_routes() -> void:
 	var before: int = route_holder
 	route_holder = leaders[0] if leaders.size() == 1 else -1
 	if route_holder >= 0 and route_holder != before:
-		_say("%s ha il sentiero più lungo." % names[route_holder])
+		_say("%s ha la rotta più lunga." % names[route_holder])
 
 
 ## Il tratto più lungo che parte da un angolo, senza ripassare su un lato e senza attraversare un rivale.

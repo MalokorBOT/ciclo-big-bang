@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c8a47t0vl0cml"
-path="res://.godot/imported/planet1.png-48a7a0baac66e2dc5a747f152cd7a27d.ctex"
+uid="uid://c1nnu5l82jhi1"
+path="res://.godot/imported/cardframe.png-17270d1ca97db74a03de6a0ec62eeca7.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/table/planet1.png"
-dest_files=["res://.godot/imported/planet1.png-48a7a0baac66e2dc5a747f152cd7a27d.ctex"]
+source_file="res://assets/table/cardframe.png"
+dest_files=["res://.godot/imported/cardframe.png-17270d1ca97db74a03de6a0ec62eeca7.ctex"]
 
 [params]
 

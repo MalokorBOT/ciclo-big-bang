@@ -45,6 +45,7 @@ const TESTS: Array[String] = [
 	"test_table_board",
 	"test_table_rules",
 	"test_table_bots",
+	"test_table_events",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1307,7 +1308,7 @@ func test_table_rules() -> bool:
 	check(g.command({"p": p, "verb": "spot", "at": 0}) == "", "tavolo: si fonda il primo avamposto")
 	var near: int = g.board.vertex_neighbors[0][0]
 	check(not g.spot_free(near), "tavolo: non si fonda accanto a un altro avamposto")
-	check(g.command({"p": p, "verb": "trail", "at": g.setup_edges()[0]}) == "", "tavolo: il sentiero parte dall'avamposto")
+	check(g.command({"p": p, "verb": "trail", "at": g.setup_edges()[0]}) == "", "tavolo: la rotta parte dall'avamposto")
 	# Le fondazioni le finiscono i bot; poi si controllano le regole del turno.
 	while g.phase <= TableGame.Phase.TRAIL:
 		g.command(TableBot.next_command(g, g.actor()))
@@ -1331,9 +1332,9 @@ func test_table_rules() -> bool:
 	# Costi: senza risorse non si costruisce, con le risorse sì.
 	if g.phase == TableGame.Phase.MAIN:
 		g.hand[p] = PackedInt32Array([0, 0, 0, 0, 0])
-		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) != "", "tavolo: senza risorse niente sentiero")
+		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) != "", "tavolo: senza risorse niente rotta")
 		g.hand[p] = PackedInt32Array([1, 0, 0, 1, 0])
-		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) == "" and g.hand_total(p) == 0, "tavolo: il sentiero costa Biomassa e Argilla")
+		check(g.command({"p": p, "verb": "build_trail", "at": g.trail_edges(p)[0]}) == "" and g.hand_total(p) == 0, "tavolo: la rotta costa Biomassa e Argilla")
 		g.hand[p] = PackedInt32Array([4, 0, 0, 0, 0])
 		check(g.command({"p": p, "verb": "bank", "give": 0, "get": 4}) == "" or g.ratio(p, 0) < 4, "tavolo: quattro uguali per una dalla riserva")
 		g.hand[p] = PackedInt32Array([0, 0, 2, 0, 3])
@@ -1374,7 +1375,7 @@ func test_table_rules() -> bool:
 				lone.edge_owner[e] = -1
 			lone._update_routes()
 			lone.command({"p": me, "verb": "build_trail", "at": best})
-		check(lone.route_len[me] >= 5 and lone.route_holder == me, "tavolo: cinque lati di fila danno il sentiero più lungo")
+		check(lone.route_len[me] >= 5 and lone.route_holder == me, "tavolo: cinque lati di fila danno la rotta più lunga")
 	return true
 
 
@@ -1392,3 +1393,250 @@ func test_table_bots() -> bool:
 	check(over_goal == 8, "tavolo: chi vince ha almeno 10 punti")
 	check(replays == 8, "tavolo: stesso seme e stesso registro, stessa partita")
 	return true
+
+
+## Una partita con gli eventi accesi nel bioma voluto, a fondazioni fatte, con una casella lontana da tutti
+## (così il Razziatore si sposta senza rubare). Null se nessun seme va bene.
+func _event_game(biome: int) -> TableGame:
+	for s: int in range(1, 80):
+		var g := TableGame.new(s)
+		var at: int = -1
+		for i: int in g.offers.size():
+			if int(g.offers[i]["biome"]) == biome:
+				at = i
+		if at < 0:
+			continue
+		g.command({"p": 0, "verb": "events", "on": true})
+		while g.phase == TableGame.Phase.ORDER:
+			g.command({"p": g.current, "verb": "start_roll"})
+		g.command({"p": g.current, "verb": "system", "at": at})
+		while g.phase <= TableGame.Phase.TRAIL:
+			g.command(TableBot.next_command(g, g.actor()))
+		if _quiet_hex(g, -1) >= 0:
+			return g
+	return null
+
+
+## Una casella senza costruzioni attorno, diversa da quella del Razziatore e da `skip`.
+func _quiet_hex(g: TableGame, skip: int) -> int:
+	for h: int in g.board.hexes.size():
+		if h == g.raider_hex or h == skip or h == g.banned_hex:
+			continue
+		var empty: bool = true
+		for v: int in g.board.hex_vertices[h]:
+			empty = empty and g.vertex_owner[v] == -1
+		if empty:
+			return h
+	return -1
+
+
+## Fa finta che chi è di turno abbia tirato 7 e sposta il Razziatore: passa dal comando vero.
+func _seven(g: TableGame, hex: int, victim: int = -1) -> String:
+	g.phase = TableGame.Phase.RAIDER
+	g.raider_from_seven = true
+	return g.command({"p": g.current, "verb": "raider", "at": hex, "victim": victim})
+
+
+func _empty_hands(g: TableGame) -> void:
+	for q: int in g.players:
+		g.hand[q] = PackedInt32Array([0, 0, 0, 0, 0])
+
+
+func test_table_events() -> bool:
+	# La regola si sceglie prima del primo tiro iniziale, da qualunque posto.
+	var g := TableGame.new(5)
+	check(not g.events_on and g.command({"p": 2, "verb": "events", "on": true}) == "" and g.events_on, "eventi: si accendono prima del tiro iniziale")
+	check(g.command({"p": 1, "verb": "events", "on": false}) == "" and not g.events_on and g.record.size() == 2, "eventi: si possono rispegnere, e il comando va nel registro")
+	g.command({"p": g.current, "verb": "start_roll"})
+	check(g.command({"p": 0, "verb": "events", "on": true}) != "" and not g.events_on, "eventi: rifiutati dopo il primo tiro iniziale")
+	check(TableGame.EVENT_NAMES.size() == 4 and TableGame.EVENT_TEXT.size() == 4, "eventi: un nome e una regola per bioma")
+	# Partite intere tra bot con gli eventi accesi: registro, punti e conteggio dei tiri.
+	var done: int = 0
+	var replays: int = 0
+	var fired: int = 0
+	var detail_ok: int = 0
+	var rolls_ok: int = 0
+	var differs: int = 0
+	for s: int in range(1, 9):
+		var m := TableGame.new(s)
+		m.command({"p": 0, "verb": "events", "on": true})
+		if TableBot.play_out(m) <= 0:
+			continue
+		done += 1
+		var again: TableGame = TableGame.replay(s, m.record)
+		replays += 1 if again.digest() == m.digest() and again.events_on and again.last_event == m.last_event else 0
+		fired += 0 if m.last_event.is_empty() else 1
+		var plain: Array[Dictionary] = []
+		for cmd: Dictionary in m.record:
+			if str(cmd["verb"]) != "events":
+				plain.append(cmd)
+		differs += 1 if TableGame.replay(s, plain).digest() != m.digest() else 0
+		var good: bool = true
+		for q: int in m.players:
+			var d: Dictionary = m.points_detail(q)
+			good = good and int(d["total"]) == m.points(q) and int(d["outposts"]) + int(d["cities"]) + int(d["cards"]) + int(d["longest"]) + int(d["guard"]) == m.points(q)
+			good = good and int(d["outposts"]) + int(d["cities"]) + int(d["longest"]) + int(d["guard"]) == m.public_points(q)
+		detail_ok += 1 if good else 0
+		var thrown: int = 0
+		for cmd: Dictionary in m.record:
+			thrown += 1 if str(cmd["verb"]) == "roll" else 0
+		var counted: int = 0
+		for n: int in m.roll_counts:
+			counted += n
+		rolls_ok += 1 if counted == thrown and thrown > 0 and m.roll_counts[0] + m.roll_counts[1] == 0 and m.roll_counts.size() == 13 else 0
+	check(done == 8, "eventi: otto partite tra bot con gli eventi arrivano in fondo")
+	check(replays == 8, "eventi: stesso seme e stesso registro, stessa partita anche con gli eventi")
+	check(fired >= 6, "eventi: nelle partite scatta almeno un evento (%d su 8)" % fired)
+	check(differs == 8, "eventi: la regola accesa entra nell'impronta della partita")
+	check(detail_ok == 8, "punti: il dettaglio somma sempre al punteggio")
+	check(rolls_ok == 8, "tiri: il conteggio somma ai tiri di produzione")
+
+	# Tempesta di spore.
+	var neb: TableGame = _event_game(TableSystem.Biome.NEBULA)
+	check(neb != null, "spore: si trova una partita nella Nebulosa Viva")
+	if neb != null:
+		_empty_hands(neb)
+		var roller: int = neb.current
+		var townsman: int = (roller + 1) % neb.players
+		for v: int in neb.vertex_owner.size():
+			if neb.vertex_owner[v] == townsman:
+				neb.vertex_level[v] = 2
+		neb.closed_harbor = 3
+		check(_seven(neb, _quiet_hex(neb, -1)) == "" and neb.phase == TableGame.Phase.MAIN, "spore: il 7 si risolve")
+		var right: bool = true
+		var any_gain: int = 0
+		for q: int in neb.players:
+			var want := PackedInt32Array([0, 0, 0, 0, 0])
+			var n: int = 0
+			for v: int in neb.vertex_owner.size():
+				if neb.vertex_owner[v] != q or neb.vertex_level[v] != 1 or n >= 2:
+					continue
+				for h: int in neb.board.vertex_hexes[v]:
+					var t: int = neb.board.terrain[h]
+					if h != neb.raider_hex and (t == TableBoard.Terrain.WILD or t == TableBoard.Terrain.FERTILE):
+						want[t] += 1
+						n += 1
+						break
+			right = right and neb.hand[q] == want
+			any_gain += n
+		check(right and any_gain > 0, "spore: +1 per avamposto accanto a Selva o Bassopiano, al massimo 2 a testa (%d in tutto)" % any_gain)
+		check(neb.hand_total(townsman) == 0, "spore: le città non raccolgono")
+		check(neb.closed_harbor == -1, "eventi: l'approdo chiuso riapre al 7 successivo")
+		check(int(neb.last_event["biome"]) == TableSystem.Biome.NEBULA and str(neb.last_event["text"]).begins_with("Tempesta di spore") and int(neb.last_event["turn"]) == neb.turn, "spore: l'evento è raccontato")
+		var held: int = 0
+		var in_bank: int = 0
+		for q: int in neb.players:
+			held += neb.hand_total(q)
+		for r: int in 5:
+			in_bank += neb.bank[r]
+		check(held == any_gain and in_bank <= 95 - any_gain, "spore: le risorse vengono dalla riserva")
+		# Un Guardiano non fa scattare l'evento.
+		var turn_before: Dictionary = neb.last_event.duplicate()
+		_empty_hands(neb)
+		neb.phase = TableGame.Phase.RAIDER
+		neb.raider_from_seven = false
+		neb.command({"p": neb.current, "verb": "raider", "at": _quiet_hex(neb, -1), "victim": -1})
+		var none: int = 0
+		for q: int in neb.players:
+			none += neb.hand_total(q)
+		check(none == 0 and neb.last_event == turn_before, "eventi: il Guardiano sposta il Razziatore senza evento")
+
+	# Brillamento coronale.
+	var forge: TableGame = _event_game(TableSystem.Biome.FORGE)
+	check(forge != null, "brillamento: si trova una partita nella Cintura di Fornace")
+	if forge != null:
+		var a: int = forge.current
+		var b: int = (a + 1) % 4
+		var c: int = (a + 2) % 4
+		var d: int = (a + 3) % 4
+		forge.hand[a] = PackedInt32Array([0, 0, 0, 3, 2])
+		forge.hand[b] = PackedInt32Array([2, 1, 3, 2, 2])
+		forge.hand[c] = PackedInt32Array([1, 0, 2, 3, 3])
+		forge.hand[d] = PackedInt32Array([0, 0, 0, 0, 0])
+		check(_seven(forge, _quiet_hex(forge, -1)) == "", "brillamento: il 7 si risolve")
+		check(forge.hand[a] == PackedInt32Array([1, 0, 0, 2, 2]), "brillamento: più Argilla, ne perde una e prende la risorsa più scarsa")
+		check(forge.hand[b] == PackedInt32Array([2, 1, 3, 2, 2]), "brillamento: con 4 tra Metalli e Argilla non succede niente")
+		check(forge.hand[c] == PackedInt32Array([1, 1, 2, 3, 2]), "brillamento: a pari merito si perdono i Metalli")
+		check(forge.hand_total(d) == 0 and str(forge.last_event["name"]) == "Brillamento coronale", "brillamento: chi non ha niente non c'entra")
+
+	# Eco dei Razziatori.
+	var wreck: TableGame = _event_game(TableSystem.Biome.WRECKS)
+	check(wreck != null, "eco: si trova una partita nell'Anello dei Relitti")
+	if wreck != null:
+		_empty_hands(wreck)
+		var thief: int = wreck.current
+		var prey: int = (thief + 1) % 4
+		wreck.hand[prey] = PackedInt32Array([0, 1, 0, 0, 0])
+		var target: int = -1
+		for h: int in wreck.board.hexes.size():
+			if h != wreck.raider_hex and wreck.raider_victims(h, thief).has(prey):
+				target = h
+				break
+		check(target >= 0 and _seven(wreck, target, prey) == "" and wreck.hand[thief][1] == 1, "eco: il 7 con furto si risolve")
+		check(wreck.contract[prey] == 1 and wreck.contract[thief] == 0, "eco: il derubato ha il contratto di recupero")
+		var near: int = -1
+		for i: int in wreck.board.harbor_edge.size():
+			if wreck.board.harbor_kind[i] == TableBoard.ANY:
+				continue
+			var dist: float = wreck.board.hex_center(target).distance_to(wreck.board.edge_mid(wreck.board.harbor_edge[i]))
+			if near == -1 or dist < wreck.board.hex_center(target).distance_to(wreck.board.edge_mid(wreck.board.harbor_edge[near])) - 0.001:
+				near = i
+		check(near >= 0 and wreck.closed_harbor == near, "eco: chiude l'approdo 2 a 1 più vicino al Razziatore")
+		# L'approdo chiuso non dà il suo cambio.
+		var kind: int = wreck.board.harbor_kind[near]
+		var dock: int = wreck.board.edge_a[wreck.board.harbor_edge[near]]
+		var dock_owner: int = wreck.vertex_owner[dock]
+		wreck.vertex_owner[dock] = thief
+		var shut_ratio: int = wreck.ratio(thief, kind)
+		wreck.closed_harbor = -1
+		var open_ratio: int = wreck.ratio(thief, kind)
+		wreck.closed_harbor = near
+		wreck.vertex_owner[dock] = dock_owner
+		check(open_ratio == 2 and shut_ratio > 2, "eco: l'approdo chiuso non conta per il cambio (%d invece di 2)" % shut_ratio)
+		# Il contratto: la rotta costa una risorsa in meno, quella che manca.
+		wreck.current = prey
+		wreck.phase = TableGame.Phase.MAIN
+		wreck.hand[prey] = PackedInt32Array([1, 0, 0, 0, 0])
+		check(wreck.trail_cost(prey) == [1, 0, 0, 0, 0] and wreck.trail_cost(thief) == TableGame.COST_TRAIL, "eco: il contratto condona la risorsa che si ha di meno")
+		wreck.free_trails = 1
+		check(wreck.command({"p": prey, "verb": "build_trail", "at": wreck.trail_edges(prey)[0]}) == "" and wreck.contract[prey] == 1 and wreck.hand_total(prey) == 1, "eco: una rotta gratuita non consuma il contratto")
+		check(wreck.command({"p": prey, "verb": "build_trail", "at": wreck.trail_edges(prey)[0]}) == "" and wreck.contract[prey] == 0 and wreck.hand_total(prey) == 0, "eco: la rotta pagata con il contratto costa una sola risorsa")
+		wreck.hand[prey] = PackedInt32Array([1, 0, 0, 0, 0])
+		check(wreck.command({"p": prey, "verb": "build_trail", "at": wreck.trail_edges(prey)[0]}) != "", "eco: finito il contratto la rotta torna a costo pieno")
+
+	# Stasi gravitazionale.
+	var void_game: TableGame = _event_game(TableSystem.Biome.VOID)
+	check(void_game != null, "stasi: si trova una partita nel Vuoto Criogenico")
+	if void_game != null:
+		_empty_hands(void_game)
+		var mover: int = void_game.current
+		var rival: int = (mover + 2) % 4
+		var generic: int = void_game.board.harbor_kind.find(TableBoard.ANY)
+		var special: int = -1
+		for i: int in void_game.board.harbor_kind.size():
+			if void_game.board.harbor_kind[i] != TableBoard.ANY and i > generic and special == -1:
+				special = i
+		for i: int in [generic, special]:
+			var v: int = void_game.board.edge_a[void_game.board.harbor_edge[i]]
+			void_game.vertex_owner[v] = rival
+			void_game.vertex_level[v] = 1
+		var expect: int = -1
+		for i: int in void_game.board.harbor_edge.size():
+			if void_game.harbor_owned(i, rival) and void_game.board.harbor_kind[i] != TableBoard.ANY and expect == -1:
+				expect = i
+		var start: int = void_game.raider_hex
+		check(generic >= 0 and special > generic and _seven(void_game, _quiet_hex(void_game, -1)) == "", "stasi: il 7 si risolve")
+		check(void_game.banned_hex == start, "stasi: la casella lasciata è vietata al prossimo 7")
+		check(void_game.closed_harbor == expect and expect >= 0, "stasi: chiude un approdo 2 a 1 del rivale più avanti")
+		# Un Guardiano può tornarci; un 7 no.
+		void_game.phase = TableGame.Phase.RAIDER
+		void_game.raider_from_seven = false
+		check(void_game.raider_hexes().has(start), "stasi: il divieto non vale per il Guardiano")
+		void_game.raider_from_seven = true
+		check(not void_game.raider_hexes().has(start) and void_game.raider_hexes().size() == 17, "stasi: la casella vietata non è tra quelle possibili")
+		check(void_game.command({"p": mover, "verb": "raider", "at": start, "victim": -1}) != "", "stasi: il comando verso la casella vietata è rifiutato")
+		check(int(TableBot.next_command(void_game, mover)["at"]) != start, "stasi: il bot rispetta il divieto")
+		var from: int = void_game.raider_hex
+		check(_seven(void_game, _quiet_hex(void_game, -1)) == "" and void_game.banned_hex == from, "stasi: al 7 successivo il divieto passa alla nuova casella lasciata")
+	return true
+

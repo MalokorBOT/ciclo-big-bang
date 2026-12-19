@@ -11,19 +11,20 @@ const PALETTE: Array[Color] = [Color("ffd98a"), Color("ff7b6b"), Color("6bc5ff")
 const PALETTE_NAMES: Array[String] = ["Ambra", "Cremisi", "Ciano", "Viola", "Smeraldo", "Titanio"]
 const RES_COLORS: Array[Color] = [Color("5fd08a"), Color("e9e2b8"), Color("ffc94d"), Color("e08a5c"), Color("a9bde0")]
 const TERRAIN_COLORS: Array[Color] = [Color("1c5236"), Color("5d6a33"), Color("7d611c"), Color("6f3a27"), Color("46516b"), Color("26262e")]
-const INK: Color = Color("e9edf7")
-const DIM: Color = Color("93a0bd")
-const GOLD: Color = Color("ffd98a")
+const INK: Color = Color("efe9d8")
+const DIM: Color = Color("9aa3ad")
+const GOLD: Color = Color("ffc23a")
 const GREEN: Color = Color(0.4, 1.0, 0.72)
 const RED: Color = Color("ff6b6b")
 const BACK: Color = Color("070a14")
 const BOX: Color = Color("141a2e")
-const CYAN: Color = Color("5ad6ff")
+const LAMP: Color = Color("ff9d2e")
+const AMBER: Color = Color("eb9a1e")
 const GLASS: Color = Color(0.06, 0.1, 0.18, 0.82)
 const HELP: Array[String] = [
 	"Vince chi arriva per primo a 10 punti.",
 	"Avamposto 1 punto, città 2 punti.",
-	"Sentiero più lungo (almeno 5 lati): 2 punti.",
+	"Rotta più lunga (almeno 5 lati): 2 punti.",
 	"Guardia più grande (almeno 3 Guardiani): 2 punti.",
 	"Ogni Scoperta: 1 punto.",
 	"A ogni tiro, le caselle con quel numero danno una risorsa per avamposto vicino, due per città.",
@@ -37,8 +38,27 @@ var human: int = 0
 var bot_delay: float = 0.5
 ## Lo stile delle caselle: 1 = pianeti dipinti (predefinito), 0 = terreni sul pianeta. Si sceglie nelle opzioni.
 static var tile_style: int = 1
-const PLANETS: Array[Texture2D] = [preload("res://assets/table/planet0.png"), preload("res://assets/table/planet1.png"), preload("res://assets/table/planet2.png"),
-	preload("res://assets/table/planet3.png"), preload("res://assets/table/planet4.png"), preload("res://assets/table/planet5.png")]
+const TILES: Array[Texture2D] = [preload("res://assets/table/tile0.webp"), preload("res://assets/table/tile1.webp"), preload("res://assets/table/tile2.webp"),
+	preload("res://assets/table/tile3.webp"), preload("res://assets/table/tile4.webp"), preload("res://assets/table/tile5.webp")]
+const RES_ART: Array[Texture2D] = [preload("res://assets/table/res0.png"), preload("res://assets/table/res1.png"), preload("res://assets/table/res2.png"),
+	preload("res://assets/table/res3.png"), preload("res://assets/table/res4.png")]
+const ART_ROUTE: Texture2D = preload("res://assets/table/route.png")
+const ART_PORT: Texture2D = preload("res://assets/table/port.png")
+const ART_TOKEN: Texture2D = preload("res://assets/table/token.png")
+const ART_DIE: Texture2D = preload("res://assets/table/die.png")
+const ART_BLOCK: Texture2D = preload("res://assets/table/block.png")
+const ART_CARD: Texture2D = preload("res://assets/table/cardframe.png")
+const METAL: Texture2D = preload("res://assets/table/metal.webp")
+const SOUNDS: Dictionary[StringName, AudioStream] = {
+	&"whoosh": preload("res://assets/audio/tb_whoosh.mp3"),
+	&"click": preload("res://assets/audio/tb_click.mp3"),
+	&"beep": preload("res://assets/audio/tb_beep.mp3"),
+	&"dice": preload("res://assets/audio/tb_dice.mp3"),
+	&"raid": preload("res://assets/audio/tb_raid.mp3"),
+}
+const MUSIC: AudioStream = preload("res://assets/audio/tb_music.mp3")
+## Quanto dura il montaggio della mappa dopo la scelta del sistema.
+const BUILD_SECS: float = 2.6
 const ART_OUTPOST: Texture2D = preload("res://assets/table/outpost.png")
 const ART_CITY: Texture2D = preload("res://assets/table/city.png")
 const ART_RAIDER: Texture2D = preload("res://assets/table/raider.png")
@@ -90,6 +110,19 @@ var _born_edge: Dictionary[int, float] = {}
 var _born_vertex: Dictionary[int, float] = {}
 ## Quando è cominciata la partita: per qualche secondo si vede il Big Bang.
 var _bang_time: float = -10.0
+var _build_time: float = -10.0
+var _build_step: int = 9
+var _dice_top: float = 0.0
+var _event_seen: String = ""
+var _event_time: float = -10.0
+var _players_sfx: Dictionary[StringName, AudioStreamPlayer] = {}
+var _music: AudioStreamPlayer
+## La chat della stanza (solo online): non fa parte della partita.
+const CHAT_QUICK: PackedStringArray = ["Bella mossa!", "Chi scambia?", "Muoviti!", "Maledetto Razziatore"]
+var _chat: Array[Dictionary] = []
+var _chat_unread: int = 0
+var _chat_time: float = -10.0
+var _chat_edit: LineEdit
 const BANG_SECS: float = 2.6
 
 
@@ -116,6 +149,56 @@ func _ready() -> void:
 	material_ground.shader = load("res://shaders/table_board.gdshader") as Shader
 	_ground.material = material_ground
 	add_child(_ground)
+	for key: StringName in SOUNDS:
+		var player := AudioStreamPlayer.new()
+		player.stream = SOUNDS[key]
+		player.max_polyphony = 4
+		player.volume_db = -6.0
+		add_child(player)
+		_players_sfx[key] = player
+	_music = AudioStreamPlayer.new()
+	_music.stream = MUSIC
+	_music.volume_db = -16.0
+	add_child(_music)
+	visibility_changed.connect(_sync_music)
+	_chat_edit = LineEdit.new()
+	_chat_edit.placeholder_text = "Scrivi un messaggio…"
+	_chat_edit.max_length = 120
+	_chat_edit.visible = false
+	_chat_edit.theme = UiTheme.make()
+	_chat_edit.text_submitted.connect(func(_text: String) -> void: _chat_send(_chat_edit.text))
+	add_child(_chat_edit)
+
+
+func receive_chat(who: String, tone: int, text: String) -> void:
+	_chat.append({"who": who, "color": PALETTE[clampi(tone, 0, PALETTE.size() - 1)], "text": text})
+	if _chat.size() > 40:
+		_chat.pop_front()
+	if _panel != &"chat":
+		_chat_unread += 1
+		_chat_time = _time
+		_sound(&"beep")
+	queue_redraw()
+
+
+func _chat_send(text: String) -> void:
+	var clean: String = text.strip_edges()
+	if clean != "" and online and net != null:
+		net.send_chat(clean)
+	_chat_edit.text = ""
+
+
+func _sync_music() -> void:
+	var want: bool = is_visible_in_tree() and game != null
+	if want and not _music.playing:
+		_music.play()
+	elif not want and _music.playing:
+		_music.stop()
+
+
+func _sound(key: StringName) -> void:
+	if is_visible_in_tree() and bot_delay >= 0.2:
+		_players_sfx[key].play()
 
 
 ## Partita in rete: stesso seme e stessi nomi per tutti, ognuno al suo posto.
@@ -210,6 +293,8 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 	_mode = &""
 	_note = ""
 	_panel = &""
+	_chat.clear()
+	_chat_unread = 0
 	_fly.clear()
 	_seen_roll = 0
 	_roll_time = -10.0
@@ -222,7 +307,11 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 	_seen_edges = game.edge_owner.duplicate()
 	_seen_raider = game.raider_hex
 	_shown_board = null
+	_build_time = -10.0
+	_event_seen = ""
+	_event_time = -10.0
 	_sync_board()
+	_sync_music()
 
 
 ## Finché il sistema non è scelto il pianeta è vuoto; poi compaiono le sue caselle e lo spazio prende il colore del bioma.
@@ -230,6 +319,11 @@ func _sync_board() -> void:
 	var early: bool = game.phase <= TableGame.Phase.SYSTEM
 	if game.board == _shown_board and early == _shown_early:
 		return
+	if not early and _shown_early and _shown_board != null:
+		# Il sistema è appena stato scelto: la mappa si monta pezzo per pezzo.
+		_build_time = _time
+		_build_step = 0
+		_sound(&"whoosh")
 	_shown_board = game.board
 	_shown_early = early
 	var cells := PackedInt32Array()
@@ -311,7 +405,9 @@ func tap_edge(e: int) -> void:
 
 
 func tap_hex(h: int) -> void:
-	if need() != &"raider" or h == game.raider_hex:
+	if need() != &"raider" or not game.raider_allowed(h):
+		if need() == &"raider" and h == game.banned_hex:
+			_note = "Stasi gravitazionale: il Razziatore non può tornare su quella casella."
 		return
 	var victims: PackedInt32Array = game.raider_victims(h, human)
 	if victims.size() <= 1:
@@ -372,7 +468,13 @@ func _process(delta: float) -> void:
 	_time += delta
 	_layout()
 	_sync_board()
-	if _time - _bang_time < BANG_SECS and bot_delay >= 0.2:
+	if bot_delay >= 0.2 and (_time - _bang_time < BANG_SECS or _time - _build_time < BUILD_SECS):
+		# Durante il Big Bang e il montaggio della mappa nessuno muove; i colpi del montaggio hanno il loro suono.
+		var built: float = _time - _build_time
+		var step: int = 0 if built < 0.5 else (1 if built < 0.9 else (2 if built < 1.3 else (3 if built < 2.3 else 4)))
+		if _time - _build_time < BUILD_SECS and step > _build_step:
+			_build_step = step
+			_sound(&"beep" if step == 4 else &"click")
 		queue_redraw()
 		return
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
@@ -424,6 +526,11 @@ func _after_command() -> void:
 			_born_edge[e] = _time
 	if game.raider_hex != _seen_raider:
 		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
+		_sound(&"raid")
+	var told: String = str(game.last_event.get("text", "")) + str(game.last_event.get("turn", ""))
+	if told != _event_seen:
+		_event_seen = told
+		_event_time = _time
 	_seen_levels = game.vertex_level.duplicate()
 	_seen_edges = game.edge_owner.duplicate()
 	_seen_raider = game.raider_hex
@@ -431,6 +538,7 @@ func _after_command() -> void:
 		return
 	_seen_roll = game.roll_serial
 	_roll_time = _time
+	_sound(&"dice")
 	for gain: Vector4i in game.last_gains:
 		var to: Vector2 = _res_pos[gain.z] if gain.y == human else _chip_pos[gain.y]
 		_fly.append({"from": _point(game.board.hex_center(gain.x)), "to": to, "res": gain.z, "t0": _time + 0.25})
@@ -438,7 +546,8 @@ func _after_command() -> void:
 
 func _layout() -> void:
 	_text_top = size.y - 182.0
-	var area := Rect2(8.0, 170.0, size.x - 16.0, _text_top - 176.0)
+	_dice_top = _text_top - 52.0
+	var area := Rect2(8.0, 148.0, size.x - 16.0, _dice_top - 150.0)
 	_side = minf(area.size.x / 9.9, area.size.y / 9.3)
 	_origin = area.get_center()
 
@@ -454,6 +563,10 @@ func _gui_input(event: InputEvent) -> void:
 	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or game == null:
 		return
 	accept_event()
+	if _time - _build_time < BUILD_SECS:
+		# Un tocco salta il montaggio.
+		_build_time = -10.0
+		return
 	for k: int in range(_hits.size() - 1, -1, -1):
 		var rect: Rect2 = _hits[k]["rect"]
 		if rect.has_point(click.position):
@@ -513,15 +626,18 @@ func _hit(rect: Rect2, action: Callable) -> void:
 func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primary: bool = false, cost: Array[int] = [], lit: bool = false, icon: StringName = &"") -> void:
 	var live: bool = enabled or lit
 	var gold: bool = primary and enabled
-	var edge: Color = GOLD if gold else (CYAN if lit else Color(0.45, 0.68, 0.95, 0.42 if enabled else 0.16))
-	var fill: Color = Color(0.22, 0.16, 0.04, 0.9) if gold else (Color(0.07, 0.24, 0.34, 0.9) if lit else Color(0.07, 0.11, 0.19, 0.86 if enabled else 0.6))
-	_glass(rect, fill, edge, gold or lit, int(minf(13.0, rect.size.y * 0.5)))
-	var ink: Color = GOLD if gold else (INK if live else Color("5a6480"))
+	var edge: Color = Color(0, 0, 0, 0) if gold else (LAMP if lit else Color(1, 1, 1, 0.12 if enabled else 0.04))
+	var fill: Color = AMBER if gold else (Color(0.2, 0.11, 0.0, 1.0) if lit else Color(0.05, 0.07, 0.1, 1.0 if enabled else 0.7))
+	_glass(rect, fill, edge, false, int(minf(9.0, rect.size.y * 0.5)))
+	if gold and rect.size.x > 90.0:
+		_hazard(Rect2(rect.position + Vector2(5, 5), Vector2(14, rect.size.y - 10.0)))
+		_hazard(Rect2(Vector2(rect.end.x - 19.0, rect.position.y + 5.0), Vector2(14, rect.size.y - 10.0)))
+	var ink: Color = Color("1a1206") if gold else (INK if live else Color("596270"))
 	var has_cost: bool = not cost.is_empty()
 	var label: String = title.to_upper()
 	if icon != &"":
-		_draw_icon(Vector2(rect.get_center().x, rect.position.y + 14.0), icon, CYAN if lit else ink)
-		_say(Vector2(rect.position.x, rect.position.y + 35.0), label, 11, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+		_draw_icon(Vector2(rect.get_center().x, rect.position.y + 15.0), icon, Color.WHITE if live else Color(0.45, 0.47, 0.52, 0.8))
+		_say(Vector2(rect.position.x, rect.position.y + 36.0), label, 10, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 	else:
 		_say(Vector2(rect.position.x, rect.get_center().y + (-2.0 if has_cost else 5.0)), label, 15 if rect.size.y > 80.0 else 13, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 	if has_cost:
@@ -533,71 +649,98 @@ func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primar
 		var x: float = rect.get_center().x - step * (parts.size() - 1) * 0.5
 		for part: Vector2i in parts:
 			var lacking: bool = game.hand[maxi(human, 0)][part.x] < part.y
-			draw_res(Vector2(x - 4.0, rect.end.y - 10.0), part.x, 4.5, RES_COLORS[part.x] if enabled or not lacking else Color(RES_COLORS[part.x], 0.35))
+			draw_res(Vector2(x - 4.0, rect.end.y - 10.0), part.x, 4.5, Color(1, 1, 1, 1.0 if enabled or not lacking else 0.4))
 			_say(Vector2(x + 3.0, rect.end.y - 6.0), str(part.y), 10, RED if lacking else ink)
 			x += step
-	if not live and (has_cost or icon != &""):
-		# Un lucchetto: non te lo puoi permettere, o non è il momento.
-		var at: Vector2 = Vector2(rect.end.x - 12.0, rect.position.y + 12.0)
-		draw_arc(at + Vector2(0, -2.0), 3.0, PI, TAU, 8, Color("5a6480"), 1.5, true)
-		draw_rect(Rect2(at + Vector2(-4.0, -2.0), Vector2(8.0, 6.0)), Color("5a6480"))
+	if icon != &"":
+		# La spia: accesa se si può fare adesso.
+		draw_circle(rect.position + Vector2(9, 9), 3.0, Color(0, 0, 0, 0.7))
+		draw_circle(rect.position + Vector2(9, 9), 2.0, LAMP if live else Color("3a4048"))
 	if live:
 		_hit(rect, action)
 
 
 ## Un pannello di vetro: fondo scuro traslucido, bordo sottile luminoso e, se serve, le staffe agli angoli.
 func _glass(rect: Rect2, fill: Color, edge: Color, brackets: bool = false, radius: int = 7) -> void:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.set_corner_radius_all(radius)
-	style.border_color = edge
-	style.set_border_width_all(1)
-	style.anti_aliasing = true
-	draw_style_box(style, rect)
-	draw_line(rect.position + Vector2(radius, 1.5), Vector2(rect.end.x - radius, rect.position.y + 1.5), Color(1, 1, 1, 0.07), 1.0)
-	if brackets:
-		var k: float = 7.0
-		var out: Rect2 = rect.grow(3.0)
+	if rect.size.x < 8.0 or rect.size.y < 8.0:
+		draw_rect(rect, fill)
+		return
+	var pts: PackedVector2Array = _round_points(rect, float(radius))
+	if fill.v > 0.6:
+		# Una lastra verniciata (il pulsante principale): colore pieno, niente metallo a vista.
+		draw_colored_polygon(pts, fill)
+	else:
+		var uvs := PackedVector2Array()
+		var span: float = maxf(rect.size.x, rect.size.y)
+		for pt: Vector2 in pts:
+			uvs.append((pt - rect.position) / span)
+		draw_colored_polygon(pts, Color(minf(1.0, 0.62 + fill.r * 1.6), minf(1.0, 0.66 + fill.g * 1.6), minf(1.0, 0.74 + fill.b * 1.6), minf(1.0, fill.a + 0.14)), uvs, METAL)
+	pts.append(pts[0])
+	draw_polyline(pts, Color(0.01, 0.015, 0.03, 0.95), 2.0, true)
+	# Lo smusso: chiaro in alto, scuro in basso.
+	draw_line(rect.position + Vector2(radius, 2.0), Vector2(rect.end.x - radius, rect.position.y + 2.0), Color(1, 1, 1, 0.16), 1.0)
+	draw_line(Vector2(rect.position.x + radius, rect.end.y - 2.0), rect.end - Vector2(radius, 2.0), Color(0, 0, 0, 0.35), 1.0)
+	if edge.a > 0.02:
+		var inner: PackedVector2Array = _round_points(rect.grow(-2.0), float(radius) - 1.5)
+		inner.append(inner[0])
+		draw_polyline(inner, edge, 1.2, true)
+	if brackets and rect.size.x > 60.0 and rect.size.y > 40.0:
 		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
-			var c: Vector2 = out.position + out.size * corner
-			var dx: float = k if corner.x == 0.0 else -k
-			var dy: float = k if corner.y == 0.0 else -k
-			draw_polyline(PackedVector2Array([c + Vector2(dx, 0), c, c + Vector2(0, dy)]), edge, 1.5, true)
+			var c: Vector2 = rect.position + Vector2(8, 8) + (rect.size - Vector2(16, 16)) * corner
+			draw_circle(c, 2.6, Color(0.02, 0.03, 0.05, 0.9))
+			draw_circle(c + Vector2(-0.5, -0.5), 1.5, Color(0.6, 0.64, 0.7))
 
 
-## Le figurine dei pulsanti: sentiero, avamposto, città, carta.
+## Il contorno di un rettangolo con gli angoli arrotondati, da riempire con una texture.
+func _round_points(rect: Rect2, radius: float) -> PackedVector2Array:
+	var r: float = clampf(radius, 0.0, minf(rect.size.x, rect.size.y) * 0.5 - 0.5)
+	if r < 1.0:
+		return PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)])
+	var pts := PackedVector2Array()
+	var centers: Array[Vector2] = [rect.position + Vector2(r, r), Vector2(rect.end.x - r, rect.position.y + r), rect.end - Vector2(r, r), Vector2(rect.position.x + r, rect.end.y - r)]
+	for k: int in 4:
+		for step: int in 4:
+			pts.append(centers[k] + Vector2.from_angle(PI + k * PI * 0.5 + step * PI / 6.0) * r)
+	return pts
+
+
+## Strisce gialle e nere di pericolo dentro un rettangolo.
+func _hazard(rect: Rect2) -> void:
+	draw_rect(rect, Color("14100a"))
+	var lean: float = 5.0
+	var y0: float = rect.position.y
+	while y0 < rect.end.y - 1.0:
+		var y1: float = minf(y0 + lean, rect.end.y)
+		draw_colored_polygon(PackedVector2Array([Vector2(rect.position.x, y1), Vector2(rect.end.x, y0), Vector2(rect.end.x, minf(y0 + lean * 0.9, rect.end.y)), Vector2(rect.position.x, minf(y1 + lean * 0.9, rect.end.y))]), Color("f2c21a"))
+		y0 += lean * 2.0
+
+
+## Le figurine dei pulsanti: rotta, avamposto, città, carta.
 func _draw_icon(c: Vector2, kind: StringName, color: Color) -> void:
+	var art: Texture2D = ART_ROUTE
+	var high: float = 11.0
 	match kind:
-		&"trail":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-11, 3), c + Vector2(7, -6), c + Vector2(11, -2), c + Vector2(-7, 7)]), color)
 		&"outpost":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-7, 7), c + Vector2(-7, -1), c + Vector2(0, -7), c + Vector2(7, -1), c + Vector2(7, 7)]), color)
+			art = ART_OUTPOST
+			high = 24.0
 		&"city":
-			draw_colored_polygon(PackedVector2Array([c + Vector2(-10, 7), c + Vector2(-10, 0), c + Vector2(-2, 0), c + Vector2(-2, -4), c + Vector2(4, -8), c + Vector2(10, -4), c + Vector2(10, 7)]), color)
+			art = ART_CITY
+			high = 24.0
 		&"card":
-			draw_set_transform(c + Vector2(-3, 0), -0.25)
-			draw_rect(Rect2(-5, -7, 10, 14), Color(color, 0.55))
-			draw_set_transform(c + Vector2(3, 0), 0.2)
-			draw_rect(Rect2(-5, -7, 10, 14), color)
-			draw_set_transform(Vector2.ZERO)
+			art = ART_CARD
+			high = 25.0
+	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
+	draw_texture_rect(art, Rect2(c - art_size * 0.5, art_size), false, color)
 
 
 ## La forma di ogni risorsa: foglia, filo, chicco, mattone, lingotto.
 func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
-	match r:
-		0:
-			draw_circle(c, k, color)
-		1:
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k * 1.2), c + Vector2(k * 1.2, 0), c + Vector2(0, k * 1.2), c + Vector2(-k * 1.2, 0)]), color)
-		2:
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k * 1.2), c + Vector2(k * 1.1, k), c + Vector2(-k * 1.1, k)]), color)
-		3:
-			draw_rect(Rect2(c - Vector2(k * 1.2, k * 0.75), Vector2(k * 2.4, k * 1.5)), color)
-		_:
-			var pts := PackedVector2Array()
-			for i: int in 6:
-				pts.append(c + Vector2.from_angle(TAU * i / 6.0) * k * 1.15)
-			draw_colored_polygon(pts, color)
+	var art: Texture2D = RES_ART[r]
+	var high: float = k * 3.3
+	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
+	if r == 4:
+		art_size *= 0.82
+	draw_texture_rect(art, Rect2(c - art_size * 0.5, art_size), false, Color(1, 1, 1, color.a))
 
 
 func _draw() -> void:
@@ -617,6 +760,22 @@ func _draw() -> void:
 		_draw_cards()
 	elif _panel == &"help":
 		_draw_help()
+	elif _panel == &"chat":
+		_draw_chat()
+	elif online and _time - _chat_time < 4.5 and not _chat.is_empty():
+		# L'ultimo messaggio arrivato, per qualche secondo sopra i dadi.
+		var last: Dictionary = _chat[_chat.size() - 1]
+		var toast := Rect2(12.0, _dice_top - 36.0, size.x - 24.0, 30.0)
+		_glass(toast, Color(0.03, 0.045, 0.07, 1.0), Color(last["color"], 0.7), false, 8)
+		var who: String = "%s: " % str(last["who"])
+		_say(toast.position + Vector2(12, 20), who, 12, last["color"], true)
+		_say(toast.position + Vector2(12 + _bold.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x, 20), str(last["text"]), 12, INK, false, HORIZONTAL_ALIGNMENT_LEFT, toast.size.x - 24.0 - _bold.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x)
+		_hit(toast, func() -> void: _panel = &"chat")
+	var typing: bool = _panel == &"chat"
+	if _chat_edit.visible != typing:
+		_chat_edit.visible = typing
+		if typing:
+			_chat_unread = 0
 	if what == &"over":
 		_draw_over()
 	if _time - _bang_time < BANG_SECS:
@@ -626,61 +785,68 @@ func _draw() -> void:
 func _draw_top(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
-	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else "SISTEMA SOLARE" if g.phase == TableGame.Phase.SYSTEM else ("FONDAZIONE" if setup else "TURNO %d" % g.turn)
-	_say(Vector2(14, 32), title, 22, INK, true)
+	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else "SISTEMA SOLARE" if g.phase == TableGame.Phase.SYSTEM else ("FONDAZIONE" if setup else "TURNO %02d" % g.turn)
 	var who: int = g.actor()
 	var mine: bool = who == human
-	var dot: Vector2 = Vector2(24.0 + _bold.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, 24.0)
-	draw_circle(dot, 5.0 + 1.5 * pulse, Color(CYAN, 0.25))
-	draw_circle(dot, 3.0, CYAN if mine else colors[who])
-	_say(Vector2(14, 51), "Tocca a te" if mine else "Gioca %s" % g.names[who], 13, CYAN if mine else colors[who])
-	# La scala a cui si gioca: ORIGIN finché il sistema non è scelto, poi SYS (le espansioni ne aggiungeranno altre).
+	# La targa di stato: scala (ORIGIN finché il sistema non è scelto, poi SYS), turno, a chi tocca.
 	var scale_tag: String = "ORIGIN" if g.phase <= TableGame.Phase.SYSTEM else "SYS"
-	var tag := Rect2(dot.x + 14.0, 13.0, 30.0 + scale_tag.length() * 7.0, 22.0)
-	_glass(tag, Color(0.2, 0.16, 0.05, 0.85), Color(GOLD, 0.6), false, 11)
-	draw_arc(tag.position + Vector2(13, 11), 5.0, 0.0, TAU, 16, GOLD, 1.2, true)
-	draw_circle(tag.position + Vector2(13, 11), 2.0, GOLD)
-	_say(tag.position + Vector2(23, 15), scale_tag, 10, GOLD, true)
-	_button(Rect2(size.x - 80.0, 10.0, 68.0, 34.0), "Menu", true, func() -> void: menu_requested.emit(), false, [], true)
-	_button(Rect2(size.x - 126.0, 10.0, 36.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help", false, [], true)
-	draw_line(Vector2(0, 58.5), Vector2(size.x, 58.5), Color(CYAN, 0.14), 1.0)
-	# I quattro giocatori: punti, risorse in mano, primati; sotto, la riga del loro colore.
+	var bar := Rect2(8.0, 8.0, size.x - 16.0 - (126.0 if online else 84.0), 34.0)
+	if online:
+		var talk := Rect2(size.x - 128.0, 8.0, 38.0, 34.0)
+		_button(talk, "", true, func() -> void: _panel = &"" if _panel == &"chat" else &"chat", false, [], _chat_unread > 0)
+		# Un fumetto; con il numero dei messaggi non letti.
+		_box(Rect2(talk.position + Vector2(10, 9), Vector2(18, 12)), INK, Color(0, 0, 0, 0), 4)
+		draw_colored_polygon(PackedVector2Array([talk.position + Vector2(14, 20), talk.position + Vector2(20, 20), talk.position + Vector2(13, 26)]), INK)
+		if _chat_unread > 0:
+			draw_circle(talk.position + Vector2(31, 8), 7.0, RED)
+			_say(talk.position + Vector2(24, 12), str(mini(_chat_unread, 9)), 9, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER, 14.0)
+	_glass(bar, Color(0.03, 0.05, 0.08, 1.0), Color(1, 1, 1, 0.08), false, 8)
+	draw_circle(bar.position + Vector2(14, 17), 5.0 + 1.5 * pulse, Color(colors[who], 0.25))
+	draw_circle(bar.position + Vector2(14, 17), 3.2, LAMP if mine else colors[who])
+	var head: String = "%s // %s // " % [scale_tag, title]
+	_say(bar.position + Vector2(26, 22), head, 11, INK, true)
+	var head_w: float = _bold.get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	_say(bar.position + Vector2(26 + head_w, 22), "TOCCA A TE" if mine else "GIOCA %s" % g.names[who].to_upper(), 11, LAMP if mine else colors[who], true, HORIZONTAL_ALIGNMENT_LEFT, bar.size.x - 30.0 - head_w)
+	_button(Rect2(size.x - 86.0, 8.0, 38.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help")
+	var menu := Rect2(size.x - 44.0, 8.0, 36.0, 34.0)
+	_button(menu, "", true, func() -> void: menu_requested.emit())
+	for k: int in 3:
+		draw_rect(Rect2(menu.position + Vector2(10, 10 + k * 6), Vector2(16, 2)), INK)
+	# I giocatori: spia, nome, punti; quello di turno ha il bordo acceso.
 	var chip_w: float = (size.x - 16.0 - 18.0) / 4.0
 	for p: int in g.players:
-		var rect := Rect2(8.0 + p * (chip_w + 6.0), 64.0, chip_w, 46.0)
+		var rect := Rect2(8.0 + p * (chip_w + 6.0), 48.0, chip_w, 44.0)
 		_chip_pos[p] = rect.get_center()
 		var target: bool = what == &"victim" and g.raider_victims(_raid_hex, human).has(p)
 		var turn: bool = p == who
-		_glass(rect, Color(0.07, 0.2, 0.3, 0.88) if turn else GLASS, Color(GREEN, 0.5 + 0.5 * pulse) if target else (Color(CYAN, 0.95) if turn else Color(0.45, 0.68, 0.95, 0.28)), false, 14)
-		draw_circle(rect.position + Vector2(12, 14), 4.0, colors[p])
-		_say(rect.position + Vector2(21, 18), g.names[p].substr(0, 7).to_upper(), 12, colors[p], true)
-		_say(rect.position + Vector2(0, 23), str(g.points(p) if p == human else g.public_points(p)), 21, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 8.0)
+		_glass(rect, Color(0.14, 0.09, 0.02, 1.0) if turn else Color(0.04, 0.06, 0.09, 1.0), Color(GREEN, 0.5 + 0.5 * pulse) if target else (Color(LAMP, 0.95) if turn else Color(1, 1, 1, 0.07)), false, 8)
+		draw_circle(rect.position + Vector2(11, 13), 4.5, Color(0, 0, 0, 0.7))
+		draw_circle(rect.position + Vector2(11, 13), 3.2, colors[p])
+		_say(rect.position + Vector2(20, 17), g.names[p].substr(0, 7).to_upper(), 11, colors[p], true)
+		_say(rect.position + Vector2(0, 22), "%02d" % (g.points(p) if p == human else g.public_points(p)), 19, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 7.0)
 		var marks: String = "%d ris." % g.hand_total(p)
 		if g.phase == TableGame.Phase.ORDER:
 			marks = "tiro: %s" % (str(g.start_roll[p]) if g.start_roll[p] > 0 else ("—" if g.contenders.has(p) else "fuori"))
 		if g.route_holder == p:
-			marks += " · S"
+			marks += " · R"
 		if g.guard_holder == p:
 			marks += " · G"
 		_say(rect.position + Vector2(8, 35), marks, 10, DIM)
-		draw_rect(Rect2(rect.get_center().x - 16.0, rect.end.y - 3.0, 32.0, 3.0), colors[p])
 		if target:
 			_hit(rect, tap_player.bind(p))
-	# Le risorse della persona: ogni riquadro ha il bordo del suo colore.
+	# Le risorse della persona: un contenitore per tipo.
 	var me: int = maxi(human, 0)
-	var cell: float = (size.x - 16.0 - 96.0 + 4.0) / 5.0
+	var cell: float = (size.x - 16.0 + 4.0) / 5.0
 	for r: int in TableBoard.RES_COUNT:
-		var rect2 := Rect2(8.0 + r * cell, 116.0, cell - 4.0, 48.0)
-		_res_pos[r] = rect2.position + Vector2(14.0, 20.0)
+		var rect2 := Rect2(8.0 + r * cell, 98.0, cell - 4.0, 44.0)
+		_res_pos[r] = rect2.position + Vector2(16.0, 22.0)
 		var active: bool = what == &"discard" or what == &"pick"
 		var count: int = g.hand[me][r] - (_discard[r] if what == &"discard" else 0)
-		var tone: Color = RES_COLORS[r]
 		var has: bool = count > 0
-		_glass(rect2, Color(tone.r * 0.16, tone.g * 0.16, tone.b * 0.16 + 0.03, 0.88), Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(tone, 0.75 if has else 0.25))
-		draw_res(_res_pos[r], r, 8.5, tone if has else Color(tone, 0.4))
-		draw_res(_res_pos[r] + Vector2(-2.0, -2.5), r, 3.5, Color(1, 1, 1, 0.35 if has else 0.12))
-		_say(rect2.position + Vector2(27, 27), str(count), 20, INK if has else Color(DIM, 0.6), true)
-		_say(rect2.position + Vector2(0, 42), TableBoard.RES_NAMES[r], 8, DIM if has else Color(DIM, 0.55), false, HORIZONTAL_ALIGNMENT_CENTER, rect2.size.x)
+		_glass(rect2, Color(0.03, 0.045, 0.07, 1.0), Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(RES_COLORS[r], 0.55 if has else 0.0), false, 8)
+		draw_res(_res_pos[r], r, 10.0, Color(1, 1, 1, 1.0 if has else 0.4))
+		_say(rect2.position + Vector2(30, 27), str(count), 20, INK if has else Color(DIM, 0.55), true)
+		_say(rect2.position + Vector2(30, 38), TableBoard.RES_NAMES[r], 8, DIM if has else Color(DIM, 0.55))
 		if active:
 			_hit(rect2, tap_resource.bind(r))
 
@@ -695,79 +861,116 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		if g.phase == TableGame.Phase.SYSTEM:
 			_draw_systems(what, pulse)
 		return
-	# Gli approdi (mare e terreni li disegna lo shader sotto).
+	# Il montaggio: prima l'anello del radar, poi le caselle dal centro in fuori, infine porti e gettoni.
+	var built: float = _time - _build_time
+	var building: bool = built < BUILD_SECS
+	if building:
+		var sweep: float = clampf(built / 0.6, 0.0, 1.0)
+		draw_arc(_origin, _side * 5.2 * sweep, 0.0, TAU, 64, Color(LAMP, 0.8 * (1.0 - sweep) + 0.1), 2.0, true)
+		draw_line(_origin, _origin + Vector2.from_angle(built * 6.0) * _side * 5.2 * sweep, Color(LAMP, 0.5 * (1.0 - clampf(built / 1.2, 0.0, 1.0))), 2.0, true)
+	# I porti: una piccola stazione fuori dal bordo, con il suo cambio.
 	for i: int in b.harbor_edge.size():
 		var e: int = b.harbor_edge[i]
 		var mid: Vector2 = b.edge_mid(e)
-		var at: Vector2 = _point(mid + mid.normalized() * 0.72)
-		draw_line(at, _point(b.vertex_pos[b.edge_a[e]]), Color(DIM, 0.5), 1.5, true)
-		draw_line(at, _point(b.vertex_pos[b.edge_b[e]]), Color(DIM, 0.5), 1.5, true)
-		draw_circle(at, _side * 0.3, Color("1a2748"))
+		var shown: float = clampf((built - 1.6 - i * 0.05) / 0.3, 0.0, 1.0) if building else 1.0
+		if shown <= 0.0:
+			continue
+		var at: Vector2 = _point(mid + mid.normalized() * 0.78) + Vector2(0, -_side * 1.2 * (1.0 - shown) * (1.0 - shown))
+		var closed: bool = i == g.closed_harbor
+		draw_line(at, _point(b.vertex_pos[b.edge_a[e]]), Color(0.75, 0.8, 0.85, 0.5 * shown), 2.0, true)
+		draw_line(at, _point(b.vertex_pos[b.edge_b[e]]), Color(0.75, 0.8, 0.85, 0.5 * shown), 2.0, true)
+		var port := Vector2(_side * 0.82, _side * 0.82 * ART_PORT.get_height() / ART_PORT.get_width())
+		draw_texture_rect(ART_PORT, Rect2(at - port * Vector2(0.5, 0.62), port), false, Color(0.4, 0.4, 0.45, shown) if closed else Color(1, 1, 1, shown))
 		var kind: int = b.harbor_kind[i]
-		if kind == TableBoard.ANY:
-			_say(at + Vector2(-_side * 0.3, 4.0), "3:1", 10, INK, false, HORIZONTAL_ALIGNMENT_CENTER, _side * 0.6)
+		var tag := Rect2(at + Vector2(-_side * 0.36, _side * 0.14), Vector2(_side * 0.72, _side * 0.34))
+		_box(tag, Color(0.03, 0.04, 0.06, 0.92 * shown), Color(0, 0, 0, 0), 4)
+		if closed:
+			draw_texture_rect(ART_BLOCK, Rect2(at - Vector2(_side, _side) * 0.24, Vector2(_side, _side) * 0.48), false)
+			_say(tag.position + Vector2(0, tag.size.y - 3.0), "CHIUSO", 8, RED, true, HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
+		elif kind == TableBoard.ANY:
+			_say(tag.position + Vector2(0, tag.size.y - 3.0), "3:1", 10, Color(LAMP, shown), true, HORIZONTAL_ALIGNMENT_CENTER, tag.size.x)
 		else:
-			draw_res(at + Vector2(-4.0, 0.0), kind, 4.0, RES_COLORS[kind])
-			_say(at + Vector2(2.0, 4.0), "2", 10, INK)
-	# Le caselle.
+			draw_res(tag.position + Vector2(tag.size.x * 0.27, tag.size.y * 0.5), kind, _side * 0.085, Color(1, 1, 1, shown))
+			_say(tag.position + Vector2(tag.size.x * 0.44, tag.size.y - 3.0), "2:1", 9, Color(LAMP, shown), true)
+	# Le caselle: l'illustrazione del settore ritagliata a esagono, con la cornice di metallo.
 	for h: int in b.hexes.size():
-		var center: Vector2 = _point(b.hex_center(h))
-		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.97)
+		var ring: int = HexGrid.distance(b.hexes[h], Vector2i.ZERO)
+		var grow: float = clampf((built - 0.5 - ring * 0.32 - (h % 3) * 0.05) / 0.4, 0.0, 1.0) if building else 1.0
+		if grow <= 0.0:
+			continue
+		# Entra un po' più grande e si assesta.
+		var k: float = grow + 0.35 * sin(grow * PI) * (1.0 - grow)
+		var center: Vector2 = _point(b.hex_center(h) * (1.0 + 0.25 * (1.0 - grow)))
+		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.96 * k)
 		var t: int = b.terrain[h]
-		var hot: bool = fresh_roll and b.token[h] == rolled and h != g.raider_hex
-		if tile_style == 1:
-			# Il pianeta della casella: gira piano su se stesso; quello del Razziatore si spegne.
-			var art: Texture2D = PLANETS[t]
-			var wide: float = _side * 1.5
-			var planet_size := Vector2(wide, wide * art.get_height() / art.get_width())
-			draw_circle(center, wide * 0.56, Color(0.35, 0.75, 1.0, 0.07))
-			draw_set_transform(center + Vector2(0, sin(_time * 0.8 + h) * 1.2), sin(_time * 0.25 + h * 1.7) * 0.05)
-			draw_texture_rect(art, Rect2(-planet_size * 0.5, planet_size), false, Color(0.45, 0.4, 0.45) if h == g.raider_hex else Color.WHITE)
-			draw_set_transform(Vector2.ZERO)
+		var raided: bool = h == g.raider_hex
+		var hot: bool = fresh_roll and b.token[h] == rolled and not raided
+		var uvs := PackedVector2Array()
+		for corner: Vector2 in corners:
+			uvs.append(Vector2(0.5, 0.5) + (corner - center) / (_side * 2.0 * k))
+		var shade: float = 0.42 if raided else 1.0
+		draw_colored_polygon(corners, Color(shade, shade, shade * 1.05, grow), uvs, TILES[t])
 		if hot:
-			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.12 + 0.2 * pulse))
+			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.14 + 0.22 * pulse))
 		corners.append(corners[0])
-		draw_polyline(corners, Color(GREEN, 0.5 + 0.4 * pulse) if what == &"raider" and h != g.raider_hex else Color(0, 0, 0, 0.0 if tile_style == 1 else 0.45), 2.0, true)
+		var pick: bool = what == &"raider" and g.raider_allowed(h)
+		draw_polyline(corners, Color(0.06, 0.07, 0.09, grow), 4.5, true)
+		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.62, 0.66, 0.72, 0.55 * grow), 1.4, true)
 		if t != TableBoard.Terrain.WASTE:
-			draw_res(center + Vector2(0, -_side * 0.48), t, _side * 0.13, Color(RES_COLORS[t], 0.85))
-			var n: int = b.token[h]
-			var strong: bool = n == 6 or n == 8
-			draw_circle(center + Vector2(0, _side * 0.14), _side * 0.36, Color(0, 0, 0, 0.35))
-			draw_circle(center + Vector2(0, _side * 0.12), _side * 0.34, Color(0.05, 0.06, 0.12, 0.92))
-			draw_arc(center + Vector2(0, _side * 0.12), _side * 0.34, 0.0, TAU, 24, Color(GOLD, 0.9 if hot else 0.35), 1.5, true)
-			_say(center + Vector2(-_side, _side * 0.22), str(n), 17 if strong else 15, RED if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
-			var dots: int = TableBoard.pips(n)
-			for d: int in dots:
-				draw_circle(center + Vector2((d - (dots - 1) * 0.5) * 4.0, _side * 0.34), 1.3, RED if strong else DIM)
-		if h == g.raider_hex:
+			# Il gettone di telemetria: il 6 e l'8 sono rossi e pulsano.
+			var pop: float = clampf((built - 1.7 - ring * 0.12) / 0.25, 0.0, 1.0) if building else 1.0
+			if pop > 0.0:
+				var n: int = b.token[h]
+				var strong: bool = n == 6 or n == 8
+				var disc: float = _side * 0.4 * (pop + 0.5 * sin(pop * PI) * (1.0 - pop))
+				var mid2: Vector2 = center + Vector2(0, _side * 0.08)
+				if strong and not raided:
+					draw_circle(mid2, disc * (1.25 + 0.12 * pulse), Color(1.0, 0.2, 0.15, 0.3 + 0.15 * pulse))
+				draw_circle(mid2 + Vector2(0, 2), disc, Color(0, 0, 0, 0.45))
+				draw_texture_rect(ART_TOKEN, Rect2(mid2 - Vector2(disc, disc), Vector2(disc, disc) * 2.0), false, Color(1.0, 0.5, 0.45) if strong else (Color(1.0, 0.95, 0.7) if hot else Color.WHITE))
+				_say(mid2 + Vector2(-_side, _side * 0.1), str(n), 16 if strong else 14, Color("ffd9d2") if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
+				var dots: int = TableBoard.pips(n)
+				for d: int in dots:
+					draw_circle(mid2 + Vector2((d - (dots - 1) * 0.5) * 3.6, _side * 0.21), 1.2, Color("ff8a80") if strong else DIM)
+		if h == g.banned_hex and what == &"raider":
+			draw_texture_rect(ART_BLOCK, Rect2(center - Vector2(_side, _side) * 0.3, Vector2(_side, _side) * 0.6), false, Color(1, 1, 1, 0.9))
+		if raided and not building:
 			var beat: float = fposmod(_time * 0.7, 1.0)
 			draw_arc(center, _side * (0.5 + 0.4 * beat), 0.0, TAU, 28, Color(1.0, 0.2, 0.25, 0.7 * (1.0 - beat)), 2.5, true)
-			# La nave del Razziatore resta sospesa sopra la casella.
-			var ship := Vector2(_side * 1.05, _side * 1.05 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
-			var hover: Vector2 = center + Vector2(_side * 0.36, -_side * 0.34 + sin(_time * 2.0) * 2.0)
-			draw_circle(center + Vector2(_side * 0.36, _side * 0.1), _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
+			# Il dischetto di blocco accanto al numero e la corvetta sospesa sopra la casella.
+			draw_texture_rect(ART_BLOCK, Rect2(center + Vector2(-_side * 0.62, _side * 0.12), Vector2(_side, _side) * 0.44), false)
+			var ship := Vector2(_side * 1.15, _side * 1.15 * ART_RAIDER.get_height() / ART_RAIDER.get_width())
+			var hover: Vector2 = center + Vector2(_side * 0.3, -_side * 0.36 + sin(_time * 2.0) * 2.0)
+			draw_circle(center + Vector2(_side * 0.3, _side * 0.05), _side * 0.3, Color(0.6, 0.0, 0.05, 0.25))
 			draw_texture_rect(ART_RAIDER, Rect2(hover - ship * 0.5, ship), false)
-	# I sentieri.
+	if building:
+		_say(Vector2(0, _dice_top - 4.0), "tocca per saltare", 10, Color(DIM, 0.8), false, HORIZONTAL_ALIGNMENT_CENTER, size.x)
+	# Le rotte: un condotto nel colore del giocatore.
 	for e: int in b.edge_a.size():
+		if g.edge_owner[e] < 0:
+			continue
 		var a: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
 		var c: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
-		if g.edge_owner[e] >= 0:
-			# Appena costruito si accende da un capo all'altro in un quarto di secondo.
-			var grown: float = clampf((_time - float(_born_edge.get(e, -9.0))) / 0.28, 0.0, 1.0)
-			var from: Vector2 = a.lerp(c, 0.16)
-			var to: Vector2 = from.lerp(c.lerp(a, 0.16), grown)
-			var tone: Color = colors[g.edge_owner[e]]
-			draw_line(from, to, Color(tone, 0.28), 11.0, true)
-			draw_line(from, to, Color(0, 0, 0, 0.8), 7.0, true)
-			draw_line(from, to, tone, 4.5, true)
-			draw_line(from, to, Color(1, 1, 1, 0.55), 1.2, true)
-			if grown < 1.0:
-				draw_circle(to, 5.0, Color(1, 1, 1, 0.9))
+		# Appena costruita si accende da un capo all'altro in un quarto di secondo.
+		var grown: float = clampf((_time - float(_born_edge.get(e, -9.0))) / 0.28, 0.0, 1.0)
+		var from: Vector2 = a.lerp(c, 0.17)
+		var full: float = from.distance_to(c.lerp(a, 0.17))
+		var tone: Color = colors[g.edge_owner[e]]
+		var paint: Color = Color.from_hsv(tone.h, minf(1.0, tone.s * 1.5 + 0.1), tone.v)
+		var thick: float = _side * 0.3
+		draw_set_transform(from, (c - a).angle())
+		draw_rect(Rect2(-1.5, -thick * 0.5 - 1.5, full * grown + 3.0, thick + 3.0), Color(0, 0, 0, 0.75))
+		draw_texture_rect_region(ART_ROUTE, Rect2(0, -thick * 0.5, full * grown, thick), Rect2(0, 0, ART_ROUTE.get_width() * grown, ART_ROUTE.get_height()), paint)
+		if grown < 1.0:
+			draw_circle(Vector2(full * grown, 0), 6.0, Color(1, 1, 1, 0.95))
+			draw_rect(Rect2(0, -1.0, full * grown, 2.0), Color(1, 1, 1, 0.8))
+		draw_set_transform(Vector2.ZERO)
 	if what == &"first_trail" or what == &"trail":
 		var open: PackedInt32Array = g.setup_edges() if what == &"first_trail" else g.trail_edges(human)
 		for e: int in open:
 			var a2: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
 			var c2: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+			draw_line(a2.lerp(c2, 0.18), c2.lerp(a2, 0.18), Color(0, 0, 0, 0.6), 9.0, true)
 			draw_line(a2.lerp(c2, 0.18), c2.lerp(a2, 0.18), Color(GREEN, 0.45 + 0.5 * pulse), 6.0, true)
 	# Avamposti e città.
 	for v: int in b.vertex_pos.size():
@@ -775,23 +978,22 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		if o < 0:
 			continue
 		var p: Vector2 = _point(b.vertex_pos[v])
-		var k: float = _side * 0.2
+		var k2: float = _side * 0.2
 		# Appena costruito scende dall'alto con un piccolo rimbalzo.
 		var landed: float = clampf((_time - float(_born_vertex.get(v, -9.0))) / 0.4, 0.0, 1.0)
 		var drop: float = -_side * 1.3 * (1.0 - landed) * (1.0 - landed) - _side * 0.12 * sin(landed * PI) * (1.0 if landed > 0.6 else 0.0)
-		draw_circle(p + Vector2(0, k * 0.9), k * (0.6 + 0.5 * landed), Color(0, 0, 0, 0.35 * landed))
-		# La pedina: il modello chiaro prende il colore del giocatore, con un alone sotto.
+		draw_circle(p + Vector2(0, k2 * 0.9), k2 * (0.7 + 0.6 * landed), Color(0, 0, 0, 0.4 * landed))
+		# La pedina: il modello chiaro prende il colore del giocatore, con un bordo scuro.
 		var city: bool = g.vertex_level[v] == 2
 		var art2: Texture2D = ART_CITY if city else ART_OUTPOST
-		var piece_w: float = _side * (0.92 if city else 0.72)
+		var piece_w: float = _side * (1.08 if city else 0.8)
 		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
-		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.7 + 0.1), colors[o].v)
+		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v)
 		draw_set_transform(Vector2(0, drop))
-		var at2 := Rect2(p - Vector2(piece.x * 0.5, piece.y * 0.68), piece)
-		# Un bordo scuro tutto attorno, poi il modello nel colore del giocatore.
+		var at2 := Rect2(p - Vector2(piece.x * 0.5, piece.y * 0.66), piece)
 		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
 			draw_texture_rect(art2, Rect2(at2.position + off, at2.size), false, Color(0, 0, 0, 0.85))
-		draw_texture_rect(art2, at2, false, tone2)
+		draw_texture_rect(art2, at2, false, tone2.lerp(Color.WHITE, 0.1))
 		draw_set_transform(Vector2.ZERO)
 	var spots := PackedInt32Array()
 	match what:
@@ -802,67 +1004,89 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		&"city":
 			spots = g.city_spots(human)
 	for v: int in spots:
+		draw_circle(_point(b.vertex_pos[v]), 4.0, Color(0, 0, 0, 0.5))
 		draw_arc(_point(b.vertex_pos[v]), 6.0 + 2.5 * pulse, 0.0, TAU, 16, Color(GREEN, 0.5 + 0.5 * pulse), 2.5, true)
 	# Costruzioni appena nate e Razziatore in arrivo: un anello che si allarga e qualche scintilla.
-	for pop: Dictionary in _pops:
-		var t: float = clampf((_time - float(pop["t0"])) / 0.7, 0.0, 1.0)
-		var where: Vector2 = _point(pop["at"])
-		var tone: Color = pop["color"]
-		var reach: float = _side * (1.1 if bool(pop["big"]) else 0.7)
-		draw_arc(where, reach * (0.2 + 0.8 * t), 0.0, TAU, 28, Color(tone, 1.0 - t), 3.0 * (1.0 - t) + 1.0, true)
-		for k: int in 8:
-			var dir := Vector2.from_angle(TAU * k / 8.0 + float(pop["t0"]))
-			draw_circle(where + dir * reach * (0.3 + 0.9 * t), 2.2 * (1.0 - t), Color(1, 1, 1, 1.0 - t))
+	for pop2: Dictionary in _pops:
+		var t2: float = clampf((_time - float(pop2["t0"])) / 0.7, 0.0, 1.0)
+		var where: Vector2 = _point(pop2["at"])
+		var tone3: Color = pop2["color"]
+		var reach: float = _side * (1.1 if bool(pop2["big"]) else 0.7)
+		draw_arc(where, reach * (0.2 + 0.8 * t2), 0.0, TAU, 28, Color(tone3, 1.0 - t2), 3.0 * (1.0 - t2) + 1.0, true)
+		for k3: int in 8:
+			var dir := Vector2.from_angle(TAU * k3 / 8.0 + float(pop2["t0"]))
+			draw_circle(where + dir * reach * (0.3 + 0.9 * t2), 2.2 * (1.0 - t2), Color(1, 1, 1, 1.0 - t2))
+	# L'evento cosmico appena scattato: una targa sopra la mappa per qualche secondo.
+	var since: float = _time - _event_time
+	if since < 5.0 and not g.last_event.is_empty():
+		var fade: float = clampf(since / 0.25, 0.0, 1.0) * clampf((5.0 - since) / 0.5, 0.0, 1.0)
+		var note := Rect2(16.0, 152.0, size.x - 32.0, 52.0)
+		draw_set_transform(Vector2(0, -10.0 * (1.0 - fade)))
+		_glass(note, Color(0.16, 0.05, 0.03, fade), Color(RED, 0.8 * fade), true, 8)
+		_hazard(Rect2(note.position + Vector2(6, 6), Vector2(10, note.size.y - 12.0)))
+		_say(note.position + Vector2(24, 20), "EVENTO COSMICO // %s" % str(g.last_event.get("name", "")).to_upper(), 11, Color(GOLD, fade), true)
+		draw_multiline_string(_font, note.position + Vector2(24, 35), str(g.last_event.get("text", "")), HORIZONTAL_ALIGNMENT_LEFT, note.size.x - 34.0, 10, 2, Color(INK, fade))
+		draw_set_transform(Vector2.ZERO)
 	_draw_dice()
 
 
 func _draw_dice() -> void:
 	var g: TableGame = game
 	var rolled: int = g.dice.x + g.dice.y
-	# I dadi dell'ultimo tiro: rotolano mezzo secondo, poi si fermano.
-	if g.dice != Vector2i.ZERO:
-		var rolling: bool = _time - _roll_time < 0.5
-		var base := Vector2(size.x - 91.0, 123.0)
-		_glass(Rect2(size.x - 98.0, 116.0, 90.0, 48.0), GLASS, Color(CYAN, 0.5), true)
-		for i: int in 2:
-			var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
-			var face := Rect2(base + Vector2(i * 40.0, 0.0) + shake, Vector2(34.0, 34.0))
-			_box(Rect2(face.position + Vector2(0, 3), face.size), Color(0, 0, 0, 0.45), Color(0, 0, 0, 0), 7)
-			_box(face, Color("f4f1e6"), Color(0, 0, 0, 0), 7)
-			var value: int = (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y)
-			_draw_pips(face, value)
-		if not rolling:
-			_glass(Rect2(size.x - 83.0, 160.0, 60.0, 17.0), Color(0.05, 0.09, 0.16, 0.95), Color(CYAN, 0.5), false, 8)
-			_say(Vector2(size.x - 83.0, 173.0), "TIRO: %d" % rolled, 10, RED if rolled == 7 else INK, true, HORIZONTAL_ALIGNMENT_CENTER, 60.0)
+	# Il vano dei dadi sta in basso, sopra il messaggio: griglia a sinistra, dadi al centro, totale a destra.
+	var rolling: bool = _time - _roll_time < 0.5 and g.dice != Vector2i.ZERO
+	var tray := Rect2(size.x * 0.5 - 96.0, _dice_top, 192.0, 46.0)
+	_glass(tray, Color(0.03, 0.045, 0.07, 1.0), Color(1, 1, 1, 0.08), false, 9)
+	for k: int in 5:
+		draw_rect(Rect2(tray.position + Vector2(10 + k * 5, 12), Vector2(2.5, 22)), Color(0, 0, 0, 0.75))
+	for i: int in 2:
+		var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
+		var face := Rect2(tray.position + Vector2(42 + i * 40.0, 6.0) + shake, Vector2(34.0, 34.0))
+		draw_texture_rect(ART_DIE, Rect2(face.position + Vector2(0, 3), face.size), false, Color(0, 0, 0, 0.5))
+		draw_texture_rect(ART_DIE, face, false, Color.WHITE if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62))
+		if g.dice != Vector2i.ZERO:
+			_draw_pips(face, (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y))
+	var screen := Rect2(tray.end.x - 66.0, tray.position.y + 9.0, 58.0, 28.0)
+	_box(screen, Color("120c04"), Color(LAMP, 0.35), 5)
+	var total: String = "--" if g.dice == Vector2i.ZERO or rolling else str(rolled)
+	_say(screen.position + Vector2(0, 11), "TIRO", 7, Color(LAMP, 0.7), true, HORIZONTAL_ALIGNMENT_CENTER, screen.size.x)
+	_say(screen.position + Vector2(0, 25), total, 14, RED if rolled == 7 and not rolling else LAMP, true, HORIZONTAL_ALIGNMENT_CENTER, screen.size.x)
 
 
 ## Le tre proposte di sistema solare: chi ha vinto il tiro ne tocca una.
 func _draw_systems(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var mine: bool = what == &"system"
-	var top: float = 190.0
-	var gap: float = 10.0
-	var h: float = minf((_text_top - 8.0 - top - gap * 2.0) / 3.0, 140.0)
+	var top: float = 152.0
+	var gap: float = 8.0
+	var h: float = minf((_dice_top - 8.0 - top - gap * 2.0) / 3.0, 150.0)
 	for k: int in g.offers.size():
 		var offer: Dictionary = g.offers[k]
 		var biome: int = int(offer["biome"])
 		var glow: Color = TableSystem.GLOWS[biome]
 		var rect := Rect2(12.0, top + k * (h + gap), size.x - 24.0, h)
-		_glass(rect, Color(glow.r * 0.1, glow.g * 0.1, glow.b * 0.1 + 0.03, 0.9), Color(GREEN, 0.5 + 0.5 * pulse) if mine else Color(glow, 0.6), mine)
-		draw_circle(rect.position + Vector2(20, 22), 9.0, Color(glow, 0.3))
-		draw_circle(rect.position + Vector2(20, 22), 5.0, glow)
-		_say(rect.position + Vector2(38, 28), str(offer["name"]), 18, INK, true)
-		_say(rect.position + Vector2(0, 27), TableSystem.BIOME_NAMES[biome].to_upper(), 10, glow, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 12.0)
-		draw_multiline_string(_font, rect.position + Vector2(14, 48), TableSystem.BIOME_NOTES[biome], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 28.0, 12, 2, DIM)
-		# Quante caselle dà ogni risorsa, e quali hanno il loro approdo 2 a 1.
+		_glass(rect, Color(0.04, 0.055, 0.08, 1.0), Color(GREEN, 0.5 + 0.5 * pulse) if mine else Color(glow, 0.6), true, 9)
+		# Lo schermo del radar con il nome del sistema e il riassunto del seme.
+		var screen := Rect2(rect.position + Vector2(10, 10), Vector2(rect.size.x - 20.0, 50.0))
+		_box(screen, Color(glow.r * 0.1, glow.g * 0.1 + 0.02, glow.b * 0.1 + 0.03, 1.0), Color(glow, 0.5), 5)
+		draw_arc(screen.position + Vector2(22, 25), 13.0, 0.0, TAU, 24, Color(glow, 0.5), 1.0, true)
+		draw_line(screen.position + Vector2(22, 25), screen.position + Vector2(22, 25) + Vector2.from_angle(_time * 2.0 + k) * 13.0, glow, 1.5, true)
+		draw_circle(screen.position + Vector2(22, 25), 3.0, glow)
+		_say(screen.position + Vector2(44, 22), str(offer["name"]).to_upper(), 16, INK, true)
+		_say(screen.position + Vector2(44, 39), str(offer["summary"]), 10, glow, false, HORIZONTAL_ALIGNMENT_LEFT, screen.size.x - 50.0)
+		var notes: String = TableSystem.BIOME_NOTES[biome]
+		if g.events_on:
+			notes = "Sul 7: %s. %s" % [TableGame.EVENT_NAMES[biome], TableGame.EVENT_TEXT[biome]]
+		draw_multiline_string(_font, rect.position + Vector2(14, 76), notes, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 28.0, 10, 3, DIM)
+		# Quante caselle dà ogni risorsa, e quali hanno due porti.
 		var mix: Array = offer["mix"]
 		var step: float = (rect.size.x - 28.0) / 5.0
 		for r: int in TableBoard.RES_COUNT:
-			var at: Vector2 = Vector2(rect.position.x + 24.0 + r * step, rect.end.y - 20.0)
-			draw_res(at, r, 7.0, RES_COLORS[r])
+			var at: Vector2 = Vector2(rect.position.x + 24.0 + r * step, rect.end.y - 19.0)
+			draw_res(at, r, 7.5, Color.WHITE)
 			_say(at + Vector2(12, 6), "×%d" % int(mix[r]), 15, INK, true)
 			if (offer["harbors"] as Array).count(r) > 1:
-				_say(at + Vector2(36, 5), "2 approdi", 8, DIM)
+				_say(at + Vector2(36, 5), "2 porti", 8, DIM)
 		if mine:
 			_hit(rect, func() -> void: send({"p": human, "verb": "system", "at": k}))
 
@@ -909,7 +1133,7 @@ func _message(what: StringName) -> String:
 		&"spot":
 			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
 		&"first_trail":
-			return "Ora un sentiero: tocca un lato verde accanto all'avamposto."
+			return "Ora una rotta: tocca un lato verde accanto all'avamposto."
 		&"answer":
 			return "%s ti propone uno scambio. Accetti?" % g.names[int(g.offer["from"])]
 		&"system":
@@ -928,9 +1152,9 @@ func _message(what: StringName) -> String:
 		&"victim":
 			return "Tocca in alto il rivale a cui rubare una risorsa."
 		&"trail":
-			return "Tocca un lato verde per stendere il sentiero."
+			return "Tocca un lato verde per stendere la rotta."
 		&"outpost":
-			return "Tocca un cerchio verde: serve un tuo sentiero che ci arrivi." if not g.outpost_spots(human).is_empty() else "Nessun angolo libero raggiunto dai tuoi sentieri: stendi prima un sentiero."
+			return "Tocca un cerchio verde: serve una tua rotta che ci arrivi." if not g.outpost_spots(human).is_empty() else "Nessun angolo libero raggiunto dalle tue rotte: stendi prima una rotta."
 		&"city":
 			return "Tocca un tuo avamposto: diventa città e rende il doppio."
 		&"pick":
@@ -955,15 +1179,14 @@ func _message(what: StringName) -> String:
 func _draw_message(what: StringName) -> void:
 	var rect := Rect2(8.0, _text_top, size.x - 16.0, 48.0)
 	var alert: bool = _note != ""
-	var tone: Color = RED if alert else (CYAN if what != &"wait" else Color(0.45, 0.68, 0.95, 0.5))
-	_glass(rect, GLASS, Color(tone, 0.45))
-	draw_rect(Rect2(rect.position + Vector2(0, 5), Vector2(3.0, rect.size.y - 10.0)), tone)
+	var tone: Color = RED if alert else (LAMP if what != &"wait" else Color(0.6, 0.64, 0.7))
+	_glass(rect, Color(0.03, 0.045, 0.07, 1.0), Color(tone, 0.4), false, 8)
 	var c: Vector2 = rect.position + Vector2(20.0, rect.size.y * 0.5)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -8), c + Vector2(9, 7), c + Vector2(-9, 7)]), tone)
-	_say(c + Vector2(-2.5, 5.0), "!", 11, Color("07101c"), true)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -9), c + Vector2(10, 8), c + Vector2(-10, 8)]), tone)
+	_say(c + Vector2(-2.5, 6.0), "!", 11, Color("07101c"), true)
 	var text: String = _note if alert else _message(what)
 	var one_line: bool = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= rect.size.x - 46.0
-	draw_multiline_string(_font, rect.position + Vector2(36, 29 if one_line else 20), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 46.0, 13, 2, RED if alert else INK)
+	draw_multiline_string(_font, rect.position + Vector2(38, 29 if one_line else 20), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 2, RED if alert else INK)
 
 
 func _draw_buttons(what: StringName) -> void:
@@ -971,12 +1194,19 @@ func _draw_buttons(what: StringName) -> void:
 	var top: float = _text_top + 56.0
 	var w: float = size.x - 16.0
 	# Il dock: una lastra unica sotto tutti i comandi.
-	_glass(Rect2(2.0, top - 5.0, size.x - 4.0, 124.0), Color(0.03, 0.05, 0.1, 0.78), Color(0.45, 0.68, 0.95, 0.22), false, 18)
+	_glass(Rect2(2.0, top - 5.0, size.x - 4.0, 124.0), Color(0.015, 0.025, 0.045, 1.0), Color(1, 1, 1, 0.06), true, 10)
 	if what == &"answer":
 		_draw_offer(top, w)
 		return
 	if what == &"start_roll":
-		_button(Rect2(8.0, top, w, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
+		# Prima del primo tiro chi guida la partita decide se giocare con gli eventi cosmici sul 7.
+		var fresh_game: bool = true
+		for n: int in g.start_roll:
+			fresh_game = fresh_game and n == 0
+		var chooser: bool = fresh_game and (not online or (net != null and net.host))
+		_button(Rect2(8.0, top, w, 112.0 if not chooser else 66.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
+		if chooser:
+			_button(Rect2(8.0, top + 72.0, w, 40.0), "Eventi cosmici sul 7: %s" % ("SÌ" if g.events_on else "NO"), true, func() -> void: send({"p": human, "verb": "events", "on": not g.events_on}), false, [], g.events_on)
 		return
 	if what == &"roll":
 		var playable: int = g.dev_total(human) - g.devs[human][TableGame.Dev.FINDING] - g.fresh[human][TableGame.Dev.FINDING]
@@ -989,13 +1219,14 @@ func _draw_buttons(what: StringName) -> void:
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
-			_say(Vector2(18.0, top + 18.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17))
+			_say(Vector2(22.0, top + 20.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17), false, HORIZONTAL_ALIGNMENT_LEFT, w - 28.0)
 		return
 	var busy: bool = what == &"discard" or what == &"raider" or what == &"victim" or what == &"pick"
 	var free: bool = what != &"trail" or g.free_trails == 0
 	var bw: float = (w - 18.0) / 4.0
-	_button(Rect2(8.0, top, bw, 54.0), "Sentiero", not busy and g.trails_left[human] > 0 and (g.free_trails > 0 or g.can_pay(human, TableGame.COST_TRAIL)),
-		arm.bind(&"trail"), false, TableGame.COST_TRAIL, what == &"trail", &"trail")
+	var route_cost: Array[int] = g.trail_cost(human)
+	_button(Rect2(8.0, top, bw, 54.0), "Rotta", not busy and g.trails_left[human] > 0 and (g.free_trails > 0 or g.can_pay(human, route_cost)),
+		arm.bind(&"trail"), false, route_cost, what == &"trail", &"trail")
 	_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Avamposto", not busy and free and g.outposts_left[human] > 0 and g.can_pay(human, TableGame.COST_OUTPOST),
 		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
 	_button(Rect2(8.0 + (bw + 6.0) * 2.0, top, bw, 54.0), "Città", not busy and free and g.cities_left[human] > 0 and g.can_pay(human, TableGame.COST_CITY) and not g.city_spots(human).is_empty(),
@@ -1008,7 +1239,7 @@ func _draw_buttons(what: StringName) -> void:
 		_take = [0, 0, 0, 0, 0]
 		_trade_note = ""
 		_panel = &"trade")
-	_button(Rect2(8.0 + cw + 6.0, top + 60.0, cw, 52.0), "Le tue carte (%d)" % g.dev_total(human), not busy and free and g.dev_total(human) > 0, func() -> void: _panel = &"cards")
+	_button(Rect2(8.0 + cw + 6.0, top + 60.0, cw, 52.0), "Carte (%d)" % g.dev_total(human), not busy and free and g.dev_total(human) > 0, func() -> void: _panel = &"cards")
 	_button(Rect2(8.0 + (cw + 6.0) * 2.0, top + 60.0, cw, 52.0), "Fine turno", not busy and free, func() -> void: send({"p": human, "verb": "end"}), true)
 
 
@@ -1016,16 +1247,16 @@ func _draw_buttons(what: StringName) -> void:
 
 func _open_panel(height: float, title: String) -> Rect2:
 	_hit(Rect2(Vector2.ZERO, size), func() -> void: _panel = &"")
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.01, 0.04, 0.6))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.01, 0.03, 0.66))
 	var rect := Rect2(8.0, size.y - height - 8.0, size.x - 16.0, height)
-	_glass(rect, Color(0.04, 0.07, 0.13, 0.97), Color(CYAN, 0.55), true, 16)
+	_glass(rect, Color(0.035, 0.05, 0.075, 1.0), Color(1, 1, 1, 0.1), true, 12)
 	_hit(rect, func() -> void: pass)
 	# La maniglia del foglio e il titolo con la sua riga.
-	_box(Rect2(rect.get_center().x - 22.0, rect.position.y + 7.0, 44.0, 4.0), Color(CYAN, 0.35), Color(0, 0, 0, 0), 2)
-	_say(rect.position + Vector2(16, 36), title.to_upper(), 17, INK, true)
-	draw_line(rect.position + Vector2(16, 46), rect.position + Vector2(rect.size.x - 16.0, 46), Color(CYAN, 0.18), 1.0)
-	draw_rect(Rect2(rect.position + Vector2(16, 45), Vector2(34, 2)), CYAN)
-	_button(Rect2(rect.end.x - 88.0, rect.position.y + 12.0, 76.0, 30.0), "Chiudi", true, func() -> void: _panel = &"", false, [], true)
+	_box(Rect2(rect.get_center().x - 22.0, rect.position.y + 7.0, 44.0, 4.0), Color(0, 0, 0, 0.6), Color(0, 0, 0, 0), 2)
+	_say(rect.position + Vector2(22, 37), title.to_upper(), 17, INK, true)
+	draw_line(rect.position + Vector2(20, 47), rect.position + Vector2(rect.size.x - 20.0, 47), Color(0, 0, 0, 0.6), 2.0)
+	draw_rect(Rect2(rect.position + Vector2(20, 46), Vector2(40, 2)), LAMP)
+	_button(Rect2(rect.end.x - 92.0, rect.position.y + 13.0, 72.0, 28.0), "Chiudi", true, func() -> void: _panel = &"", false, [], true)
 	return rect
 
 
@@ -1037,13 +1268,13 @@ func _draw_trade() -> void:
 	for row: Array in rows:
 		var list: Array = row[1]
 		var y: float = rect.position.y + float(row[2])
-		_say(Vector2(rect.position.x + 16.0, y - 6.0), str(row[0]).to_upper(), 11, CYAN, true)
+		_say(Vector2(rect.position.x + 16.0, y - 6.0), str(row[0]).to_upper(), 11, LAMP, true)
 		for r: int in TableBoard.RES_COUNT:
 			var box := Rect2(rect.position.x + 12.0 + r * cell, y, cell - 4.0, 56.0)
 			var n: int = int(list[r])
 			var tone: Color = RES_COLORS[r]
-			_glass(box, Color(tone.r * 0.16, tone.g * 0.16, tone.b * 0.16 + 0.03, 0.9), Color(tone, 0.9 if n > 0 else 0.22), false, 9)
-			draw_res(box.position + Vector2(16, 18), r, 7.0, RES_COLORS[r])
+			_glass(box, Color(0.03, 0.045, 0.07, 1.0), Color(tone, 0.9 if n > 0 else 0.0), false, 8)
+			draw_res(box.position + Vector2(16, 20), r, 9.0, Color.WHITE)
 			_say(box.position + Vector2(30, 25), str(n), 20, INK if n > 0 else DIM, true)
 			var giving: bool = str(row[0]) == "Dai"
 			var limit: int = g.hand[human][r] if giving else 4
@@ -1142,7 +1373,7 @@ func _draw_offer(top: float, w: float) -> void:
 	var sides: Array = [["Ti dà", game.offer["give"]], ["Vuole", game.offer["get"]]]
 	for i: int in 2:
 		var x: float = 16.0 + i * (w * 0.5 + 3.0)
-		_glass(Rect2(8.0 + i * (w * 0.5 + 3.0), top, w * 0.5 - 3.0, 34.0), GLASS, Color(colors[from] if i == 0 else CYAN, 0.6), false, 10)
+		_glass(Rect2(8.0 + i * (w * 0.5 + 3.0), top, w * 0.5 - 3.0, 34.0), GLASS, Color(colors[from] if i == 0 else LAMP, 0.6), false, 10)
 		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, colors[from] if i == 0 else DIM, true)
 		var list: Array = sides[i][1]
 		var dx: float = 52.0
@@ -1164,35 +1395,36 @@ func _draw_cards() -> void:
 		if g.devs[human][kind] + g.fresh[human][kind] > 0:
 			kinds.append(kind)
 	var rows: int = maxi(1, ceili(kinds.size() / 3.0))
-	var card_h: float = 196.0
+	var card_h: float = 262.0
 	var rect: Rect2 = _open_panel(84.0 + rows * (card_h + 8.0), "Le tue carte")
 	var card_w: float = (rect.size.x - 24.0 - 16.0) / 3.0
+	var k: float = card_w / ART_CARD.get_width()
 	for i: int in kinds.size():
 		var kind: int = kinds[i]
 		var ready: int = g.devs[human][kind]
 		var total: int = ready + g.fresh[human][kind]
-		# Il colore della cornice dice il tipo: rosso il Guardiano, oro i punti, ciano i progressi.
-		var tone: Color = RED if kind == TableGame.Dev.GUARD else (GOLD if kind == TableGame.Dev.FINDING else CYAN)
+		# La spia dice il tipo: rossa il Guardiano, oro i punti, ambra i progressi.
+		var tone: Color = RED if kind == TableGame.Dev.GUARD else (GOLD if kind == TableGame.Dev.FINDING else LAMP)
 		@warning_ignore("integer_division")
-		var card := Rect2(rect.position.x + 12.0 + (i % 3) * (card_w + 8.0), rect.position.y + 56.0 + (i / 3) * (card_h + 8.0), card_w, card_h)
-		_glass(card, Color(0.05, 0.08, 0.15, 0.98), Color(tone, 0.8), false, 10)
-		# Fascia del titolo.
-		_box(Rect2(card.position + Vector2(1, 1), Vector2(card.size.x - 2.0, 24.0)), Color(tone, 0.2), Color(0, 0, 0, 0), 9)
-		_say(card.position + Vector2(8, 17), TableGame.DEV_NAMES[kind].to_upper(), 10, tone, true)
-		_say(card.position + Vector2(0, 17), "×%d" % total, 11, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, card.size.x - 7.0)
-		# Figura al centro.
-		var art := Rect2(card.position + Vector2(6, 30), Vector2(card.size.x - 12.0, 60.0))
-		_box(art, Color(tone.r * 0.12, tone.g * 0.12, tone.b * 0.12 + 0.04, 1.0), Color(tone, 0.25), 6)
-		_draw_dev_art(art.get_center(), kind, tone)
-		# Fascia dell'effetto.
-		draw_multiline_string(_font, card.position + Vector2(7, 104), TableGame.DEV_TEXT[kind], HORIZONTAL_ALIGNMENT_LEFT, card.size.x - 14.0, 10, 5, Color(INK, 0.85))
+		var card := Rect2(rect.position.x + 12.0 + (i % 3) * (card_w + 8.0), rect.position.y + 56.0 + (i / 3) * (card_h + 8.0), card_w, card_h - 34.0)
+		# La cornice in tre fette: lo schermo in alto, la targa del testo che si allunga, il bordo in basso.
+		var top_h: float = 250.0 * k
+		var foot_h: float = 42.0 * k
+		draw_texture_rect_region(ART_CARD, Rect2(card.position, Vector2(card_w, top_h)), Rect2(0, 0, 280, 250))
+		draw_texture_rect_region(ART_CARD, Rect2(card.position + Vector2(0, top_h), Vector2(card_w, card.size.y - top_h - foot_h)), Rect2(0, 250, 280, 68))
+		draw_texture_rect_region(ART_CARD, Rect2(Vector2(card.position.x, card.end.y - foot_h), Vector2(card_w, foot_h)), Rect2(0, 318, 280, 42))
+		_draw_dev_art(card.position + Vector2(card_w * 0.5, top_h * 0.5 - 2.0), kind, LAMP)
+		_say(card.position + Vector2(0, 22), "×%d" % total, 11, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, card_w - 16.0)
+		draw_circle(Vector2(card.end.x - 11.0, card.end.y - 9.0), 3.0, tone)
+		_say(card.position + Vector2(12, top_h + 4.0), TableGame.DEV_NAMES[kind].to_upper(), 9, tone, true)
+		draw_multiline_string(_font, card.position + Vector2(12, top_h + 15.0), TableGame.DEV_TEXT[kind], HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 8, 6, Color(INK, 0.92))
 		if kind == TableGame.Dev.FINDING:
-			_say(card.position + Vector2(0, card.size.y - 14.0), "1 PUNTO", 11, GOLD, true, HORIZONTAL_ALIGNMENT_CENTER, card.size.x)
+			_say(Vector2(card.position.x, card.end.y + 22.0), "1 PUNTO", 11, GOLD, true, HORIZONTAL_ALIGNMENT_CENTER, card_w)
 		else:
 			var can: bool = ready > 0 and not g.dev_played
-			_button(Rect2(card.position.x + 6.0, card.end.y - 36.0, card.size.x - 12.0, 30.0), "Gioca" if ready > 0 else "Dal prossimo", can, play_dev.bind(kind), can)
+			_button(Rect2(card.position.x + 2.0, card.end.y + 4.0, card_w - 4.0, 28.0), "Gioca" if ready > 0 else "Dal prossimo", can, play_dev.bind(kind), can)
 	if g.dev_played:
-		_say(Vector2(rect.position.x + 16.0, rect.end.y - 12.0), "Hai già giocato una carta in questo turno.", 11, DIM)
+		_say(Vector2(rect.position.x + 22.0, rect.end.y - 12.0), "Hai già giocato una carta in questo turno.", 11, DIM)
 
 
 ## La figura di ogni carta, disegnata a tratti.
@@ -1230,11 +1462,32 @@ func _draw_dev_art(c: Vector2, kind: int, tone: Color) -> void:
 
 
 
+func _draw_chat() -> void:
+	var rect: Rect2 = _open_panel(372.0, "Chat della stanza")
+	var shown: int = mini(_chat.size(), 9)
+	if shown == 0:
+		_say(rect.position + Vector2(22, 80), "Ancora nessun messaggio. Scrivi qui sotto o tocca una frase pronta.", 11, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 44.0)
+	for i: int in shown:
+		var line: Dictionary = _chat[_chat.size() - shown + i]
+		var y: float = rect.position.y + 74.0 + i * 22.0
+		var who: String = "%s: " % str(line["who"])
+		_say(Vector2(rect.position.x + 22.0, y), who, 12, line["color"], true)
+		var used: float = _bold.get_string_size(who, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		_say(Vector2(rect.position.x + 22.0 + used, y), str(line["text"]), 12, INK, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 44.0 - used)
+	var qw: float = (rect.size.x - 24.0 - 6.0) / 2.0
+	for i: int in CHAT_QUICK.size():
+		@warning_ignore("integer_division")
+		_button(Rect2(rect.position.x + 12.0 + (i % 2) * (qw + 6.0), rect.end.y - 118.0 + (i / 2) * 32.0, qw, 28.0), CHAT_QUICK[i], true, _chat_send.bind(CHAT_QUICK[i]))
+	_chat_edit.position = Vector2(rect.position.x + 12.0, rect.end.y - 50.0)
+	_chat_edit.size = Vector2(rect.size.x - 24.0 - 86.0, 40.0)
+	_button(Rect2(rect.end.x - 92.0, rect.end.y - 50.0, 80.0, 40.0), "Invia", true, func() -> void: _chat_send(_chat_edit.text), true)
+
+
 func _draw_help() -> void:
 	var rect: Rect2 = _open_panel(420.0, "Come si vince")
 	var y: float = rect.position.y + 72.0
 	for line: String in HELP:
-		draw_circle(Vector2(rect.position.x + 20.0, y - 4.0), 2.5, CYAN)
+		draw_circle(Vector2(rect.position.x + 20.0, y - 4.0), 2.5, LAMP)
 		draw_multiline_string(_font, Vector2(rect.position.x + 32.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 3, INK)
 		y += 22.0 * ceilf(_font.get_multiline_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13).y / _font.get_height(13)) + 6.0
 
@@ -1243,33 +1496,62 @@ func _draw_help() -> void:
 func _draw_over() -> void:
 	var g: TableGame = game
 	_hit(Rect2(Vector2.ZERO, size), func() -> void: pass)
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.01, 0.04, 0.7))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.01, 0.03, 0.74))
 	var tone: Color = colors[g.winner]
-	var rect := Rect2(20.0, size.y * 0.5 - 190.0, size.x - 40.0, 380.0)
-	for k: int in 5:
-		draw_circle(rect.position + Vector2(rect.size.x * 0.5, 50.0), 150.0 - k * 22.0, Color(tone, 0.025 + 0.012 * k))
-	_glass(rect, Color(0.04, 0.07, 0.13, 0.96), Color(tone, 0.8), true, 16)
-	_say(rect.position + Vector2(0, 30), "FINE PARTITA", 11, DIM, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
-	_say(rect.position + Vector2(0, 66), "HAI VINTO!" if g.winner == human else "VINCE %s" % g.names[g.winner].to_upper(), 28, tone, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
-	_say(rect.position + Vector2(0, 88), "in %d turni" % g.turn, 12, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
-	# La classifica: una riga a testa, il vincitore in cima.
+	var high: float = minf(size.y - 40.0, 214.0 + g.players * 52.0 + 150.0)
+	var rect := Rect2(14.0, (size.y - high) * 0.5, size.x - 28.0, high)
+	_glass(rect, Color(0.035, 0.05, 0.075, 1.0), Color(tone, 0.7), true, 12)
+	_hazard(Rect2(rect.position + Vector2(20, 14), Vector2(rect.size.x - 40.0, 6)))
+	_say(rect.position + Vector2(0, 42), "FINE PARTITA // %d TURNI" % g.turn, 11, DIM, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	_say(rect.position + Vector2(0, 76), "HAI VINTO!" if g.winner == human else "VINCE %s" % g.names[g.winner].to_upper(), 28, tone, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	# Il distintivo di chi ha vinto.
+	var badge := Rect2(rect.get_center().x - 96.0, rect.position.y + 86.0, 192.0, 22.0)
+	_box(badge, Color("120c04"), Color(GOLD, 0.7), 11)
+	_say(badge.position + Vector2(0, 15), "SALVATORE DEL SISTEMA", 10, GOLD, true, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x)
+	# La classifica: una riga a testa con da dove vengono i punti.
 	var rank: Array = range(g.players)
 	rank.sort_custom(func(a: int, b: int) -> bool: return g.points(a) > g.points(b) or (g.points(a) == g.points(b) and a < b))
 	for i: int in rank.size():
 		var p: int = rank[i]
-		var row := Rect2(rect.position.x + 14.0, rect.position.y + 108.0 + i * 46.0, rect.size.x - 28.0, 40.0)
-		_glass(row, Color(colors[p].r * 0.14, colors[p].g * 0.14, colors[p].b * 0.14 + 0.03, 0.9), Color(colors[p], 0.85 if p == g.winner else 0.3), false, 12)
-		_say(row.position + Vector2(12, 26), str(i + 1), 15, DIM, true)
-		draw_circle(row.position + Vector2(38, 20), 5.0, colors[p])
-		_say(row.position + Vector2(52, 26), g.names[p], 16, colors[p], true)
-		var extra: String = ("  sentiero" if g.route_holder == p else "") + ("  guardia" if g.guard_holder == p else "")
-		_say(row.position + Vector2(0, 25), extra, 10, DIM, false, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 86.0)
-		_say(row.position + Vector2(0, 27), "%d" % g.points(p), 20, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 40.0)
-		_say(row.position + Vector2(0, 26), "pt", 10, DIM, false, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 14.0)
-	var bw: float = (rect.size.x - 42.0) / 2.0
-	_button(Rect2(rect.position.x + 14.0, rect.end.y - 68.0, bw if not online else rect.size.x - 28.0, 52.0), "Menu", true, func() -> void: menu_requested.emit())
-	if not online:
-		_button(Rect2(rect.position.x + 28.0 + bw, rect.end.y - 68.0, bw, 52.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)
+		var row := Rect2(rect.position.x + 12.0, rect.position.y + 118.0 + i * 52.0, rect.size.x - 24.0, 46.0)
+		_glass(row, Color(colors[p].r * 0.1, colors[p].g * 0.1, colors[p].b * 0.1 + 0.02, 1.0), Color(colors[p], 0.85 if p == g.winner else 0.25), false, 8)
+		_say(row.position + Vector2(10, 21), str(i + 1), 14, DIM, true)
+		draw_circle(row.position + Vector2(32, 16), 4.5, colors[p])
+		_say(row.position + Vector2(42, 21), g.names[p], 15, colors[p], true)
+		var detail: Dictionary = g.points_detail(p)
+		var parts: PackedStringArray = []
+		parts.append("%d avamposti" % int(detail.get("outpost_count", 0)))
+		parts.append("%d città" % int(detail.get("city_count", 0)))
+		if int(detail.get("cards", 0)) > 0:
+			parts.append("%d scoperte" % int(detail.get("cards", 0)))
+		if int(detail.get("longest", 0)) > 0:
+			parts.append("rotta +2")
+		if int(detail.get("guard", 0)) > 0:
+			parts.append("guardia +2")
+		_say(row.position + Vector2(10, 38), " · ".join(parts), 10, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 60.0)
+		_say(row.position + Vector2(0, 31), "%02d" % g.points(p), 22, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 12.0)
+	# I tiri della partita: quante volte è uscito ogni numero.
+	var chart := Rect2(rect.position.x + 12.0, rect.position.y + 124.0 + rank.size() * 52.0, rect.size.x - 24.0, 78.0)
+	_box(chart, Color("0b0f15"), Color(1, 1, 1, 0.08), 6)
+	_say(chart.position + Vector2(8, 13), "TIRI DELLA PARTITA", 8, DIM, true)
+	var most: int = 1
+	for n: int in range(2, 13):
+		most = maxi(most, g.roll_counts[n])
+	var bar_w: float = (chart.size.x - 16.0) / 11.0
+	for n: int in range(2, 13):
+		var x: float = chart.position.x + 8.0 + (n - 2) * bar_w
+		var tall: float = 34.0 * g.roll_counts[n] / most
+		draw_rect(Rect2(x + 3.0, chart.end.y - 16.0 - tall, bar_w - 6.0, tall), RED if n == 7 else (LAMP if n == 6 or n == 8 else Color(0.6, 0.64, 0.7)))
+		_say(Vector2(x, chart.end.y - 4.0), str(n), 9, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, bar_w)
+		if g.roll_counts[n] > 0:
+			_say(Vector2(x, chart.end.y - 19.0 - tall), str(g.roll_counts[n]), 8, INK, false, HORIZONTAL_ALIGNMENT_CENTER, bar_w)
+	var bw: float = (rect.size.x - 36.0) / 3.0
+	if online:
+		_button(Rect2(rect.position.x + 12.0, rect.end.y - 60.0, rect.size.x - 24.0, 48.0), "Menu", true, func() -> void: menu_requested.emit(), true)
+	else:
+		_button(Rect2(rect.position.x + 12.0, rect.end.y - 60.0, bw, 48.0), "Menu", true, func() -> void: menu_requested.emit())
+		_button(Rect2(rect.position.x + 18.0 + bw, rect.end.y - 60.0, bw, 48.0), "Stesso seme", true, func() -> void: start(g.seed_used))
+		_button(Rect2(rect.position.x + 24.0 + bw * 2.0, rect.end.y - 60.0, bw, 48.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)
 
 
 ## Il Big Bang a inizio partita: un lampo al centro, la materia che vola via, poi resta il pianeta ancora vuoto.

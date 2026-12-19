@@ -345,6 +345,7 @@ func _build_table() -> void:
 	_table.net = _net
 	_net.command_received.connect(_table.receive)
 	_net.seat_left.connect(_table.seat_left)
+	_net.chat_received.connect(_table.receive_chat)
 	_net.failed.connect(_table.go_offline)
 	_net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array) -> void:
 		if Cosmos.is_universal():
