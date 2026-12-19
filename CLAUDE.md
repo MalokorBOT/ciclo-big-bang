@@ -203,7 +203,22 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   Le espansioni si escludono (un solo valore `expansion`). `tests/table_shot.tscn -- cartella seme 1 2` la gioca;
   `tests/net_test.gd -- server=... [navigatori|cavalieri]` la prova in rete (il server accetta 60 messaggi al
   secondo per collegamento: la prova resta sotto; un comando senza risposta per 10 s non ferma più la partita).
-  Espansione 3 (Pirati ed Esploratori): non ancora costruita.
+  Espansione 3 «Pirati ed Esploratori» (`systems/table_explorers.gd` = `TableExplorers`, statiche che prendono la
+  partita; `systems/table_explorers_bot.gd`; `test_table_esploratori`; `table_report.gd -- 60 1 esploratori
+  [missioni0..3]`): plancia a 37 caselle con la terra di casa a ovest, il Vuoto e due regioni di Settori inesplorati
+  (`TableBoard.hidden`, `shown_terrain()`: chi disegna non legge mai `nature`; terreni `UNKNOWN`, `LAIR`, `COLONY`,
+  `PLASMA`; `council_hex`, `perk`). Niente città, carte, Razziatore, sentiero più lungo. Spazioporto
+  (`vertex_level` 2, verbo `spaceport`), Navette con indice stabile in `xship_owner/edge/moves/cargo` (non in
+  `edge_ship`; più Navette sullo stesso lato; verbi `build_ship`, `sail` un passo alla volta con `tribute`),
+  carichi Pioniere, Equipaggio, Plasma, Spezia (`settler`, `crew`, `land`, `load`, `deliver`, `unload_crew`,
+  `trade_crew`), scoperta dei settori (`reveal_serial`, `last_reveal`), Crediti (`credits`, `credit_buy`; 1 a chi
+  non riceve niente), Corsaro sul 7 (`pirate`, tributo, `fight`, `last_fight`), tre missioni Covi, Plasma, Spezie
+  (`missions` 0..3, `mission_points`, `encomio()`), meta 17. `TableExplorers.ship_actions(g, p, nave)` dice tutto
+  quello che una Navetta può fare. In `TableView`: modi `port` e `xship`; a turno aperto un tocco sul lato sceglie
+  la Navetta (`_ship_sel`, `tap_sea`), un tocco su un lato verde la muove (`_sail_queue`, un passo per volta anche
+  in rete), il dock diventa quello della Navetta (`_draw_explorer_dock`, `ship_do`); pannelli `credits` e
+  `missions`; `_draw_sector`, `_draw_ships`. `tests/tap_test.gd` prova questi tocchi senza schermo;
+  `tests/table_shot.tscn -- cartella seme 1 3` la gioca; `tests/net_test.gd -- server=... esploratori` in rete.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

@@ -110,6 +110,31 @@ func _process(_delta: float) -> void:
 					if _once("k4_sentinella"): return
 				_table.set("_mode", &"")
 				if g.attacks > 0 and _once("k5_dopo_attacco"): return
+			if g.expansion == TableExplorers.ID:
+				# Pirati ed Esploratori: i due pannelli, una Navetta scelta, una con il carico.
+				if g.turn > 8 and not _shots.has("x1_missioni"):
+					_table.set("_panel", &"missions")
+					if _once("x1_missioni"): return
+				if g.credits[0] >= 2 and not _shots.has("x2_crediti"):
+					_table.set("_panel", &"credits")
+					if _once("x2_crediti"): return
+				_table.set("_panel", &"")
+				for k: int in TableExplorers.ships_of(g, 0):
+					var acts: Dictionary = TableExplorers.ship_actions(g, 0, k)
+					var reach: PackedInt32Array = acts["reach"]
+					var cargo: PackedInt32Array = acts["cargo"]
+					if not reach.is_empty() and not _shots.has("x3_navetta"):
+						_table.set("_ship_sel", k)
+						if _once("x3_navetta"): return
+					if not cargo.is_empty() and not _shots.has("x4_carico"):
+						_table.set("_ship_sel", k)
+						if _once("x4_carico"): return
+				_table.set("_ship_sel", -1)
+				if g.reveal_serial >= 6 and _once("x5_scoperte"): return
+				if TableExplorers.spaceport_spots(g, 0).size() > 0 and not _shots.has("x6_spazioporto"):
+					_table.set("_mode", &"port")
+					if _once("x6_spazioporto"): return
+					_table.set("_mode", &"")
 			if g.public_points(0) >= 5 and _once("4b_meta_partita"): return
 	var cmd: Dictionary = TableBot.next_command(g, 0)
 	var why: String = _table.send(cmd)

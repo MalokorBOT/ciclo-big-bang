@@ -215,7 +215,7 @@ func _show(page: StringName) -> void:
 func _refresh_rules() -> void:
 	var rules: String = "Meta %d punti · eventi sul 7: %s" % [TableView.match_points, "sì" if TableView.match_events else "no"]
 	_play.note = "Da solo contro tre rivali · meta %d punti" % TableView.match_points
-	_config.note = rules + (" · Navigatori" if TableView.match_expansion == 1 else (" · Città e Cavalieri" if TableView.match_expansion == 2 else " · gioco base"))
+	_config.note = rules + (" · Navigatori" if TableView.match_expansion == 1 else (" · Città e Cavalieri" if TableView.match_expansion == 2 else (" · Pirati ed Esploratori" if TableView.match_expansion == 3 else " · gioco base")))
 	var room_points: int = int(net.options.get("points", 10)) if net != null else 10
 	var room_events: bool = bool(net.options.get("events", false)) if net != null else false
 	var in_room: bool = _pages[&"room"].visible
@@ -229,7 +229,7 @@ func _refresh_rules() -> void:
 	for plate: MenuPlate in _sea_plates:
 		var which: int = int(plate.get_meta(&"exp", 1))
 		var sea_on: bool = (room_sea if plate.get_meta(&"room", false) else TableView.match_expansion) == which
-		plate.text = "%s: %s" % ["Espansione Navigatori" if which == 1 else "Città e Cavalieri", "sì" if sea_on else "no"]
+		plate.text = "%s: %s" % ["Espansione Navigatori" if which == 1 else ("Città e Cavalieri" if which == 2 else "Pirati ed Esploratori"), "sì" if sea_on else "no"]
 		plate.lamp = sea_on
 	_sound.text = "ON" if _volume > 0.0 else "OFF"
 	var who: String = _name_edit.text.strip_edges() if _name_edit.text.strip_edges() != "" else "TU"
@@ -297,10 +297,13 @@ func _build_config(holder: Control) -> void:
 	towns.note = "Merci, Sviluppi, Sentinelle, Mura, Metropoli e la Flotta che attacca · meta 13"
 	towns.set_meta(&"exp", 2)
 	_sea_plates.append(towns)
-	for expansion: String in ["Pirati ed Esploratori"]:
-		var plate: MenuPlate = _button(page, expansion, func() -> void: pass, false, &"folder")
-		plate.disabled = true
-		plate.tag = "[IN COSTRUZIONE]"
+	var scouts: MenuPlate = _button(page, "", func() -> void:
+		TableView.match_expansion = 0 if TableView.match_expansion == 3 else 3
+		_save_options()
+		_refresh_rules(), false, &"folder")
+	scouts.note = "Settori da scoprire, Spazioporti, Navette, Crediti e missioni · meta 17"
+	scouts.set_meta(&"exp", 3)
+	_sea_plates.append(scouts)
 	_button(page, "Indietro", show_home, false, &"back")
 
 
@@ -385,6 +388,12 @@ func _build_room(holder: Control) -> void:
 	towns.set_meta(&"exp", 2)
 	towns.custom_minimum_size.y = 42
 	_sea_plates.append(towns)
+	var scouts: MenuPlate = _button(page, "", func() -> void:
+		net.set_options(int(net.options.get("points", 10)), bool(net.options.get("events", false)), 0 if int(net.options.get("expansion", 0)) == 3 else 3))
+	scouts.set_meta(&"room", true)
+	scouts.set_meta(&"exp", 3)
+	scouts.custom_minimum_size.y = 42
+	_sea_plates.append(scouts)
 	_room_rules = _text(page, "Le regole le sceglie chi ha creato la stanza.", 12, UiTheme.DIM)
 	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true, &"bang")
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
@@ -564,7 +573,7 @@ func _load_options() -> void:
 		_name_edit.text = str(file.get_value("rete", "nome", ""))
 		TableView.match_points = clampi(int(file.get_value("partita", "punti", 10)), 5, 20)
 		TableView.match_events = bool(file.get_value("partita", "eventi", false))
-		TableView.match_expansion = clampi(int(file.get_value("partita", "espansione", 0)), 0, 2)
+		TableView.match_expansion = clampi(int(file.get_value("partita", "espansione", 0)), 0, 3)
 	(_pages[&"options"].get_node("Volume") as HSlider).set_value_no_signal(_volume)
 	_apply_volume()
 

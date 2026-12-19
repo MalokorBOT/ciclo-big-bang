@@ -34,11 +34,12 @@ const COST_SHIP: Array[int] = [1, 1, 0, 0, 0]
 const SHIPS: int = 15
 ## Punti per il primo avamposto fondato su ogni Frammento (una volta per giocatore e per Frammento).
 const ISLAND_POINTS: int = 2
-const EXPANSION_NAMES: Array[String] = ["Gioco base", "Navigatori", "Città e Cavalieri"]
+const EXPANSION_NAMES: Array[String] = ["Gioco base", "Navigatori", "Città e Cavalieri", "Pirati ed Esploratori"]
 const EXPANSION_TEXT: Array[String] = [
 	"La plancia classica di 19 caselle.",
 	"Plancia più grande con il Vuoto in mezzo: le Navette lo attraversano, i Frammenti danno 2 punti a chi ci arriva, i Giacimenti danno una risorsa a scelta e il Corsaro ferma le Navette.",
 	"Le città producono Merci per gli Sviluppi e le Metropoli, le Sentinelle difendono dalla Flotta degli invasori, e le carte progresso si pescano con il dado degli eventi. Si vince a 13 punti.",
+	"Una terra di casa e tanti Settori inesplorati: dagli Spazioporti partono le Navette che scoprono il Vuoto, portano Pionieri, Equipaggi, Plasma e Spezie, e tengono testa al Corsaro. Niente città né carte: si vince a 17 punti con tre missioni.",
 ]
 const BANK_EACH: int = 19
 const TRAILS: int = 15
@@ -189,6 +190,42 @@ var roll_stage: int = 0
 var discard_to: int = -1
 var _discard_card: bool = false
 
+## ---- Espansione 3 «Pirati ed Esploratori» (regole in TableExplorers; tutto resta a zero con le altre espansioni) ----
+## Quante missioni sono accese (0..3, nell'ordine Covi, Plasma, Spezie): verbo "missions" prima del primo tiro.
+var missions: int = 0
+## I Crediti di ogni giocatore (non sono carte: non contano per il 7 e non si rubano) e quanti ne ha incassati in tutto.
+var credits := PackedInt32Array()
+var credits_earned := PackedInt32Array()
+## Le Navette, una riga per Navetta (l'indice è il suo numero e non cambia mai): padrone, lato dove sta, passi che
+## le restano in questo turno, carico (fino a due tra TableExplorers.Cargo).
+var xship_owner := PackedInt32Array()
+var xship_edge := PackedInt32Array()
+var xship_moves := PackedInt32Array()
+var xship_cargo: Array[PackedInt32Array] = []
+## 1 = su quel Banco di plasma c'è un gettone da caricare (per casella).
+var plasma_at := PackedByteArray()
+## Gli Equipaggi sbarcati su ogni Covo: l'elenco dei padroni, nell'ordine di arrivo (per casella).
+var lair_crews: Array[PackedInt32Array] = []
+## Chi ha già lasciato un Equipaggio in ogni Colonia aliena (per casella, bit p = giocatore p).
+var colony_crew := PackedInt32Array()
+## I vantaggi delle Colonie che ogni giocatore ha (bit = TableExplorers.Perk).
+var perks := PackedInt32Array()
+## I punti di ogni giocatore sulle tre missioni: mission_points[p][m].
+var mission_points: Array[PackedInt32Array] = []
+## Vero se chi è di turno ha già usato il tributo gratis del Salvacondotto.
+var tribute_used: bool = false
+## L'ultimo scontro con il Corsaro: turn, p, ship, die, need, won (vuoto = nessuno finora).
+var last_fight: Dictionary = {}
+## L'ultimo settore scoperto: x casella, y giocatore, z terreno; reveal_serial cresce a ogni scoperta.
+var last_reveal := Vector3i(-1, -1, -1)
+var reveal_serial: int = 0
+## I Crediti che l'ultimo tiro ha dato a ognuno (Giacimenti e consolazione).
+var last_credits := PackedInt32Array()
+## Conti per il resoconto: Covi conquistati, Plasma e Spezie consegnati da ognuno.
+var lairs_conquered: int = 0
+var plasma_delivered := PackedInt32Array()
+var spice_delivered := PackedInt32Array()
+
 var _rng := RandomNumberGenerator.new()
 var _raider_back: Phase = Phase.MAIN
 var _opening_rolled: bool = false
@@ -238,6 +275,14 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 		progress.append(PackedInt32Array())
 	for t: int in TableKnights.GOODS:
 		progress_decks.append(PackedInt32Array())
+	credits.resize(players)
+	credits_earned.resize(players)
+	perks.resize(players)
+	last_credits.resize(players)
+	plasma_delivered.resize(players)
+	spice_delivered.resize(players)
+	for p: int in players:
+		mission_points.append(_zeros(TableExplorers.MISSIONS))
 	for p: int in players:
 		ships_left.append(SHIPS)
 	for p: int in players:
@@ -308,6 +353,8 @@ func digest() -> String:
 	# Lo stato di Città e Cavalieri si aggiunge solo con quell'espansione: le altre impronte non cambiano.
 	if expansion == TableKnights.ID:
 		state.append_array(TableKnights.digest_state(self))
+	elif expansion == TableExplorers.ID:
+		state.append_array(TableExplorers.digest_state(self))
 	return str(state).md5_text()
 
 
@@ -351,6 +398,8 @@ func public_points(p: int) -> int:
 	total += island_bonus[p]
 	if expansion == TableKnights.ID:
 		total += TableKnights.extra_points(self, p)
+	elif expansion == TableExplorers.ID:
+		total += TableExplorers.extra_points(self, p)
 	if route_holder == p:
 		total += 2
 	if guard_holder == p:
@@ -362,6 +411,8 @@ func public_points(p: int) -> int:
 ## outpost_count e city_count), cards le Scoperte, longest e guard 2 oppure 0, islands i punti dei Frammenti
 ## (Navigatori: 2 per ogni Frammento raggiunto). Città e Cavalieri: metropolis (2 per Metropoli), defender (gettoni
 ## Difensore), progress (carte progresso da 1 punto), merchant (1 se ha l'Emporio). total è sempre points(p).
+## Pirati ed Esploratori: le stesse chiavi più spaceports (2 per Spazioporto, uguale a cities), spaceport_count,
+## missions (somma dei punti missione), mission_points (i tre conti), encomi (1 per Encomio).
 func points_detail(p: int) -> Dictionary:
 	var outpost_count: int = 0
 	var city_count: int = 0
@@ -370,6 +421,8 @@ func points_detail(p: int) -> Dictionary:
 			outpost_count += 1 if vertex_level[v] == 1 else 0
 			city_count += 1 if vertex_level[v] == 2 else 0
 	var total: int = points(p)
+	if expansion == TableExplorers.ID:
+		return TableExplorers.points_detail(self, p, outpost_count, city_count)
 	return {
 		"outposts": outpost_count, "cities": city_count * 2,
 		"cards": total - public_points(p),
@@ -457,6 +510,8 @@ func spot_free(v: int) -> bool:
 
 ## Dove si può fondare durante la fondazione iniziale. Con i Navigatori solo sulla terra principale.
 func free_spots() -> PackedInt32Array:
+	if expansion == TableExplorers.ID:
+		return TableExplorers.setup_spots(self)
 	var out := PackedInt32Array()
 	for v: int in vertex_owner.size():
 		if spot_free(v) and (expansion == 0 or board.vertex_island(v) == 0):
@@ -504,6 +559,8 @@ func setup_edges() -> PackedInt32Array:
 
 ## I lati dove, al posto della rotta, può andare una Navetta dopo l'avamposto appena fondato (vuoto senza espansione).
 func setup_ship_edges() -> PackedInt32Array:
+	if expansion == TableExplorers.ID:
+		return TableExplorers.setup_ship_edges(self)
 	var out := PackedInt32Array()
 	if expansion == 1 and last_spot >= 0:
 		for e: int in board.vertex_edges[last_spot]:
@@ -572,12 +629,12 @@ func ship_moves(p: int, from: int) -> PackedInt32Array:
 
 ## Vero se chi deve muovere il Razziatore può scegliere di muovere invece il Corsaro (verbo "pirate").
 func can_pirate() -> bool:
-	return expansion == 1 and phase == Phase.RAIDER
+	return (expansion == 1 or expansion == TableExplorers.ID) and phase == Phase.RAIDER
 
 
 ## Vero se il Corsaro può andare su quella casella: è Vuoto e non è dove sta già.
 func pirate_allowed(hex: int) -> bool:
-	return expansion == 1 and hex >= 0 and hex < board.hexes.size() and board.sea[hex] == 1 and hex != pirate_hex
+	return (expansion == 1 or expansion == TableExplorers.ID) and hex >= 0 and hex < board.hexes.size() and board.sea[hex] == 1 and hex != pirate_hex
 
 
 func pirate_hexes() -> PackedInt32Array:
@@ -590,6 +647,8 @@ func pirate_hexes() -> PackedInt32Array:
 
 ## Chi si può derubare mettendo il Corsaro su una casella: chi ha una Navetta su un suo lato e ha risorse in mano.
 func pirate_victims(hex: int, p: int) -> PackedInt32Array:
+	if expansion == TableExplorers.ID:
+		return TableExplorers.pirate_victims(self, hex, p)
 	var out := PackedInt32Array()
 	if hex < 0 or hex >= board.hexes.size():
 		return out
@@ -664,10 +723,16 @@ func _apply(cmd: Dictionary) -> String:
 		return "Giocatore sconosciuto."
 	if verb == "expansion":
 		return _set_expansion(int(cmd.get("id", 0)))
+	if verb == "missions":
+		return TableExplorers.set_missions(self, int(cmd.get("count", TableExplorers.MISSIONS)))
 	if expansion == TableKnights.ID:
 		var special: String = TableKnights.apply(self, p, verb, cmd)
 		if special != TableKnights.PASS:
 			return special
+	elif expansion == TableExplorers.ID:
+		var explorer: String = TableExplorers.apply(self, p, verb, cmd)
+		if explorer != TableExplorers.PASS:
+			return explorer
 	if verb == "gold" or gold_pending():
 		return _gold(p, int(cmd.get("res", -1))) if verb == "gold" else "Prima si scelgono le risorse dei Giacimenti."
 	if verb == "discard":
@@ -739,13 +804,22 @@ func _set_expansion(id: int) -> String:
 		return "L'espansione si decide prima del primo tiro."
 	if id < 0 or id >= EXPANSION_NAMES.size():
 		return "Questa espansione non c'è ancora."
+	# Pirati ed Esploratori: tre missioni e 17 punti, se nessuno ha già scelto altro; spegnendola si torna a 10.
+	if id != TableExplorers.ID and expansion == TableExplorers.ID:
+		if goal == TableExplorers.GOALS[missions]:
+			goal = GOAL
+		missions = 0
 	# Città e Cavalieri si vince a 13 punti, se nessuno ha già scelto altro; spegnendola si torna a 10.
 	if id == TableKnights.ID and expansion != id and goal == GOAL:
 		goal = TableKnights.GOAL
 	elif id != TableKnights.ID and expansion == TableKnights.ID and goal == TableKnights.GOAL:
 		goal = GOAL
+	if id == TableExplorers.ID and expansion != id:
+		missions = TableExplorers.MISSIONS
+		if goal == GOAL:
+			goal = TableExplorers.GOALS[missions]
 	expansion = id
-	if id == TableKnights.ID:
+	if id == TableKnights.ID or id == TableExplorers.ID:
 		events_on = false
 	_say("Si gioca con: %s." % EXPANSION_NAMES[id])
 	return ""
@@ -757,6 +831,8 @@ func _set_events(on: bool) -> String:
 		return "Gli eventi cosmici si decidono prima del primo tiro."
 	if on and expansion == TableKnights.ID:
 		return "Con Città e Cavalieri gli eventi cosmici non si usano."
+	if on and expansion == TableExplorers.ID:
+		return "Con Pirati ed Esploratori gli eventi cosmici non si usano."
 	events_on = on
 	_say("Eventi cosmici sul 7: %s." % ("accesi" if on else "spenti"))
 	return ""
@@ -807,7 +883,7 @@ func _choose_system(p: int, index: int) -> String:
 		return "Sistema non valido."
 	system = index
 	var chosen: Dictionary = offers[index]
-	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"], expansion)
+	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"], expansion, missions)
 	raider_hex = board.waste
 	if expansion != 0:
 		# La plancia dell'espansione ha più angoli e lati: le tabelle dei pezzi si rifanno sulla sua misura.
@@ -823,6 +899,8 @@ func _choose_system(p: int, index: int) -> String:
 		ship_turn.fill(-1)
 	if expansion == TableKnights.ID:
 		TableKnights.prepare(self)
+	elif expansion == TableExplorers.ID:
+		TableExplorers.prepare(self)
 	phase = Phase.SPOT
 	_say("%s sceglie %s. Comincia la fondazione." % [names[p], chosen["name"]])
 	return ""
@@ -868,6 +946,12 @@ func _setup_piece(p: int, e: int, ship: bool) -> String:
 			return "La rotta deve partire dall'avamposto appena fondato."
 		edge_owner[e] = p
 		trails_left[p] -= 1
+	_setup_done(p)
+	return ""
+
+
+## Chiude una fondazione iniziale (dopo la rotta o la Navetta): risorse della seconda, poi tocca al prossimo.
+func _setup_done(p: int) -> void:
 	# La seconda fondazione porta subito una risorsa per ogni casella vicina.
 	if setup_index >= players:
 		for h: int in board.vertex_hexes[last_spot]:
@@ -886,7 +970,6 @@ func _setup_piece(p: int, e: int, ship: bool) -> String:
 	else:
 		current = order[setup_index]
 		phase = Phase.SPOT
-	return ""
 
 
 func _roll(p: int) -> String:
@@ -1545,6 +1628,9 @@ func _reaches(p: int, v: int, skip: int) -> bool:
 
 
 func _update_routes() -> void:
+	# Pirati ed Esploratori: la rotta più lunga non esiste.
+	if expansion == TableExplorers.ID:
+		return
 	for p: int in players:
 		var best: int = 0
 		var used: Dictionary[int, bool] = {}

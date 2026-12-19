@@ -60,6 +60,8 @@ func _step() -> void:
 				_nets[0].set_options(12, true, 1)
 			if OS.get_cmdline_user_args().has("cavalieri"):
 				_nets[0].set_options(10, false, 2)
+			if OS.get_cmdline_user_args().has("esploratori"):
+				_nets[0].set_options(10, false, 3)
 			_nets[0].start_game()
 	var done: int = 0
 	for view: TableView in _views:

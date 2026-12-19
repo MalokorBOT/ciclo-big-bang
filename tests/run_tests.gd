@@ -49,6 +49,7 @@ const TESTS: Array[String] = [
 	"test_table_goal",
 	"test_table_navigatori",
 	"test_table_cavalieri",
+	"test_table_esploratori",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1544,7 +1545,7 @@ func _nav_set_post(g: TableGame, p: int, v: int, level: int = 1) -> void:
 func test_table_navigatori() -> bool:
 	# Il verbo: prima del primo tiro, da qualunque posto, e va nel registro.
 	var g := TableGame.new(7)
-	check(g.expansion == 0 and g.command({"p": 1, "verb": "expansion", "id": 3}) != "" and g.command({"p": 1, "verb": "expansion", "id": -1}) != "" and g.record.is_empty(), "navigatori: un'espansione che non c'è è rifiutata")
+	check(g.expansion == 0 and g.command({"p": 1, "verb": "expansion", "id": 4}) != "" and g.command({"p": 1, "verb": "expansion", "id": -1}) != "" and g.record.is_empty(), "navigatori: un'espansione che non c'è è rifiutata")
 	check(g.command({"p": 2, "verb": "expansion", "id": 1}) == "" and g.expansion == 1 and g.record.size() == 1, "navigatori: si accende prima del primo tiro e va nel registro")
 	check(g.command({"p": 3, "verb": "expansion", "id": 0}) == "" and g.expansion == 0 and g.command({"p": 0, "verb": "expansion", "id": 1}) == "", "navigatori: si può spegnere e riaccendere")
 	check(g.command({"p": 0, "verb": "build_ship", "at": 0}) != "" and g.command({"p": 0, "verb": "gold", "res": 0}) != "", "navigatori: niente Navette né Giacimenti prima di giocare")
@@ -2030,7 +2031,7 @@ func _k_sorted(list: PackedInt32Array) -> PackedInt32Array:
 func test_table_cavalieri() -> bool:
 	# --- Il verbo, i punti per vincere, gli eventi ---
 	var g := TableGame.new(11)
-	check(g.command({"p": 1, "verb": "expansion", "id": 3}) != "" and g.command({"p": 1, "verb": "expansion", "id": 2}) == "" and g.expansion == 2 and g.goal == 13, "cavalieri: si accende con il verbo expansion e porta il traguardo a 13")
+	check(g.command({"p": 1, "verb": "expansion", "id": 4}) != "" and g.command({"p": 1, "verb": "expansion", "id": 2}) == "" and g.expansion == 2 and g.goal == 13, "cavalieri: si accende con il verbo expansion e porta il traguardo a 13")
 	check(g.command({"p": 0, "verb": "events", "on": true}) != "" and not g.events_on, "cavalieri: gli eventi cosmici non si accendono insieme")
 	check(g.command({"p": 0, "verb": "expansion", "id": 0}) == "" and g.goal == 10 and g.command({"p": 0, "verb": "goal", "points": 11}) == "" and g.command({"p": 0, "verb": "expansion", "id": 2}) == "" and g.goal == 11, "cavalieri: spenta torna a 10; un traguardo scelto a mano resta")
 	check(g.command({"p": 0, "verb": "goal", "points": 15}) == "" and g.goal == 15, "cavalieri: il traguardo si può ancora cambiare dopo")
@@ -2681,6 +2682,607 @@ func test_table_cavalieri() -> bool:
 	check(differs == 14, "cavalieri: l'espansione entra nell'impronta della partita")
 	check(sums == 14, "cavalieri: risorse, merci, carte progresso, pezzi e Metropoli tornano a fine partita (%d)" % sums)
 	check(knights_built > 0 and cards_played > 0 and improvements > 0 and fleet_attacks > 0, "cavalieri: i bot arruolano Sentinelle, comprano Sviluppi, giocano carte e affrontano la Flotta (%d, %d, %d, %d)" % [knights_built, improvements, cards_played, fleet_attacks])
+	return true
+
+
+## Pirati ed Esploratori: una partita con le fondazioni già fatte dai bot, ferma al primo tiro.
+func _x_game(game_seed: int, missions: int = 3) -> TableGame:
+	var g := TableGame.new(game_seed)
+	g.command({"p": 0, "verb": "expansion", "id": TableExplorers.ID})
+	if missions != 3:
+		g.command({"p": 0, "verb": "missions", "count": missions})
+	var guard: int = 0
+	while g.phase != TableGame.Phase.ROLL and guard < 400:
+		g.command(TableBot.next_command(g, g.actor()))
+		guard += 1
+	return g
+
+
+## Un lato che tocca il Vuoto su una casella (-1 = non ce n'è).
+func _x_edge_of(g: TableGame, hex: int) -> int:
+	for e: int in g.board.hex_edges[hex]:
+		if g.board.edge_sea(e) and not TableExplorers.edge_unknown(g, e):
+			return e
+	return -1
+
+
+func _x_hand(g: TableGame, p: int, cards: Array) -> void:
+	for r: int in 5:
+		g.bank[r] += g.hand[p][r] - int(cards[r])
+		g.hand[p][r] = int(cards[r])
+
+
+func test_table_esploratori() -> bool:
+	var T := TableBoard.Terrain
+	var X := TableExplorers
+	# --- Il verbo, le missioni e il traguardo ---
+	var o := TableGame.new(7)
+	check(o.command({"p": 1, "verb": "missions", "count": 2}) != "" and o.record.is_empty(), "esploratori: le missioni senza l'espansione sono rifiutate")
+	check(o.command({"p": 1, "verb": "events", "on": true}) == "" and o.command({"p": 2, "verb": "expansion", "id": 3}) == "" and o.expansion == 3 and o.missions == 3 and o.goal == 17 and not o.events_on, "esploratori: si accende con expansion 3, tre missioni, 17 punti, eventi spenti")
+	check(o.command({"p": 0, "verb": "events", "on": true}) != "" and not o.events_on, "esploratori: gli eventi cosmici sono rifiutati")
+	var goals: Array[int] = []
+	for n: int in [0, 1, 2, 3]:
+		o.command({"p": 0, "verb": "missions", "count": n})
+		goals.append(o.goal)
+	check(goals == [12, 14, 15, 17] and o.command({"p": 0, "verb": "missions", "count": 4}) != "" and o.command({"p": 0, "verb": "missions", "count": -1}) != "", "esploratori: 12, 14, 15, 17 punti secondo le missioni (%s)" % [goals])
+	o.command({"p": 0, "verb": "goal", "points": 11})
+	o.command({"p": 0, "verb": "missions", "count": 1})
+	check(o.goal == 11 and o.missions == 1, "esploratori: un traguardo scelto a mano resta")
+	o.command({"p": 0, "verb": "goal", "points": 14})
+	check(o.command({"p": 0, "verb": "expansion", "id": 0}) == "" and o.goal == 10 and o.missions == 0, "esploratori: spenta, si torna a 10 punti e niente missioni")
+	o.command({"p": 0, "verb": "expansion", "id": 3})
+	check(o.command({"p": 0, "verb": "expansion", "id": 2}) == "" and o.goal == 13 and o.command({"p": 0, "verb": "expansion", "id": 3}) == "" and o.goal == 17, "esploratori: passando da e a Città e Cavalieri il traguardo segue (13, 17)")
+	o.command({"p": o.current, "verb": "start_roll"})
+	check(o.command({"p": 0, "verb": "missions", "count": 1}) != "" and o.missions == 3, "esploratori: le missioni si decidono prima del primo tiro")
+	check(TableGame.EXPANSION_NAMES[3] == "Pirati ed Esploratori" and TableGame.EXPANSION_TEXT.size() == 4 and X.MISSION_NAMES.size() == 3 and X.CARGO_NAMES.size() == 4 and X.PERK_NAMES.size() == 3 and TableBoard.TERRAIN_NAMES.size() == T.size(), "esploratori: nomi e testi ci sono")
+
+	# --- La plancia: 30 semi per 3 sistemi ---
+	var boards: int = 0
+	var shape_ok: int = 0
+	var home_ok: int = 0
+	var apart_ok: int = 0
+	var nature_ok: int = 0
+	var council_ok: int = 0
+	var harbor_ok: int = 0
+	var same_ok: int = 0
+	var few_ok: int = 0
+	for s: int in range(1, 31):
+		for offer: Dictionary in TableSystem.offers(s):
+			boards += 1
+			var b: TableBoard = TableBoard.make(s, offer["mix"], offer["harbors"], offer["drop"], 3, 3)
+			shape_ok += 1 if b.hexes.size() == 37 and b.vertex_pos.size() == 96 and b.edge_a.size() == 132 and b.hidden.size() == 37 and b.nature.size() == 37 and b.waste == -1 else 0
+			var home: int = 0
+			var kinds: Dictionary[int, bool] = {}
+			var home_right: bool = true
+			var apart: bool = true
+			var sizes: Array[int] = [0, 0, 0]
+			var counts: Dictionary[int, int] = {}
+			var per_region: Array = [{}, {}, {}]
+			var perks: Array[int] = []
+			var banks: int = 0
+			var banks_right: bool = true
+			for h: int in 37:
+				if b.island[h] == 0:
+					home += 1
+					kinds[b.terrain[h]] = true
+					home_right = home_right and b.hidden[h] == 0 and b.sea[h] == 0 and b.terrain[h] < 5 and b.token[h] >= 2 and b.token[h] <= 12 and b.token[h] != 7 and b.region[h] == 0
+				if b.hidden[h] == 1:
+					sizes[b.region[h]] += 1
+					counts[b.nature[h]] = int(counts.get(b.nature[h], 0)) + 1
+					(per_region[b.region[h]] as Dictionary)[b.nature[h]] = true
+					apart = apart and b.region[h] >= 1 and b.terrain[h] == T.UNKNOWN and b.shown_terrain(h) == T.UNKNOWN and b.token[h] == 0 and b.sea[h] == 0 and b.island[h] == -1 and not b.is_land(h)
+					for n: int in b.hex_neighbors[h]:
+						apart = apart and b.island[n] != 0 and (b.hidden[n] == 0 or b.region[n] == b.region[h])
+					if b.nature[h] == T.COLONY:
+						perks.append(b.perk[h])
+				elif b.island[h] != 0:
+					apart = apart and b.sea[h] == 1 and (b.terrain[h] == T.VOID or b.terrain[h] == T.PLASMA) and b.shown_terrain(h) == b.terrain[h]
+					if b.terrain[h] == T.PLASMA:
+						banks += 1
+						banks_right = banks_right and b.token[h] > 0 and not b.hex_neighbors[h].has(b.council_hex)
+			home_ok += 1 if home >= 9 and home <= 11 and kinds.size() == 5 and home_right and not b._hot_neighbors() else 0
+			apart_ok += 1 if apart and sizes[0] == 0 and sizes[1] >= 5 and sizes[2] >= 5 else 0
+			var lands: int = 0
+			for t: int in 5:
+				lands += int(counts.get(t, 0))
+			perks.sort()
+			var each: bool = true
+			for k: int in [1, 2]:
+				each = each and (per_region[k] as Dictionary).has(T.GOLD) and (per_region[k] as Dictionary).has(T.LAIR) and (per_region[k] as Dictionary).has(T.COLONY)
+			nature_ok += 1 if int(counts.get(T.GOLD, 0)) == 2 and int(counts.get(T.LAIR, 0)) == 2 and int(counts.get(T.COLONY, 0)) == 3 and int(counts.get(T.PLASMA, 0)) == 1 and int(counts.get(T.VOID, 0)) <= 2 and lands >= 4 and perks == [0, 1, 2] and each and banks == 2 and b.reveal_tokens.size() >= lands + 4 else 0
+			var void_near: int = 0
+			for n: int in b.hex_neighbors[b.council_hex]:
+				void_near += 1 if b.sea[n] == 1 else 0
+			council_ok += 1 if b.island[b.council_hex] == 0 and void_near >= 2 and banks_right else 0
+			var harbors_right: bool = b.harbor_edge.size() >= 7
+			for e: int in b.harbor_edge:
+				var on_home: bool = false
+				for h: int in b.edge_hexes[e]:
+					on_home = on_home or b.island[h] == 0
+				harbors_right = harbors_right and on_home and b.edge_sea(e)
+			harbor_ok += 1 if harbors_right else 0
+			var twin: TableBoard = TableBoard.make(s, offer["mix"], offer["harbors"], offer["drop"], 3, 3)
+			same_ok += 1 if twin.terrain == b.terrain and twin.nature == b.nature and twin.token == b.token and twin.hidden == b.hidden and twin.reveal_tokens == b.reveal_tokens and twin.council_hex == b.council_hex and twin.perk == b.perk else 0
+			# Con meno missioni spariscono Colonie, Banchi di plasma e Covi, in quest'ordine.
+			var right: bool = true
+			for m: int in 3:
+				var less: TableBoard = TableBoard.make(s, offer["mix"], offer["harbors"], offer["drop"], 3, m)
+				var seen: Dictionary[int, int] = {}
+				for h: int in 37:
+					var t: int = less.nature[h] if less.hidden[h] == 1 else less.terrain[h]
+					seen[t] = int(seen.get(t, 0)) + 1
+				right = right and int(seen.get(T.COLONY, 0)) == 0 and int(seen.get(T.PLASMA, 0)) == (3 if m >= 2 else 0) and int(seen.get(T.LAIR, 0)) == (2 if m >= 1 else 0) and int(seen.get(T.GOLD, 0)) == 2
+			few_ok += 1 if right else 0
+	check(boards == 90 and shape_ok == boards, "esploratori: 37 caselle, niente Desolazione (%d su %d)" % [shape_ok, boards])
+	check(home_ok == boards, "esploratori: terra di casa da 9 a 11 caselle scoperte, con le cinque risorse e i numeri (%d)" % home_ok)
+	check(apart_ok == boards, "esploratori: due regioni inesplorate coperte, staccate da casa da almeno una casella di Vuoto (%d)" % apart_ok)
+	check(nature_ok == boards, "esploratori: sotto i settori 2 Giacimenti, 2 Covi, 3 Colonie con i tre vantaggi, 1 Banco, terre; 2 Banchi accanto a casa (%d)" % nature_ok)
+	check(council_ok == boards, "esploratori: il Consiglio sta a casa sul Vuoto e i Banchi non lo toccano (%d)" % council_ok)
+	check(harbor_ok == boards, "esploratori: gli approdi stanno sulla costa di casa (%d)" % harbor_ok)
+	check(same_ok == boards, "esploratori: stesso seme, stessa plancia e stessi settori (%d)" % same_ok)
+	check(few_ok == boards, "esploratori: con meno missioni non ci sono Colonie, Banchi e Covi (%d)" % few_ok)
+
+	# --- Fondazione: un avamposto e uno Spazioporto a testa, sulla terra di casa ---
+	var g: TableGame = _x_game(11)
+	var b: TableBoard = g.board
+	var setup_right: bool = g.phase == TableGame.Phase.ROLL and g.turn == 1 and g.raider_hex == -1 and g.pirate_hex == -1 and g.pending.is_empty()
+	for q: int in 4:
+		var ports: PackedInt32Array = X.spaceports_of(g, q)
+		var outposts: int = 0
+		for v: int in g.vertex_owner.size():
+			outposts += 1 if g.vertex_owner[v] == q and g.vertex_level[v] == 1 else 0
+			setup_right = setup_right and (g.vertex_owner[v] == -1 or b.vertex_island(v) == 0)
+		setup_right = setup_right and ports.size() == 1 and outposts == 1 and b.vertex_coast(ports[0]) and g.points(q) == 3 and g.outposts_left[q] == X.OUTPOSTS - 1 and g.cities_left[q] == X.SPACEPORTS - 1 and g.hand_total(q) >= 1
+		setup_right = setup_right and X.ship_count(g, q) + (TableGame.TRAILS - g.trails_left[q]) == 2
+		for s: int in X.ships_of(g, q):
+			setup_right = setup_right and X.docked(g, s) and g.xship_moves[s] == X.SPEED and g.xship_cargo[s].is_empty()
+	check(setup_right, "esploratori: dopo le fondazioni ognuno ha un avamposto con la rotta e uno Spazioporto sul Vuoto con rotta o Navetta, 3 punti")
+	var p: int = g.current
+	var q1: int = (p + 1) % 4
+	check(X.ship_count(g, p) == 1, "esploratori: il bot fa partire una Navetta dallo Spazioporto")
+	var s0: int = X.ships_of(g, p)[0]
+	g.phase = TableGame.Phase.MAIN
+	_x_hand(g, p, [6, 6, 6, 6, 6])
+	var no_cards: bool = g.command({"p": p, "verb": "buy_dev"}) != "" and g.command({"p": p, "verb": "dev", "kind": 0}) != "" and g.command({"p": p, "verb": "build_city", "at": X.spaceports_of(g, p)[0]}) != "" and g.command({"p": p, "verb": "raider", "at": 0}) != "" and g.command({"p": p, "verb": "gold", "res": 0}) != "" and g.command({"p": p, "verb": "move_ship", "from": 0, "at": 1}) != ""
+	check(no_cards and g.hand_total(p) == 30 and g.route_holder == -1 and g.guard_holder == -1 and g.dev_total(p) == 0, "esploratori: niente carte, città, Razziatore, rotta più lunga")
+
+	# --- Spazioporto ---
+	var mine: int = -1
+	var inland: int = -1
+	for v: int in g.vertex_owner.size():
+		if g.vertex_owner[v] == p and g.vertex_level[v] == 1:
+			mine = v
+		if g.vertex_owner[v] == -1 and b.vertex_island(v) == 0 and not b.vertex_coast(v) and inland == -1:
+			inland = v
+	check(inland >= 0 and X.spaceport_why(g, p, inland) != "", "esploratori: lo Spazioporto nasce solo da un proprio avamposto")
+	g.vertex_owner[inland] = p
+	g.vertex_level[inland] = 1
+	check(g.command({"p": p, "verb": "spaceport", "at": inland}) != "" and not X.spaceport_spots(g, p).has(inland), "esploratori: uno Spazioporto lontano dal Vuoto è rifiutato")
+	g.vertex_owner[inland] = -1
+	g.vertex_level[inland] = 0
+	if not b.vertex_coast(mine):
+		# L'avamposto del bot è nell'interno: per la prova lo si sposta sulla costa.
+		g.vertex_owner[mine] = -1
+		g.vertex_level[mine] = 0
+		for v: int in g.vertex_owner.size():
+			if g.spot_free(v) and b.vertex_island(v) == 0 and b.vertex_coast(v):
+				mine = v
+				break
+		g.vertex_owner[mine] = p
+		g.vertex_level[mine] = 1
+	var before_points: int = g.points(p)
+	_x_hand(g, p, [0, 0, 1, 0, 2])
+	var poor: bool = g.command({"p": p, "verb": "spaceport", "at": mine}) != ""
+	_x_hand(g, p, [0, 0, 2, 0, 2])
+	check(poor and g.command({"p": p, "verb": "spaceport", "at": mine}) == "" and g.vertex_level[mine] == 2 and g.hand_total(p) == 0 and g.points(p) == before_points + 1 and g.cities_left[p] == X.SPACEPORTS - 2, "esploratori: Spazioporto per 2 Nutrienti e 2 Metalli, vale 2 punti")
+	# Produce come un avamposto: 1 per casella vicina.
+	var cell: int = -1
+	for h: int in b.vertex_hexes[mine]:
+		if b.terrain[h] < 5:
+			cell = h
+	var had: int = g.hand[p][b.terrain[cell]]
+	var expected: int = 0
+	for h: int in 37:
+		if b.token[h] == b.token[cell] and b.terrain[h] == b.terrain[cell]:
+			for v: int in b.hex_vertices[h]:
+				expected += 1 if g.vertex_owner[v] == p else 0
+	X._produce(g, b.token[cell])
+	check(expected >= 1 and g.hand[p][b.terrain[cell]] == had + expected, "esploratori: lo Spazioporto prende 1 risorsa per casella, come un avamposto")
+
+	# --- Navette: costruire ---
+	var docks: PackedInt32Array = X.dock_edges(g, p)
+	var far_edge: int = -1
+	for e: int in b.edge_a.size():
+		if b.edge_sea(e) and not docks.has(e) and far_edge == -1:
+			far_edge = e
+	_x_hand(g, p, [5, 5, 0, 0, 0])
+	var ship_bad: bool = g.command({"p": p, "verb": "build_ship", "at": far_edge}) != "" and g.command({"p": q1, "verb": "build_ship", "at": docks[0]}) != ""
+	var ship_ok: bool = g.command({"p": p, "verb": "build_ship", "at": docks[0]}) == "" and g.command({"p": p, "verb": "build_ship", "at": docks[docks.size() - 1]}) == ""
+	check(ship_bad and ship_ok and X.ship_count(g, p) == 3 and g.hand[p][0] == 3 and g.hand[p][1] == 3 and g.xship_moves[X.ships_of(g, p)[2]] == X.SPEED, "esploratori: Navetta per 1 Biomassa e 1 Fibre accanto a un proprio Spazioporto, pronta a muovere")
+	check(g.command({"p": p, "verb": "build_ship", "at": docks[0]}) != "" and X.ship_edges(g, p).is_empty() and X.ships(g).size() == g.xship_owner.size() and X.ships_on(g, docks[0]).size() >= 1, "esploratori: al massimo tre Navette, e più Navette possono stare sullo stesso lato")
+
+	# --- Navette: muovere ---
+	var from: int = g.xship_edge[s0]
+	var steps: PackedInt32Array = X.sail_steps(g, s0)
+	var reach: PackedInt32Array = X.ship_reach(g, p, s0)
+	var reach_right: bool = not steps.is_empty() and not reach.is_empty()
+	var dist: PackedInt32Array = X.sail_map(g, from)[0]
+	for e: int in reach:
+		var path: PackedInt32Array = X.ship_path(g, s0, e)
+		reach_right = reach_right and b.edge_sea(e) and dist[e] >= 1 and dist[e] <= X.SPEED and path.size() == dist[e] and path[path.size() - 1] == e
+	check(reach_right, "esploratori: ship_reach dà i lati raggiungibili con i passi rimasti e ship_path la strada")
+	var not_near: int = -1
+	for e: int in b.edge_a.size():
+		if b.edge_sea(e) and not steps.has(e) and e != from and not_near == -1:
+			not_near = e
+	var plain_step: int = -1
+	for e: int in steps:
+		if not X.edge_unknown(g, e):
+			plain_step = e
+	check(g.command({"p": p, "verb": "sail", "ship": s0, "to": not_near}) != "" and g.command({"p": q1, "verb": "sail", "ship": s0, "to": plain_step}) != "" and g.command({"p": p, "verb": "sail", "ship": 99, "to": plain_step}) != "", "esploratori: un passo alla volta, solo con la propria Navetta")
+	g.xship_moves[s0] = 1
+	check(g.command({"p": p, "verb": "sail", "ship": s0, "to": plain_step}) == "" and g.xship_edge[s0] == plain_step and g.xship_moves[s0] == 0 and g.command({"p": p, "verb": "sail", "ship": s0, "to": from}) != "", "esploratori: ogni passo costa un passo, a zero la Navetta è ferma")
+	var acts: Dictionary = X.ship_actions(g, p, s0)
+	check(int(acts["moves"]) == 0 and (acts["steps"] as PackedInt32Array).is_empty() and acts.has("land") and acts.has("deliver") and acts.has("tribute_steps") and X.ship_actions(g, q1, s0)["cargo"] == PackedInt32Array(), "esploratori: ship_actions riassume quello che una Navetta può fare")
+
+	# --- Esplorazione: ogni settore si scopre arrivandoci accanto ---
+	var found: Dictionary[int, int] = {}
+	var reveal_right: bool = true
+	var reached: int = 0
+	var hidden_start: int = X.hidden_left(g)
+	for h: int in 37:
+		if b.hidden[h] == 0:
+			continue
+		var target: int = -1
+		var start: int = -1
+		for u: int in b.hex_edges[h]:
+			if not b.edge_sea(u):
+				continue
+			for n: int in X._steps_from(g, u):
+				if not X.edge_unknown(g, n):
+					target = u
+					start = n
+		if target == -1:
+			continue
+		reached += 1
+		var nature: int = b.nature[h]
+		var hand_before: int = g.hand_total(p)
+		var credit_before: int = g.credits[p]
+		var serial: int = g.reveal_serial
+		g.xship_edge[s0] = start
+		g.xship_moves[s0] = 3
+		var why: String = g.command({"p": p, "verb": "sail", "ship": s0, "to": target})
+		found[nature] = int(found.get(nature, 0)) + 1
+		var land: bool = nature < 5
+		reveal_right = reveal_right and why == "" and b.hidden[h] == 0 and b.terrain[h] == nature and b.shown_terrain(h) == nature and g.xship_moves[s0] == 0 and g.reveal_serial > serial and g.last_reveal.y == p
+		reveal_right = reveal_right and g.hand_total(p) == hand_before + (1 if land else 0) and g.credits[p] == credit_before + (2 if nature == T.GOLD else 0)
+		reveal_right = reveal_right and (b.token[h] > 0) == (land or nature == T.GOLD or nature == T.PLASMA) and (b.sea[h] == 1) == (nature == T.VOID or nature == T.PLASMA) and b.is_land(h) == (nature != T.VOID and nature != T.PLASMA)
+		if land:
+			reveal_right = reveal_right and g.hand[p][nature] >= 1
+	check(reveal_right and reached >= hidden_start - 2 and X.hidden_left(g) == hidden_start - reached, "esploratori: un passo accanto a un settore lo scopre, ferma la Navetta e dà 1 risorsa o 2 Crediti (%d settori su %d)" % [reached, hidden_start])
+	check(found.has(T.GOLD) and found.has(T.LAIR) and found.has(T.COLONY) and found.has(T.PLASMA), "esploratori: sotto i settori c'erano Giacimenti, Covi, Colonie e Banchi (%s)" % [found])
+	for h: int in 37:
+		b.reveal(h)
+
+	# --- Pionieri ---
+	var dock: int = X.dock_edges(g, p)[0]
+	g.xship_edge[s0] = plain_step
+	_x_hand(g, p, [2, 2, 2, 2, 0])
+	var away: bool = g.command({"p": p, "verb": "settler", "ship": s0}) != ""
+	g.xship_edge[s0] = dock
+	var left_before: int = g.outposts_left[p]
+	check(away and g.command({"p": p, "verb": "settler", "ship": s0}) == "" and g.xship_cargo[s0] == PackedInt32Array([X.Cargo.SETTLER]) and g.hand_total(p) == 4 and g.outposts_left[p] == left_before - 1, "esploratori: il Pioniere costa come un avamposto e si imbarca allo Spazioporto")
+	var shore: int = -1
+	var shore_vertex: int = -1
+	for e: int in b.edge_a.size():
+		if not b.edge_sea(e):
+			continue
+		for v: int in [b.edge_a[e], b.edge_b[e]]:
+			if g.spot_free(v) and b.vertex_island(v) > 0:
+				shore = e
+				shore_vertex = v
+	var other_end: int = b.edge_other(shore, shore_vertex)
+	var elsewhere: int = -1
+	for v: int in g.vertex_owner.size():
+		if g.spot_free(v) and v != shore_vertex and v != other_end and elsewhere == -1:
+			elsewhere = v
+	g.xship_edge[s0] = shore
+	var points_before: int = g.points(p)
+	var wrong: bool = g.command({"p": p, "verb": "land", "ship": s0, "at": elsewhere}) != ""
+	check(shore >= 0 and wrong and X.land_spots(g, s0).has(shore_vertex) and g.command({"p": p, "verb": "land", "ship": s0, "at": shore_vertex}) == "" and g.vertex_owner[shore_vertex] == p and g.vertex_level[shore_vertex] == 1 and g.points(p) == points_before + 1 and g.xship_cargo[s0].is_empty() and g.xship_edge[s0] == shore, "esploratori: il Pioniere scende a un capo del lato e fonda un avamposto, la Navetta resta")
+	check(g.command({"p": p, "verb": "land", "ship": s0, "at": other_end}) != "" and not g.trail_edges(p).is_empty(), "esploratori: senza Pioniere non si sbarca; dal nuovo avamposto partono le rotte")
+	# Una rotta di terra alla vecchia maniera sulla terra nuova.
+	_x_hand(g, p, [1, 0, 0, 1, 0])
+	var trail_a: int = -1
+	for e: int in b.vertex_edges[shore_vertex]:
+		if g.trail_edges(p).has(e):
+			trail_a = e
+	check(trail_a >= 0 and g.command({"p": p, "verb": "build_trail", "at": trail_a}) == "" and g.edge_owner[trail_a] == p and g.hand_total(p) == 0, "esploratori: le rotte di terra funzionano sulle terre raggiunte")
+
+	# --- Equipaggi e carico ---
+	g.xship_edge[s0] = plain_step
+	_x_hand(g, p, [0, 3, 0, 0, 3])
+	var crew_away: bool = g.command({"p": p, "verb": "crew", "ship": s0}) != ""
+	g.xship_edge[s0] = dock
+	var two: bool = g.command({"p": p, "verb": "crew", "ship": s0}) == "" and g.command({"p": p, "verb": "crew", "ship": s0}) == ""
+	check(crew_away and two and g.hand[p][1] == 1 and g.hand[p][4] == 1 and X.cargo_free(g, s0) == 0 and g.command({"p": p, "verb": "crew", "ship": s0}) != "" and g.command({"p": p, "verb": "settler", "ship": s0}) != "", "esploratori: l'Equipaggio costa 1 Fibre e 1 Metalli; una Navetta porta due carichi")
+
+	# --- Covi ---
+	var lairs: Array[int] = []
+	var colonies: Array[int] = []
+	var bank_hexes: Array[int] = []
+	var gold_hex: int = -1
+	for h: int in 37:
+		if b.terrain[h] == T.LAIR and _x_edge_of(g, h) >= 0:
+			lairs.append(h)
+		if b.terrain[h] == T.COLONY and _x_edge_of(g, h) >= 0:
+			colonies.append(h)
+		if b.terrain[h] == T.PLASMA:
+			bank_hexes.append(h)
+		if b.terrain[h] == T.GOLD:
+			gold_hex = h
+	check(lairs.size() == 2 and colonies.size() >= 2 and bank_hexes.size() == 3 and gold_hex >= 0, "esploratori: Covi, Colonie e Banchi scoperti sono raggiungibili dal Vuoto")
+	var far_from: bool = g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[0]}) != ""
+	g.xship_edge[s0] = _x_edge_of(g, lairs[0])
+	var credit0: int = g.credits[p]
+	var first_two: bool = g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[0]}) == "" and g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[0]}) == ""
+	var open_still: bool = g.lair_crews[lairs[0]].size() == 2 and b.terrain[lairs[0]] == T.LAIR and g.mission_points[p][0] == 0 and g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[0]}) != ""
+	g.xship_cargo[s0].append(X.Cargo.CREW)
+	var third: bool = g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[0]}) == ""
+	check(far_from and first_two and open_still and third and g.mission_points[p][0] == 3 and g.credits[p] == credit0 + 2 and b.terrain[lairs[0]] == T.GOLD and b.token[lairs[0]] > 0 and g.lairs_conquered == 1 and g.lair_crews[lairs[0]].is_empty(), "esploratori: al terzo Equipaggio il Covo cade: 1 punto missione l'uno, 2 Crediti, e diventa Giacimento")
+	g.lair_crews[lairs[1]] = PackedInt32Array([q1, q1])
+	g.xship_edge[s0] = _x_edge_of(g, lairs[1])
+	g.xship_cargo[s0].append(X.Cargo.CREW)
+	var q_credit: int = g.credits[q1]
+	check(g.command({"p": p, "verb": "unload_crew", "ship": s0, "hex": lairs[1]}) == "" and g.mission_points[q1][0] == 2 and g.mission_points[p][0] == 4 and g.credits[q1] == q_credit + 2 and g.credits[p] == credit0 + 2, "esploratori: i 2 Crediti vanno a chi ha messo più Equipaggi, i punti a ognuno per i suoi")
+	check(X.encomio(g, 0) == p and g.points(p) == points_before + 1 + 4 + 1, "esploratori: i punti missione contano e chi è in testa da solo ha l'Encomio (+1)")
+
+	# --- Giacimenti e Crediti ---
+	_x_hand(g, p, [0, 0, 0, 0, 0])
+	for q: int in 4:
+		g.credits[q] = 0
+	var gold_v: PackedInt32Array = b.hex_vertices[gold_hex]
+	for v: int in gold_v:
+		g.vertex_owner[v] = -1
+		g.vertex_level[v] = 0
+	g.vertex_owner[gold_v[0]] = p
+	g.vertex_level[gold_v[0]] = 1
+	g.vertex_owner[gold_v[3]] = q1
+	g.vertex_level[gold_v[3]] = 2
+	var hands: Array[int] = []
+	for q: int in 4:
+		hands.append(g.hand_total(q))
+	X._produce(g, b.token[gold_hex])
+	var credit_right: bool = g.credits[p] >= 1 and g.credits[q1] >= 2
+	for q: int in 4:
+		var got: int = g.hand_total(q) - hands[q]
+		var from_gold: int = 0
+		for item: Vector3i in g.last_gold:
+			from_gold += item.z if item.y == q else 0
+		credit_right = credit_right and g.credits[q] == from_gold + (1 if got == 0 and from_gold == 0 else 0) and g.last_credits[q] == g.credits[q]
+	check(credit_right, "esploratori: il Giacimento dà 1 Credito per avamposto e 2 per Spazioporto; chi non riceve niente prende 1 Credito")
+	_x_hand(g, p, [0, 0, 0, 0, 0])
+	g.credits[p] = 3
+	check(g.command({"p": p, "verb": "credit_buy", "res": 4}) == "" and g.hand[p][4] == 1 and g.credits[p] == 1 and g.command({"p": p, "verb": "credit_buy", "res": 4}) != "" and g.command({"p": q1, "verb": "credit_buy", "res": 4}) != "", "esploratori: 2 Crediti comprano una risorsa a scelta, nel proprio turno")
+	g.credits[p] = 50
+	check(g.hand_total(p) == 1, "esploratori: i Crediti non sono carte in mano")
+	g.credits[p] = 0
+
+	# --- Plasma ---
+	var bank_hex: int = bank_hexes[0]
+	g.xship_cargo[s0] = PackedInt32Array()
+	g.xship_edge[s0] = _x_edge_of(g, bank_hex)
+	g.plasma_at[bank_hex] = 0
+	var empty_bank: bool = g.command({"p": p, "verb": "load", "ship": s0, "hex": bank_hex}) != ""
+	X._produce(g, b.token[bank_hex])
+	X._produce(g, b.token[bank_hex])
+	var appeared: bool = g.plasma_at[bank_hex] == 1
+	var loaded: bool = g.command({"p": p, "verb": "load", "ship": s0, "hex": bank_hex}) == "" and g.plasma_at[bank_hex] == 0 and g.xship_cargo[s0] == PackedInt32Array([X.Cargo.PLASMA])
+	check(empty_bank and appeared and loaded and g.command({"p": p, "verb": "load", "ship": s0, "hex": bank_hex}) != "", "esploratori: il Plasma compare quando esce il numero del Banco (uno solo) e si carica da un suo lato")
+	var early: bool = g.command({"p": p, "verb": "deliver", "ship": s0}) != ""
+	var council_edge: int = X.council_edges(g)[0]
+	g.xship_edge[s0] = council_edge
+	check(early and X.can_deliver(g, s0) and g.command({"p": p, "verb": "deliver", "ship": s0}) == "" and g.mission_points[p][1] == 1 and g.plasma_delivered[p] == 1 and g.xship_cargo[s0].is_empty() and g.command({"p": p, "verb": "deliver", "ship": s0}) != "", "esploratori: il Plasma consegnato al Consiglio vale 1 punto missione")
+
+	# --- Spezie e vantaggi ---
+	var colony: int = colonies[0]
+	g.xship_cargo[s0] = PackedInt32Array([X.Cargo.CREW, X.Cargo.CREW])
+	g.xship_edge[s0] = _x_edge_of(g, colony)
+	var perk: int = b.perk[colony]
+	var traded: bool = g.command({"p": p, "verb": "trade_crew", "ship": s0, "hex": colony}) == ""
+	check(traded and g.xship_cargo[s0].count(X.Cargo.SPICE) == 1 and g.xship_cargo[s0].count(X.Cargo.CREW) == 1 and X.has_perk(g, p, perk) and not X.has_perk(g, q1, perk) and g.command({"p": p, "verb": "trade_crew", "ship": s0, "hex": colony}) != "" and X.colony_hexes(g, s0).is_empty(), "esploratori: un Equipaggio in Colonia dà una Spezia e il vantaggio, una volta sola per Colonia")
+	g.xship_edge[s0] = council_edge
+	check(g.command({"p": p, "verb": "deliver", "ship": s0}) == "" and g.mission_points[p][2] == 1 and g.spice_delivered[p] == 1 and g.xship_cargo[s0] == PackedInt32Array([X.Cargo.CREW]), "esploratori: la Spezia consegnata vale 1 punto missione")
+	g.perks[p] = 0
+	var plain_perks: bool = X.speed(g, p) == 4 and X.fight_need(g, p) == 4 and not X.can_tribute(g, p)
+	g.perks[p] = 7
+	check(plain_perks and X.speed(g, p) == 5 and X.fight_need(g, p) == 3 and X.can_tribute(g, p), "esploratori: i tre vantaggi: 5 passi, Corsaro battuto con 3, un tributo gratis")
+	g.perks[p] = 0
+	var detail: Dictionary = g.points_detail(p)
+	check(int(detail["missions"]) == 6 and int(detail["encomi"]) == 3 and int(detail["spaceports"]) == 2 * int(detail["spaceport_count"]) and int(detail["total"]) == g.points(p) and int(detail["total"]) == int(detail["outposts"]) + int(detail["spaceports"]) + int(detail["missions"]) + int(detail["encomi"]), "esploratori: il dettaglio dei punti torna (%s)" % [detail])
+	g.mission_points[q1][1] = 1
+	check(X.encomio(g, 1) == -1 and X.encomio(g, 2) == p and X.encomio(g, 0) == p, "esploratori: a pari merito l'Encomio non è di nessuno")
+	g.mission_points[q1][1] = 0
+
+	# --- Il Corsaro: mossa, furto, tributo, scontro ---
+	g.xship_cargo[s0] = PackedInt32Array()
+	var lane: int = -1
+	var lane_edge: int = -1
+	var lane_from: int = -1
+	for h: int in 37:
+		if b.sea[h] == 0:
+			continue
+		for e: int in b.hex_edges[h]:
+			for n: int in X._steps_from(g, e):
+				if not b.hex_edges[h].has(n) and lane == -1:
+					lane = h
+					lane_edge = e
+					lane_from = n
+	if X.ship_count(g, q1) == 0:
+		X._new_ship(g, q1, lane_edge)
+	var q_ship: int = X.ships_of(g, q1)[0]
+	g.xship_edge[q_ship] = lane_edge
+	for s: int in g.xship_owner.size():
+		if s != q_ship and b.hex_edges[lane].has(g.xship_edge[s]):
+			g.xship_edge[s] = lane_from
+	_x_hand(g, q1, [1, 1, 1, 0, 0])
+	_x_hand(g, p, [0, 0, 0, 0, 0])
+	g.phase = TableGame.Phase.RAIDER
+	var land_cell: int = b.council_hex
+	var pirate_bad: bool = g.command({"p": p, "verb": "pirate", "at": land_cell, "victim": -1}) != "" and g.command({"p": p, "verb": "pirate", "at": lane, "victim": -1}) != "" and g.command({"p": p, "verb": "raider", "at": land_cell, "victim": -1}) != "" and g.command({"p": q1, "verb": "pirate", "at": lane, "victim": p}) != ""
+	check(pirate_bad and g.can_pirate() and g.pirate_hexes().has(lane) and g.pirate_victims(lane, p) == PackedInt32Array([q1]) and g.command({"p": p, "verb": "pirate", "at": lane, "victim": q1}) == "" and g.pirate_hex == lane and g.hand_total(p) == 1 and g.hand_total(q1) == 2 and g.phase == TableGame.Phase.MAIN, "esploratori: dopo il 7 il Corsaro va nel Vuoto e ruba a chi ha una Navetta su quella casella")
+	g.xship_edge[s0] = lane_from
+	g.xship_moves[s0] = 4
+	g.credits[p] = 0
+	var blocked: bool = g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_edge}) != "" and g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_edge, "tribute": true}) != "" and X.needs_tribute(g, s0, lane_edge) and not X.ship_reach(g, p, s0).has(lane_edge) and X.ship_reach(g, p, s0, true).has(lane_edge)
+	g.credits[p] = 2
+	var paid: bool = g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_edge, "tribute": true}) == "" and g.credits[p] == 1 and g.xship_edge[s0] == lane_edge
+	var leave: bool = g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_from}) != "" and g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_from, "tribute": true}) == "" and g.credits[p] == 0
+	check(blocked and paid and leave, "esploratori: per arrivare su un lato del Corsaro o partirne serve 1 Credito di tributo a passo")
+	g.perks[p] = 1 << X.Perk.TRIBUTE
+	g.tribute_used = false
+	var free_once: bool = g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_edge, "tribute": true}) == "" and g.tribute_used and g.credits[p] == 0 and g.command({"p": p, "verb": "sail", "ship": s0, "to": lane_from, "tribute": true}) != ""
+	check(free_once, "esploratori: con il Salvacondotto un tributo per turno è gratis")
+	g.perks[p] = 0
+	var no_crew: bool = g.command({"p": p, "verb": "fight", "ship": s0}) != ""
+	g.xship_cargo[s0] = PackedInt32Array([X.Cargo.CREW])
+	var wins: int = 0
+	var losses: int = 0
+	var fight_right: bool = no_crew and X.can_fight(g, s0)
+	for i: int in 40:
+		g.pirate_hex = lane
+		g.xship_moves[s0] = 2
+		g.credits[p] = 0
+		g.perks[p] = (1 << X.Perk.FIGHT) if i >= 20 else 0
+		fight_right = fight_right and g.command({"p": p, "verb": "fight", "ship": s0}) == ""
+		var die: int = int(g.last_fight["die"])
+		var won: bool = bool(g.last_fight["won"])
+		fight_right = fight_right and won == (die >= (3 if i >= 20 else 4)) and int(g.last_fight["need"]) == (3 if i >= 20 else 4)
+		if won:
+			wins += 1
+			fight_right = fight_right and g.pirate_hex == -1 and g.credits[p] == 1 and g.xship_moves[s0] == 2 and g.command({"p": p, "verb": "fight", "ship": s0}) != ""
+		else:
+			losses += 1
+			fight_right = fight_right and g.pirate_hex == lane and g.credits[p] == 0 and g.xship_moves[s0] == 0 and g.command({"p": p, "verb": "fight", "ship": s0}) != ""
+	g.perks[p] = 0
+	check(fight_right and wins > 0 and losses > 0 and g.xship_cargo[s0] == PackedInt32Array([X.Cargo.CREW]), "esploratori: con un Equipaggio si affronta il Corsaro: 4 o più lo scaccia (+1 Credito), se no la Navetta si ferma (%d vinti, %d persi)" % [wins, losses])
+	g.pirate_hex = lane
+	g.xship_moves[s0] = 4
+	var far_ship: int = X.ships_of(g, p)[1]
+	g.xship_cargo[far_ship] = PackedInt32Array([X.Cargo.CREW])
+	g.xship_moves[far_ship] = 4
+	var far_spot: int = -1
+	for e: int in b.edge_a.size():
+		g.xship_edge[far_ship] = e
+		if b.edge_sea(e) and not X.pirate_beside(g, far_ship):
+			far_spot = e
+			break
+	check(far_spot >= 0 and g.command({"p": p, "verb": "fight", "ship": far_ship}) != "", "esploratori: lontano dal Corsaro non lo si affronta")
+	g.pirate_hex = -1
+
+	# --- Il giro: i passi tornano al proprio turno; vittoria ---
+	g.xship_moves[s0] = 0
+	g.perks[p] = 1 << X.Perk.SPEED
+	g.xship_cargo[far_ship] = PackedInt32Array()
+	check(g.command({"p": p, "verb": "end"}) == "" and g.current == q1 and g.xship_moves[q_ship] == 4 and g.xship_moves[s0] == 0 and not g.tribute_used, "esploratori: a fine turno tocca al prossimo e le sue Navette hanno i passi")
+	var guard: int = 0
+	while not (g.current == p and g.phase == TableGame.Phase.ROLL) and g.phase != TableGame.Phase.OVER and guard < 2000:
+		g.command(TableBot.next_command(g, g.actor()))
+		guard += 1
+	check(g.current == p and g.xship_moves[s0] == 5, "esploratori: al proprio turno le Navette riprendono i passi (5 con le Vele solari)")
+	if g.phase != TableGame.Phase.OVER:
+		g.phase = TableGame.Phase.MAIN
+		g.mission_points[p][2] = 17
+		g.credits[p] = 2
+	check(g.command({"p": p, "verb": "credit_buy", "res": 0}) == "" and g.phase == TableGame.Phase.OVER and g.winner == p, "esploratori: i punti missione fanno vincere")
+
+	# --- Senza missioni: niente Covi, Banchi, Colonie; si vince a 12 ---
+	var bare: TableGame = _x_game(5, 0)
+	var bare_right: bool = bare.goal == 12 and bare.missions == 0 and not X.mission_on(bare, 0)
+	for h: int in 37:
+		var t: int = bare.board.nature[h] if bare.board.hidden[h] == 1 else bare.board.terrain[h]
+		bare_right = bare_right and t != T.LAIR and t != T.COLONY and t != T.PLASMA
+	check(bare_right and X.encomio(bare, 0) == -1, "esploratori: con zero missioni la plancia non ha Covi, Banchi né Colonie")
+
+	# --- Partite intere tra bot: finiscono, e stesso seme + stesso registro = stessa partita ---
+	var done: int = 0
+	var replays: int = 0
+	var clean: int = 0
+	var sums: int = 0
+	var differs: int = 0
+	var sevens: int = 0
+	var seven_right: bool = true
+	var ships_built: int = 0
+	var landed: int = 0
+	var revealed: int = 0
+	var delivered: int = 0
+	var conquered: int = 0
+	var fights: int = 0
+	var games: Array = []
+	for s: int in range(1, 13):
+		games.append([s, 3])
+	for s: int in range(13, 17):
+		games.append([s, s % 3])
+	for item: Array in games:
+		var game_seed: int = item[0]
+		var bots := TableGame.new(game_seed)
+		bots.command({"p": 0, "verb": "expansion", "id": 3})
+		if int(item[1]) != 3:
+			bots.command({"p": 0, "verb": "missions", "count": int(item[1])})
+		if TableBot.play_out(bots) < 0:
+			continue
+		done += 1
+		# Il registro si rigioca un comando alla volta: così si controllano anche i 7.
+		var again := TableGame.new(game_seed)
+		for cmd: Dictionary in bots.record:
+			var verb: String = str(cmd["verb"])
+			var totals: Array[int] = []
+			for q: int in 4:
+				totals.append(again.hand_total(q))
+			seven_right = seven_right and again.command(cmd) == "" and verb != "raider" and verb != "buy_dev" and verb != "build_city"
+			if verb == "roll" and again.dice.x + again.dice.y == 7:
+				sevens += 1
+				for q: int in 4:
+					seven_right = seven_right and again.discard_need[q] == (totals[q] / 2 if totals[q] > 7 else 0)
+				seven_right = seven_right and (again.phase == TableGame.Phase.DISCARD or again.phase == TableGame.Phase.RAIDER)
+			ships_built += 1 if verb == "build_ship" else 0
+			landed += 1 if verb == "land" else 0
+			fights += 1 if verb == "fight" else 0
+		replays += 1 if again.digest() == bots.digest() and TableGame.replay(game_seed, bots.record).digest() == bots.digest() else 0
+		clean += 1 if bots.points(bots.winner) >= bots.goal and bots.goal == X.GOALS[int(item[1])] and bots.pending.is_empty() and bots.route_holder == -1 and bots.guard_holder == -1 and bots.raider_hex == -1 else 0
+		var plain := TableGame.new(game_seed)
+		TableBot.play_out(plain)
+		differs += 1 if plain.digest() != bots.digest() else 0
+		var right: bool = true
+		for r: int in 5:
+			var total: int = bots.bank[r]
+			for q: int in 4:
+				total += bots.hand[q][r]
+			right = right and total == TableGame.BANK_EACH and bots.bank[r] >= 0
+		for q: int in 4:
+			var level1: int = 0
+			var level2: int = 0
+			for v: int in bots.vertex_owner.size():
+				level1 += 1 if bots.vertex_owner[v] == q and bots.vertex_level[v] == 1 else 0
+				level2 += 1 if bots.vertex_owner[v] == q and bots.vertex_level[v] == 2 else 0
+			var aboard: int = 0
+			for ship: int in X.ships_of(bots, q):
+				aboard += X.cargo_count(bots, ship, X.Cargo.SETTLER)
+				right = right and bots.xship_cargo[ship].size() <= X.CARGO_MAX and bots.board.edge_sea(bots.xship_edge[ship])
+			right = right and level1 + aboard + bots.outposts_left[q] == X.OUTPOSTS and level2 + bots.cities_left[q] == X.SPACEPORTS and X.ship_count(bots, q) <= X.SHIPS_MAX and bots.credits[q] >= 0 and bots.dev_total(q) == 0
+			delivered += bots.plasma_delivered[q] + bots.spice_delivered[q]
+		for h: int in 37:
+			right = right and (bots.board.hidden[h] == 1) == (bots.board.terrain[h] == T.UNKNOWN) and bots.lair_crews[h].size() < X.LAIR_CREWS
+			revealed += 1 if bots.board.region[h] > 0 and bots.board.hidden[h] == 0 else 0
+		sums += 1 if right else 0
+		conquered += bots.lairs_conquered
+	check(done == 16, "esploratori: sedici partite tra bot arrivano in fondo (%d)" % done)
+	check(replays == 16, "esploratori: stesso seme e stesso registro, stessa partita (%d)" % replays)
+	check(clean == 16, "esploratori: chi vince ha i punti del traguardo, niente scelte in sospeso (%d)" % clean)
+	check(differs == 16, "esploratori: l'espansione entra nell'impronta della partita")
+	check(sums == 16, "esploratori: risorse, pezzi, Navette e carichi tornano a fine partita (%d)" % sums)
+	check(sevens > 0 and seven_right, "esploratori: con il 7 chi ha più di 7 carte ne scarta metà, poi si muove il Corsaro (%d sette)" % sevens)
+	check(ships_built > 0 and landed > 0 and revealed > 100 and delivered > 0 and conquered > 0 and fights > 0, "esploratori: i bot costruiscono Navette, esplorano, sbarcano Pionieri, consegnano, conquistano Covi e affrontano il Corsaro (%d, %d, %d, %d, %d, %d)" % [ships_built, revealed, landed, delivered, conquered, fights])
 	return true
 
 

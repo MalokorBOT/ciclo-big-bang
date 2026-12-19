@@ -2,7 +2,8 @@ extends SceneTree
 ## Gioca partite del gioco da tavolo tra soli bot e stampa quanto durano e chi vince.
 ## Avvio: godot --headless --path . --script res://tests/table_report.gd -- 40 1   (partite, primo seme)
 ## Dopo i due numeri, in qualunque ordine: "eventi" accende gli eventi cosmici sul 7, "navigatori" l'espansione Navigatori,
-## "cavalieri" l'espansione Città e Cavalieri (che esclude le altre due).
+## "cavalieri" l'espansione Città e Cavalieri (che esclude le altre due), "esploratori" l'espansione Pirati ed
+## Esploratori (esclude le altre; dopo si può scrivere "missioni0".."missioni3" per accenderne meno di tre).
 
 
 func _initialize() -> void:
@@ -12,7 +13,12 @@ func _initialize() -> void:
 	var with_events: bool = false
 	var with_ships: bool = false
 	var with_knights: bool = false
+	var with_explorers: bool = false
+	var mission_count: int = -1
 	for i: int in range(2, args.size()):
+		with_explorers = with_explorers or args[i] == "esploratori"
+		if args[i].begins_with("missioni"):
+			mission_count = int(args[i].substr(8))
 		with_events = with_events or args[i] == "eventi"
 		with_ships = with_ships or args[i] == "navigatori"
 		with_knights = with_knights or args[i] == "cavalieri"
@@ -34,6 +40,22 @@ func _initialize() -> void:
 	var cards: int = 0
 	var metropolises: int = 0
 	var left_pending: int = 0
+	# Pirati ed Esploratori: somme su tutte le partite finite.
+	var x_ships: int = 0
+	var x_revealed: int = 0
+	var x_landed: int = 0
+	var x_ports: int = 0
+	var x_credits: int = 0
+	var x_lairs: int = 0
+	var x_plasma: int = 0
+	var x_spice: int = 0
+	var x_fights: int = 0
+	var x_fights_won: int = 0
+	var x_crews: int = 0
+	var x_tributes: int = 0
+	var x_bought: int = 0
+	var x_goal: int = 0
+	var x_win := PackedInt32Array([0, 0, 0, 0])
 	var started: int = Time.get_ticks_msec()
 	for k: int in games:
 		var g := TableGame.new(first + k)
@@ -43,6 +65,11 @@ func _initialize() -> void:
 			g.command({"p": 0, "verb": "expansion", "id": 1})
 		if with_knights:
 			g.command({"p": 0, "verb": "expansion", "id": TableKnights.ID})
+		if with_explorers:
+			g.command({"p": 0, "verb": "expansion", "id": TableExplorers.ID})
+			if mission_count >= 0:
+				g.command({"p": 0, "verb": "missions", "count": mission_count})
+			x_goal = g.goal
 		if TableBot.play_out(g) < 0:
 			stuck += 1
 			continue
@@ -71,6 +98,34 @@ func _initialize() -> void:
 		for t: int in TableKnights.GOODS:
 			metropolises += 1 if g.metro_holder[t] >= 0 else 0
 		left_pending += 0 if g.pending.is_empty() else 1
+		if with_explorers:
+			x_ships += g.xship_owner.size()
+			var won: Dictionary = g.points_detail(g.winner)
+			x_win[0] += int(won["outposts"])
+			x_win[1] += int(won["spaceports"])
+			x_win[2] += int(won["missions"])
+			x_win[3] += int(won["encomi"])
+			x_lairs += g.lairs_conquered
+			var hidden_at_start: int = 0
+			for h: int in g.board.hexes.size():
+				hidden_at_start += 1 if g.board.region[h] > 0 else 0
+			x_revealed += hidden_at_start - TableExplorers.hidden_left(g)
+			for q: int in g.players:
+				x_ports += TableExplorers.spaceports_of(g, q).size()
+				x_credits += g.credits_earned[q]
+				x_plasma += g.plasma_delivered[q]
+				x_spice += g.spice_delivered[q]
+			var fight_log: TableGame = TableGame.new(first + k)
+			for cmd: Dictionary in g.record:
+				var verb: String = str(cmd["verb"])
+				x_landed += 1 if verb == "land" else 0
+				x_crews += 1 if verb == "crew" else 0
+				x_bought += 1 if verb == "credit_buy" else 0
+				x_tributes += 1 if verb == "sail" and bool(cmd.get("tribute", false)) else 0
+				fight_log.command(cmd)
+				if verb == "fight":
+					x_fights += 1
+					x_fights_won += 1 if bool(fight_log.last_fight["won"]) else 0
 	turns.sort()
 	print("Partite: %d, bloccate: %d, registro che non torna: %d, tempo %.1f s" % [games, stuck, replay_bad, (Time.get_ticks_msec() - started) / 1000.0])
 	if not turns.is_empty():
@@ -87,4 +142,12 @@ func _initialize() -> void:
 		print("Città e Cavalieri: attacchi della Flotta per partita %.1f, respinti %.1f, città saccheggiate %.1f" % [attacks / games_done, repelled / games_done, sacked / games_done])
 		print("Città e Cavalieri: Sentinelle arruolate per partita %.1f, Sviluppi comprati %.1f, carte progresso giocate %.1f, Metropoli %.1f" % [knights / games_done, improvements / games_done, cards / games_done, metropolises / games_done])
 		print("Città e Cavalieri: partite finite con scelte in sospeso %d" % left_pending)
+	if with_explorers and not turns.is_empty():
+		var n: float = float(turns.size())
+		print("Pirati ed Esploratori: missioni %d, si vince a %d punti" % [mission_count if mission_count >= 0 else TableExplorers.MISSIONS, x_goal])
+		print("Pirati ed Esploratori: Navette per partita %.1f, settori scoperti %.1f, avamposti fondati dai Pionieri %.1f, Spazioporti %.1f" % [x_ships / n, x_revealed / n, x_landed / n, x_ports / n])
+		print("Pirati ed Esploratori: Crediti incassati per partita %.1f, risorse comprate con i Crediti %.1f, Equipaggi imbarcati %.1f" % [x_credits / n, x_bought / n, x_crews / n])
+		print("Pirati ed Esploratori: Covi conquistati per partita %.1f, Plasma consegnato %.1f, Spezie consegnate %.1f" % [x_lairs / n, x_plasma / n, x_spice / n])
+		print("Pirati ed Esploratori: scontri con il Corsaro per partita %.1f (vinti %.1f), tributi pagati %.1f" % [x_fights / n, x_fights_won / n, x_tributes / n])
+		print("Pirati ed Esploratori: i punti di chi vince, in media: avamposti %.1f, Spazioporti %.1f, missioni %.1f, Encomi %.1f" % [x_win[0] / n, x_win[1] / n, x_win[2] / n, x_win[3] / n])
 	quit(1 if stuck > 0 or replay_bad > 0 else 0)

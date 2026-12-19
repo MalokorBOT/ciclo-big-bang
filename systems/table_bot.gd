@@ -8,6 +8,8 @@ static func next_command(g: TableGame, p: int) -> Dictionary:
 	# Città e Cavalieri ha il suo modo di giocare (TableKnightsBot); il gioco base e i Navigatori restano qui.
 	if g.expansion == TableKnights.ID:
 		return TableKnightsBot.next_command(g, p)
+	if g.expansion == TableExplorers.ID:
+		return TableExplorersBot.next_command(g, p)
 	if g.gold_due[p] > 0:
 		return {"p": p, "verb": "gold", "res": _gold_pick(g, p)}
 	if not g.offer.is_empty():
@@ -333,6 +335,8 @@ static func _targets(g: TableGame, p: int) -> Array:
 
 
 static func _target_cost(g: TableGame, p: int) -> Array[int]:
+	if g.expansion == TableExplorers.ID:
+		return TableExplorersBot.target_cost(g, p)
 	var targets: Array = _targets(g, p)
 	if targets.is_empty():
 		return TableGame.COST_CITY

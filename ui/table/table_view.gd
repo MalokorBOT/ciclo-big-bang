@@ -41,7 +41,7 @@ static var tile_style: int = 1
 ## Le regole della prossima partita da soli, scelte nel menu: punti per vincere ed eventi cosmici sul 7.
 static var match_points: int = 10
 static var match_events: bool = false
-## L'espansione della prossima partita da soli: 0 gioco base, 1 Navigatori.
+## L'espansione della prossima partita da soli: 0 gioco base, 1 Navigatori, 2 Città e Cavalieri, 3 Pirati ed Esploratori.
 static var match_expansion: int = 0
 const TILES: Array[Texture2D] = [preload("res://assets/table/tile0.webp"), preload("res://assets/table/tile1.webp"), preload("res://assets/table/tile2.webp"),
 	preload("res://assets/table/tile3.webp"), preload("res://assets/table/tile4.webp"), preload("res://assets/table/tile5.webp"), preload("res://assets/table/tile6.webp")]
@@ -53,6 +53,13 @@ const ART_CORSAIR: Texture2D = preload("res://assets/table/corsair.png")
 const ART_KNIGHT: Texture2D = preload("res://assets/table/knight.png")
 const ART_METRO: Texture2D = preload("res://assets/table/metropolis.png")
 const ART_FLEET: Texture2D = preload("res://assets/table/fleet.png")
+const ART_SPACEPORT: Texture2D = preload("res://assets/table/spaceport.png")
+const ART_CREDIT: Texture2D = preload("res://assets/table/credit.png")
+const CARGO_ART: Array[Texture2D] = [preload("res://assets/table/settler.png"), preload("res://assets/table/crew.png"), preload("res://assets/table/plasma.png"), preload("res://assets/table/spice.png")]
+const TILE_UNKNOWN: Texture2D = preload("res://assets/table/tile_unknown.webp")
+const TILE_LAIR: Texture2D = preload("res://assets/table/tile_lair.webp")
+const TILE_COLONY: Texture2D = preload("res://assets/table/tile_colony.webp")
+const MISSION_COLORS: Array[Color] = [Color("ff6bd0"), Color("5fe0f0"), Color("ffa040")]
 const GOOD_ART: Array[Texture2D] = [preload("res://assets/table/good0.png"), preload("res://assets/table/good1.png"), preload("res://assets/table/good2.png")]
 const GOOD_COLORS: Array[Color] = [Color("f0e3b0"), Color("9fc4e8"), Color("3fd0c8")]
 const TRACK_COLORS: Array[Color] = [Color("5fe0a0"), Color("ffc94d"), Color("6bc5ff")]
@@ -157,6 +164,14 @@ var _card: Dictionary = {}
 var _card_opts := PackedInt32Array()
 var _attack_seen: int = 0
 var _attack_time: float = -10.0
+## Pirati ed Esploratori: la Navetta scelta, i passi ancora da mandare, che cosa si è già visto.
+var _ship_sel: int = -1
+var _sail_queue := PackedInt32Array()
+var _sail_wait: float = 0.0
+var _ship_at: Dictionary[int, Vector2] = {}
+var _reveal_seen: int = 0
+var _fight_seen: String = ""
+var _fight_time: float = -10.0
 const HELP_SEA: Array[String] = [
 	"Navigatori: le Navette (1 Biomassa + 1 Fibre) viaggiano sui lati che toccano il Vuoto e portano ai Frammenti.",
 	"Il primo avamposto su ogni Frammento vale 2 punti in più. I Giacimenti danno una risorsa a tua scelta.",
@@ -323,7 +338,7 @@ func _ints(value: Variant) -> Variant:
 
 func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0, rules: Dictionary = {}) -> void:
 	game = TableGame.new(game_seed, names)
-	var wanted: int = clampi(int(rules.get("expansion", match_expansion)), 0, 2)
+	var wanted: int = clampi(int(rules.get("expansion", match_expansion)), 0, 3)
 	if wanted > 0:
 		game.command({"p": 0, "verb": "expansion", "id": wanted})
 	_ship_first = false
@@ -336,9 +351,15 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 	_attack_time = -10.0
 	# Con Città e Cavalieri la meta classica è 13: il 10 del gioco base si lascia salire da solo.
 	var target: int = clampi(int(rules.get("points", match_points)), 5, 20)
-	if not (wanted == 2 and target == 10):
+	if not (wanted >= 2 and target == 10):
 		game.command({"p": 0, "verb": "goal", "points": target})
-	if bool(rules.get("events", match_events)) and wanted != 2:
+	_ship_sel = -1
+	_sail_queue.clear()
+	_ship_at.clear()
+	_reveal_seen = 0
+	_fight_seen = str(game.last_fight)
+	_fight_time = -10.0
+	if bool(rules.get("events", match_events)) and wanted < 2:
 		game.command({"p": 0, "verb": "events", "on": true})
 	human = seat
 	colors = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
@@ -466,6 +487,8 @@ func tap_vertex(v: int) -> void:
 			send({"p": human, "verb": "build_outpost", "at": v})
 		&"city":
 			send({"p": human, "verb": "build_city", "at": v})
+		&"port":
+			send({"p": human, "verb": "spaceport", "at": v})
 		&"p_sack", &"p_metropolis", &"p_relocate":
 			if TableKnights.pending_spots(game).has(v):
 				send({"p": human, "verb": String(what).substr(2), "at": v})
@@ -506,6 +529,8 @@ func _spots(what: StringName) -> PackedInt32Array:
 			return g.outpost_spots(human)
 		&"city":
 			return g.city_spots(human)
+		&"port":
+			return TableExplorers.spaceport_spots(g, human)
 		&"p_sack", &"p_metropolis", &"p_relocate":
 			return TableKnights.pending_spots(g)
 		&"knight":
@@ -706,6 +731,8 @@ func tap_edge(e: int) -> void:
 		&"card":
 			if _card_need() == &"edge" and _card_opts.has(e):
 				_card_give(e)
+		&"xship":
+			send({"p": human, "verb": "build_ship", "at": e})
 		&"move":
 			if _move_from < 0:
 				if game.movable_ships(human).has(e):
@@ -775,6 +802,8 @@ func _open_edges(what: StringName) -> PackedInt32Array:
 			return game.trail_edges(human)
 		&"ship":
 			return game.ship_edges(human)
+		&"xship":
+			return TableExplorers.ship_edges(game, human)
 		&"move":
 			return game.movable_ships(human) if _move_from < 0 else game.ship_moves(human, _move_from)
 	return PackedInt32Array()
@@ -818,7 +847,313 @@ func arm(mode: StringName) -> void:
 	_note = ""
 	_move_from = -1
 	_k_from = -1
+	_ship_sel = -1
+	_sail_queue.clear()
 	_mode = &"" if _mode == mode else mode
+
+
+# ---------------- Pirati ed Esploratori: le Navette ----------------
+
+## Vero quando la persona è di turno, ha tirato e può muovere le sue Navette.
+func _sea_turn() -> bool:
+	return game != null and game.expansion == TableExplorers.ID and human >= 0 and TableExplorers.my_main(game, human)
+
+
+## Che cosa può fare la Navetta scelta (vuoto se non ce n'è una).
+func _ship_info() -> Dictionary:
+	if game == null or game.expansion != TableExplorers.ID or _ship_sel < 0 or _ship_sel >= game.xship_owner.size():
+		return {}
+	if game.xship_owner[_ship_sel] != human or not _sea_turn():
+		return {}
+	return TableExplorers.ship_actions(game, human, _ship_sel)
+
+
+## Un tocco sulla plancia durante il proprio turno: sceglie una Navetta, la muove o fa scendere il Pioniere.
+func tap_sea(at: Vector2, v: int, e: int) -> void:
+	var g: TableGame = game
+	var b: TableBoard = g.board
+	_note = ""
+	var info: Dictionary = _ship_info()
+	if not info.is_empty() and _sail_queue.is_empty():
+		var land: PackedInt32Array = info["land"]
+		if v >= 0 and land.has(v) and (e < 0 or at.distance_to(_point(b.vertex_pos[v])) <= at.distance_to(_point(b.edge_mid(e))) + _side * 0.12):
+			send({"p": human, "verb": "land", "ship": _ship_sel, "at": v})
+			return
+		if e >= 0 and e != g.xship_edge[_ship_sel]:
+			var paid: PackedInt32Array = info["tribute_steps"]
+			var reach: PackedInt32Array = info["reach"]
+			if reach.has(e):
+				_sail_queue = TableExplorers.ship_path(g, _ship_sel, e)
+				_sail_wait = 0.0
+				_sail_next()
+				return
+			if paid.has(e):
+				send({"p": human, "verb": "sail", "ship": _ship_sel, "to": e, "tribute": true})
+				return
+	if e >= 0:
+		var mine := PackedInt32Array()
+		for k: int in g.xship_owner.size():
+			if g.xship_owner[k] == human and g.xship_edge[k] == e:
+				mine.append(k)
+		if not mine.is_empty():
+			_ship_sel = mine[(mine.find(_ship_sel) + 1) % mine.size()]
+			_sail_queue.clear()
+			return
+	_ship_sel = -1
+	_sail_queue.clear()
+
+
+## Manda il prossimo passo della rotta scelta; si ferma se la Navetta non può più andare avanti.
+func _sail_next() -> void:
+	if _sail_queue.is_empty():
+		return
+	var to: int = _sail_queue[0]
+	_sail_queue.remove_at(0)
+	if _ship_info().is_empty() or game.xship_moves[_ship_sel] <= 0 or not TableExplorers.sail_steps(game, _ship_sel).has(to) or TableExplorers.needs_tribute(game, _ship_sel, to):
+		_sail_queue.clear()
+		return
+	if send({"p": human, "verb": "sail", "ship": _ship_sel, "to": to}) != "":
+		_sail_queue.clear()
+
+
+## Un comando della Navetta scelta.
+func ship_do(verb: String, hex: int = -1) -> void:
+	if _ship_sel < 0:
+		return
+	var cmd: Dictionary = {"p": human, "verb": verb, "ship": _ship_sel}
+	if hex >= 0:
+		cmd["hex"] = hex
+	send(cmd)
+
+
+func _ship_message(info: Dictionary) -> String:
+	var cargo: PackedInt32Array = info["cargo"]
+	var names: PackedStringArray = []
+	for c: int in cargo:
+		names.append(TableExplorers.CARGO_NAMES[c])
+	var text: String = "Navetta: %d passi" % int(info["moves"])
+	text += (", a bordo %s." % ", ".join(names)) if not names.is_empty() else ", stiva vuota."
+	var land: PackedInt32Array = info["land"]
+	var reach: PackedInt32Array = info["reach"]
+	var paid: PackedInt32Array = info["tribute_steps"]
+	if not land.is_empty():
+		text += " Tocca un cerchio verde: lì scende il Pioniere."
+	elif not reach.is_empty():
+		text += " Tocca un lato verde per muoverla."
+	elif not paid.is_empty():
+		text += " Il Corsaro sbarra la strada: i lati viola costano 1 Credito."
+	else:
+		text += " Per oggi è ferma: usa i pulsanti qui sotto."
+	return text
+
+
+func _tile_art(t: int) -> Texture2D:
+	match t:
+		TableBoard.Terrain.UNKNOWN:
+			return TILE_UNKNOWN
+		TableBoard.Terrain.LAIR:
+			return TILE_LAIR
+		TableBoard.Terrain.COLONY:
+			return TILE_COLONY
+	return TILES[mini(t, TILES.size() - 1)]
+
+
+## Una targhetta con una scritta, centrata in un punto.
+func _tag(c: Vector2, text: String, tone: Color) -> void:
+	var wide: float = _bold.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x + 10.0
+	var rect := Rect2(c - Vector2(wide * 0.5, 7.0), Vector2(wide, 14.0))
+	_box(rect, Color(0.02, 0.03, 0.05, 0.92), Color(tone, 0.7), 4)
+	_say(rect.position + Vector2(0, 10.5), text, 8, tone, true, HORIZONTAL_ALIGNMENT_CENTER, wide)
+
+
+## Quello che sta sopra una casella con Pirati ed Esploratori: settore coperto, Covo, Colonia, Consiglio.
+func _draw_sector(h: int, t: int, center: Vector2) -> void:
+	var g: TableGame = game
+	var b: TableBoard = g.board
+	if t == TableBoard.Terrain.UNKNOWN:
+		_say(center + Vector2(-_side, _side * 0.22), "?", 22, Color(0.75, 0.85, 1.0, 0.55), true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
+	elif t == TableBoard.Terrain.LAIR:
+		_tag(center + Vector2(0, -_side * 0.42), "COVO", MISSION_COLORS[0])
+		var crews: PackedInt32Array = g.lair_crews[h]
+		for k: int in TableExplorers.LAIR_CREWS:
+			var at: Vector2 = center + Vector2((k - 1) * _side * 0.36, _side * 0.12)
+			draw_circle(at, _side * 0.15, Color(0, 0, 0, 0.8))
+			if k < crews.size():
+				draw_circle(at, _side * 0.11, colors[crews[k]])
+			else:
+				draw_arc(at, _side * 0.11, 0.0, TAU, 14, Color(1, 1, 1, 0.45), 1.2, true)
+	elif t == TableBoard.Terrain.COLONY:
+		_tag(center + Vector2(0, -_side * 0.42), "COLONIA", MISSION_COLORS[2])
+		if b.perk[h] >= 0:
+			_tag(center + Vector2(0, _side * 0.02), TableExplorers.PERK_NAMES[b.perk[h]].to_upper(), INK)
+		var shown: int = 0
+		for p: int in g.players:
+			if (g.colony_crew[h] >> p) & 1 == 1:
+				draw_circle(center + Vector2((shown - 1.5) * _side * 0.26, _side * 0.44), _side * 0.1, Color(0, 0, 0, 0.8))
+				draw_circle(center + Vector2((shown - 1.5) * _side * 0.26, _side * 0.44), _side * 0.075, colors[p])
+				shown += 1
+	if h == b.council_hex:
+		draw_arc(center, _side * 0.78, 0.0, TAU, 32, Color(GOLD, 0.85), 2.0, true)
+		_tag(center + Vector2(0, _side * 0.62), "CONSIGLIO", GOLD)
+
+
+## Le Navette di Pirati ed Esploratori: una pedina per Navetta sul suo lato, con il carico sopra.
+func _draw_ships(pulse: float) -> void:
+	var g: TableGame = game
+	var b: TableBoard = g.board
+	var info: Dictionary = _ship_info()
+	if not info.is_empty() and _mode == &"":
+		var reach: PackedInt32Array = info["reach"]
+		var paid: PackedInt32Array = info["tribute_steps"]
+		var land: PackedInt32Array = info["land"]
+		for e: int in reach:
+			var a0: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
+			var c0: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+			draw_line(a0.lerp(c0, 0.18), c0.lerp(a0, 0.18), Color(0, 0, 0, 0.6), 9.0, true)
+			draw_line(a0.lerp(c0, 0.18), c0.lerp(a0, 0.18), Color(GREEN, 0.5 + 0.45 * pulse), 6.0, true)
+		for e: int in paid:
+			var a1: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
+			var c1: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+			draw_line(a1.lerp(c1, 0.18), c1.lerp(a1, 0.18), Color(0, 0, 0, 0.6), 9.0, true)
+			draw_line(a1.lerp(c1, 0.18), c1.lerp(a1, 0.18), Color(1.0, 0.4, 0.9, 0.5 + 0.45 * pulse), 6.0, true)
+		for v: int in land:
+			draw_circle(_point(b.vertex_pos[v]), 4.0, Color(0, 0, 0, 0.5))
+			draw_arc(_point(b.vertex_pos[v]), 7.0 + 2.5 * pulse, 0.0, TAU, 16, Color(GREEN, 0.5 + 0.5 * pulse), 2.5, true)
+	var stacked: Dictionary[int, int] = {}
+	for k: int in g.xship_owner.size():
+		var o: int = g.xship_owner[k]
+		var e2: int = g.xship_edge[k]
+		if o < 0 or e2 < 0:
+			continue
+		var n: int = stacked.get(e2, 0)
+		stacked[e2] = n + 1
+		var a: Vector2 = _point(b.vertex_pos[b.edge_a[e2]])
+		var c: Vector2 = _point(b.vertex_pos[b.edge_b[e2]])
+		var dir: Vector2 = (c - a).normalized()
+		var slot: float = ceilf(n / 2.0) * (1.0 if n % 2 == 1 else -1.0)
+		var target: Vector2 = (a + c) * 0.5 + Vector2(-dir.y, dir.x) * slot * _side * 0.36
+		var cur: Vector2 = _ship_at.get(k, target)
+		cur = cur.lerp(target, 0.28) if cur.distance_to(target) < _side * 6.0 else target
+		_ship_at[k] = cur
+		var held: bool = k == _ship_sel and not info.is_empty()
+		var hue: Color = colors[o]
+		var coat: Color = Color.from_hsv(hue.h, minf(1.0, hue.s * 1.4 + 0.1), hue.v).lerp(Color.WHITE, 0.12)
+		var long: float = a.distance_to(c) * 0.82
+		var body := Vector2(long, long * ART_SHIP.get_height() / ART_SHIP.get_width())
+		if held:
+			draw_arc(cur, _side * (0.62 + 0.06 * pulse), 0.0, TAU, 28, Color(LAMP, 0.9), 2.5, true)
+		draw_set_transform(cur, dir.angle())
+		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+			draw_texture_rect(ART_SHIP, Rect2(-body * 0.5 + off, body), false, Color(0, 0, 0, 0.85))
+		draw_texture_rect(ART_SHIP, Rect2(-body * 0.5, body), false, Color.WHITE if held else coat)
+		draw_set_transform(Vector2.ZERO)
+		# Il carico: una pastiglia per ogni cosa a bordo.
+		var cargo: PackedInt32Array = g.xship_cargo[k]
+		for i: int in cargo.size():
+			var at: Vector2 = cur + Vector2((i - (cargo.size() - 1) * 0.5) * _side * 0.42, -_side * 0.4)
+			draw_circle(at, _side * 0.21, Color(0.02, 0.03, 0.05, 0.92))
+			draw_arc(at, _side * 0.21, 0.0, TAU, 16, Color(hue, 0.9), 1.2, true)
+			var art: Texture2D = CARGO_ART[cargo[i]]
+			var tall: float = _side * 0.3
+			var icon := Vector2(tall * art.get_width() / art.get_height(), tall)
+			if icon.x > tall:
+				icon = Vector2(tall, tall * art.get_height() / art.get_width())
+			draw_texture_rect(art, Rect2(at - icon * 0.5, icon), false)
+
+
+## Il dock di Pirati ed Esploratori: costruzioni sopra; scambi, Crediti, missioni e fine turno sotto.
+func _draw_explorer_dock(what: StringName, top: float, w: float) -> void:
+	var g: TableGame = game
+	var info: Dictionary = _ship_info()
+	var bw: float = (w - 18.0) / 4.0
+	if what == &"" and not info.is_empty():
+		# Una Navetta è scelta: quello che può fare dove si trova.
+		var unload: PackedInt32Array = info["unload"]
+		var trade: PackedInt32Array = info["trade"]
+		var load: PackedInt32Array = info["load"]
+		_button(Rect2(8.0, top, bw, 54.0), "Pioniere", bool(info["settler"]), ship_do.bind("settler"), false, TableExplorers.COST_SETTLER, false, &"outpost")
+		_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Equip.", bool(info["crew"]), ship_do.bind("crew"), false, TableExplorers.COST_CREW, false, &"knight")
+		_button(Rect2(8.0 + 2.0 * (bw + 6.0), top, bw, 54.0), "Combatti", bool(info["fight"]), ship_do.bind("fight"), false, [], bool(info["fight"]))
+		_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Chiudi", true, func() -> void:
+			_ship_sel = -1
+			_sail_queue.clear())
+		_button(Rect2(8.0, top + 60.0, bw, 52.0), "Al Covo", not unload.is_empty(), func() -> void: ship_do("unload_crew", unload[0]), false, [], not unload.is_empty())
+		_button(Rect2(8.0 + (bw + 6.0), top + 60.0, bw, 52.0), "Commercia", not trade.is_empty(), func() -> void: ship_do("trade_crew", trade[0]), false, [], not trade.is_empty())
+		_button(Rect2(8.0 + 2.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Carica", not load.is_empty(), func() -> void: ship_do("load", load[0]), false, [], not load.is_empty())
+		_button(Rect2(8.0 + 3.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Consegna", bool(info["deliver"]), ship_do.bind("deliver"), bool(info["deliver"]))
+		return
+	var route_cost: Array[int] = g.trail_cost(human)
+	_button(Rect2(8.0, top, bw, 54.0), "Rotta", g.trails_left[human] > 0 and g.can_pay(human, route_cost),
+		arm.bind(&"trail"), false, route_cost, what == &"trail", &"trail")
+	_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Avamp.", g.outposts_left[human] > 0 and g.can_pay(human, TableGame.COST_OUTPOST),
+		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
+	_button(Rect2(8.0 + 2.0 * (bw + 6.0), top, bw, 54.0), "Spaziop.", g.can_pay(human, TableExplorers.COST_SPACEPORT) and not TableExplorers.spaceport_spots(g, human).is_empty(),
+		arm.bind(&"port"), false, TableExplorers.COST_SPACEPORT, what == &"port", &"city")
+	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Navetta", TableExplorers.ship_count(g, human) < TableExplorers.SHIPS_MAX and g.can_pay(human, TableExplorers.COST_SHIP) and not TableExplorers.ship_edges(g, human).is_empty(),
+		arm.bind(&"xship"), false, TableExplorers.COST_SHIP, what == &"xship", &"ship")
+	var open := func(panel: StringName) -> void:
+		_mode = &""
+		_ship_sel = -1
+		_note = ""
+		_trade_note = ""
+		_give = [0, 0, 0, 0, 0]
+		_take = [0, 0, 0, 0, 0]
+		_panel = panel
+	_button(Rect2(8.0, top + 60.0, bw, 52.0), "Scambia", true, open.bind(&"trade"))
+	_button(Rect2(8.0 + (bw + 6.0), top + 60.0, bw, 52.0), "Crediti %d" % g.credits[human], true, open.bind(&"credits"), false, [], g.credits[human] >= TableExplorers.CREDIT_PRICE)
+	_button(Rect2(8.0 + 2.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Missioni", true, open.bind(&"missions"))
+	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Fine", true, func() -> void:
+		_mode = &""
+		_ship_sel = -1
+		send({"p": human, "verb": "end"}), true)
+
+
+## I Crediti: quanti ne hai e che cosa comprano.
+func _draw_credits() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(262.0, "Crediti")
+	draw_texture_rect(ART_CREDIT, Rect2(rect.position + Vector2(20, 58), Vector2(44, 44 * ART_CREDIT.get_height() / ART_CREDIT.get_width())), false)
+	_say(rect.position + Vector2(72, 92), str(g.credits[human]), 28, GOLD, true)
+	_say(rect.position + Vector2(118, 76), "%d Crediti = 1 risorsa a scelta." % TableExplorers.CREDIT_PRICE, 12, INK)
+	_say(rect.position + Vector2(118, 94), "Ne prendi 1 quando un tiro non ti dà niente.", 10, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 130.0)
+	var bw: float = (rect.size.x - 40.0 - 24.0) / 5.0
+	for r: int in TableBoard.RES_COUNT:
+		var cell := Rect2(rect.position.x + 20.0 + r * (bw + 6.0), rect.position.y + 118.0, bw, 124.0)
+		var ok: bool = _sea_turn() and g.credits[human] >= TableExplorers.CREDIT_PRICE and g.bank[r] > 0
+		_button(cell, "", ok, func() -> void: send({"p": human, "verb": "credit_buy", "res": r}))
+		draw_res(cell.position + Vector2(cell.size.x * 0.5, 40.0), r, 13.0, Color(1, 1, 1, 1.0 if ok else 0.45))
+		_say(cell.position + Vector2(0, 88), TableBoard.RES_NAMES[r], 9, INK if ok else DIM, false, HORIZONTAL_ALIGNMENT_CENTER, cell.size.x)
+		_say(cell.position + Vector2(0, 108), "hai %d" % g.hand[human][r], 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, cell.size.x)
+
+
+## Le missioni: i punti di ognuno, chi ha l'Encomio, i vantaggi presi nelle Colonie.
+func _draw_missions() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(476.0, "Missioni")
+	var y: float = rect.position.y + 60.0
+	for m: int in TableExplorers.MISSION_NAMES.size():
+		var on: bool = TableExplorers.mission_on(g, m)
+		var row := Rect2(rect.position.x + 14.0, y, rect.size.x - 28.0, 104.0)
+		_glass(row, Color(0.03, 0.045, 0.07, 1.0), Color(MISSION_COLORS[m], 0.55 if on else 0.12), false, 8)
+		_say(row.position + Vector2(12, 21), TableExplorers.MISSION_NAMES[m].to_upper(), 13, MISSION_COLORS[m] if on else DIM, true)
+		y += 110.0
+		if not on:
+			_say(row.position + Vector2(12, 44), "Non in gioco in questa partita.", 11, DIM)
+			continue
+		var holder: int = TableExplorers.encomio(g, m)
+		_say(row.position + Vector2(0, 21), "Encomio +1: %s" % (g.names[holder] if holder >= 0 else "nessuno"), 10, GOLD if holder >= 0 else DIM, holder >= 0, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 12.0)
+		draw_multiline_string(_font, row.position + Vector2(12, 38), TableExplorers.MISSION_TEXT[m], HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 24.0, 10, 3, DIM)
+		var cw: float = (row.size.x - 24.0) / g.players
+		for p: int in g.players:
+			var at: Vector2 = row.position + Vector2(12.0 + p * cw, 94.0)
+			draw_circle(at + Vector2(5, -4), 4.0, colors[p])
+			_say(at + Vector2(14, 0), "%s %d" % [g.names[p].substr(0, 6), g.mission_points[p][m]], 11, INK if p == human else DIM, p == human)
+	var mine: PackedStringArray = []
+	for k: int in TableExplorers.PERK_NAMES.size():
+		if TableExplorers.has_perk(g, human, k):
+			mine.append(TableExplorers.PERK_NAMES[k])
+	_say(Vector2(rect.position.x + 22.0, y + 16.0), "I tuoi vantaggi: %s" % (", ".join(mine) if not mine.is_empty() else "nessuno (si prendono commerciando nelle Colonie)"), 11, INK, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 44.0)
+	_say(Vector2(rect.position.x + 22.0, y + 36.0), "Meta %d punti · ne hai %d · Crediti %d" % [g.goal, g.points(human), g.credits[human]], 11, DIM)
 
 
 func play_dev(kind: int) -> void:
@@ -857,6 +1192,18 @@ func _process(delta: float) -> void:
 	if online and net_pending > 0 and _time - _pending_since > 10.0:
 		# Un comando perso per strada non deve fermare la partita.
 		net_pending = 0
+	if _ship_sel >= 0 and (game.expansion != TableExplorers.ID or game.actor() != human or game.phase != TableGame.Phase.MAIN):
+		_ship_sel = -1
+		_sail_queue.clear()
+	if not _sail_queue.is_empty():
+		# La Navetta fa un passo alla volta: il prossimo parte quando il precedente è arrivato.
+		if _note != "":
+			_sail_queue.clear()
+		elif not (online and net_pending > 0):
+			_sail_wait += delta
+			if _sail_wait >= 0.16:
+				_sail_wait = 0.0
+				_sail_next()
 	if online:
 		# In rete i bot li muove solo chi guida la stanza, un comando alla volta.
 		var who: int = game.actor()
@@ -906,9 +1253,21 @@ func _after_command() -> void:
 		_attack_seen = game.attacks
 		_attack_time = _time
 		_sound(&"raid")
-	if game.raider_hex != _seen_raider:
+	if game.raider_hex != _seen_raider and game.raider_hex >= 0:
 		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
 		_sound(&"raid")
+	if game.expansion == TableExplorers.ID:
+		if game.reveal_serial != _reveal_seen:
+			_reveal_seen = game.reveal_serial
+			if game.last_reveal.x >= 0:
+				_pops.append({"at": b.hex_center(game.last_reveal.x), "t0": _time, "color": colors[clampi(game.last_reveal.y, 0, 3)], "big": true})
+				_sound(&"whoosh")
+		var fought: String = str(game.last_fight)
+		if fought != _fight_seen:
+			_fight_seen = fought
+			if not game.last_fight.is_empty():
+				_fight_time = _time
+				_sound(&"raid")
 	var told: String = str(game.last_event.get("text", "")) + str(game.last_event.get("turn", ""))
 	if told != _event_seen:
 		_event_seen = told
@@ -931,7 +1290,8 @@ func _layout() -> void:
 	_dice_top = _text_top - 52.0
 	var area := Rect2(8.0, 148.0, size.x - 16.0, _dice_top - 150.0)
 	var wide: bool = game != null and game.expansion > 0
-	_side = minf(area.size.x / (12.6 if wide else 9.9), area.size.y / (11.6 if wide else 9.3))
+	var across: float = 13.9 if game != null and game.expansion == TableExplorers.ID else (12.6 if wide else 9.9)
+	_side = minf(area.size.x / across, area.size.y / (11.6 if wide else 9.3))
 	_origin = area.get_center()
 
 
@@ -982,11 +1342,14 @@ func _gui_input(event: InputEvent) -> void:
 		if best_e >= 0:
 			tap_edge(best_e)
 		return
+	if asked == &"" and _sea_turn():
+		tap_sea(click.position, best_v, best_e)
+		return
 	match asked:
-		&"spot", &"outpost", &"city", &"p_sack", &"p_metropolis", &"p_relocate", &"knight", &"promote", &"activate", &"wall", &"chase", &"kmove", &"card":
+		&"spot", &"outpost", &"city", &"port", &"p_sack", &"p_metropolis", &"p_relocate", &"knight", &"promote", &"activate", &"wall", &"chase", &"kmove", &"card":
 			if best_v >= 0:
 				tap_vertex(best_v)
-		&"first_trail", &"trail", &"ship", &"move":
+		&"first_trail", &"trail", &"ship", &"move", &"xship":
 			if best_e >= 0:
 				tap_edge(best_e)
 		&"raider":
@@ -1175,6 +1538,10 @@ func _draw() -> void:
 		_draw_improve()
 	elif _panel == &"troops":
 		_draw_troops()
+	elif _panel == &"credits":
+		_draw_credits()
+	elif _panel == &"missions":
+		_draw_missions()
 	elif _panel == &"progress" or what == &"p_progress_discard":
 		_draw_progress(what == &"p_progress_discard")
 	elif _panel == &"chat":
@@ -1244,6 +1611,8 @@ func _draw_top(what: StringName, pulse: float) -> void:
 		var marks: String = "%d ris." % g.hand_total(p)
 		if g.phase == TableGame.Phase.ORDER:
 			marks = "tiro: %s" % (str(g.start_roll[p]) if g.start_roll[p] > 0 else ("—" if g.contenders.has(p) else "fuori"))
+		if g.expansion == TableExplorers.ID and g.phase != TableGame.Phase.ORDER:
+			marks += " · %d cr" % g.credits[p]
 		if g.route_holder == p:
 			marks += " · R"
 		if g.guard_holder == p:
@@ -1283,6 +1652,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 	var b: TableBoard = g.board
 	var rolled: int = g.dice.x + g.dice.y
 	var fresh_roll: bool = _time - _roll_time < 1.6
+	var xp: bool = g.expansion == TableExplorers.ID
 	if g.phase <= TableGame.Phase.SYSTEM:
 		_draw_dice()
 		if g.phase == TableGame.Phase.SYSTEM:
@@ -1329,13 +1699,23 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var k: float = grow + 0.35 * sin(grow * PI) * (1.0 - grow)
 		var center: Vector2 = _point(b.hex_center(h) * (1.0 + 0.25 * (1.0 - grow)))
 		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.96 * k)
-		var t: int = b.terrain[h]
-		if t == TableBoard.Terrain.VOID:
+		var t: int = b.shown_terrain(h) if xp else b.terrain[h]
+		if t == TableBoard.Terrain.VOID or t == TableBoard.Terrain.PLASMA:
 			# Il Vuoto: solo una traccia sul radar; acceso dove può andare il Corsaro.
 			var rim: PackedVector2Array = corners.duplicate()
 			rim.append(rim[0])
 			var sail: bool = what == &"raider" and g.can_pirate() and g.pirate_allowed(h)
-			draw_polyline(rim, Color(1.0, 0.4, 0.9, 0.45 + 0.4 * pulse) if sail else Color(0.45, 0.8, 0.95, 0.09 * grow), 2.0 if sail else 1.0, true)
+			if t == TableBoard.Terrain.PLASMA:
+				# Un Banco di plasma: una chiazza azzurra con il suo numero; il gettone compare quando esce.
+				var ready: bool = g.plasma_at[h] == 1
+				draw_colored_polygon(corners, Color(0.2, 0.85, 1.0, (0.16 + 0.08 * pulse) if ready else 0.07))
+				var num: int = b.token[h]
+				draw_circle(center + Vector2(0, _side * 0.3), _side * 0.24, Color(0.02, 0.05, 0.08, 0.9))
+				draw_arc(center + Vector2(0, _side * 0.3), _side * 0.24, 0.0, TAU, 20, Color(MISSION_COLORS[1], 0.8), 1.2, true)
+				_say(center + Vector2(-_side, _side * 0.42), str(num), 11, Color("ffd9d2") if num == 6 or num == 8 else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
+				var orb: float = _side * (0.62 if ready else 0.4)
+				draw_texture_rect(CARGO_ART[TableExplorers.Cargo.PLASMA], Rect2(center + Vector2(-orb * 0.5, -_side * 0.32 - orb * 0.5), Vector2(orb, orb * CARGO_ART[2].get_height() / CARGO_ART[2].get_width())), false, Color(1, 1, 1, 1.0 if ready else 0.28))
+			draw_polyline(rim, Color(1.0, 0.4, 0.9, 0.45 + 0.4 * pulse) if sail else Color(0.45, 0.8, 0.95, (0.3 if t == TableBoard.Terrain.PLASMA else 0.09) * grow), 2.0 if sail else 1.0, true)
 			continue
 		var raided: bool = h == g.raider_hex
 		var hot: bool = fresh_roll and b.token[h] == rolled and not raided
@@ -1343,14 +1723,16 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		for corner: Vector2 in corners:
 			uvs.append(Vector2(0.5, 0.5) + (corner - center) / (_side * 2.0 * k))
 		var shade: float = 0.42 if raided else 1.0
-		draw_colored_polygon(corners, Color(shade, shade, shade * 1.05, grow), uvs, TILES[t])
+		draw_colored_polygon(corners, Color(shade, shade, shade * 1.05, grow), uvs, _tile_art(t))
 		if hot:
 			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.14 + 0.22 * pulse))
 		corners.append(corners[0])
-		var pick: bool = what == &"raider" and g.raider_allowed(h)
+		var pick: bool = what == &"raider" and g.raider_allowed(h) and not xp
 		draw_polyline(corners, Color(0.06, 0.07, 0.09, grow), 4.5, true)
 		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.62, 0.66, 0.72, 0.55 * grow), 1.4, true)
-		if t != TableBoard.Terrain.WASTE:
+		if xp and not building:
+			_draw_sector(h, t, center)
+		if t != TableBoard.Terrain.WASTE and (not xp or (b.token[h] > 0 and t < TableBoard.Terrain.VOID)):
 			# Il gettone di telemetria: il 6 e l'8 sono rossi e pulsano.
 			var pop: float = clampf((built - 1.7 - ring * 0.12) / 0.25, 0.0, 1.0) if building else 1.0
 			if pop > 0.0:
@@ -1419,13 +1801,15 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			draw_circle(Vector2(full * grown, 0), 6.0, Color(1, 1, 1, 0.95))
 			draw_rect(Rect2(0, -1.0, full * grown, 2.0), Color(1, 1, 1, 0.8))
 		draw_set_transform(Vector2.ZERO)
-	if what == &"first_trail" or what == &"trail" or what == &"ship" or what == &"move":
+	if what == &"first_trail" or what == &"trail" or what == &"ship" or what == &"move" or what == &"xship":
 		var open: PackedInt32Array = _open_edges(what)
 		for e: int in open:
 			var a2: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
 			var c2: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
 			draw_line(a2.lerp(c2, 0.18), c2.lerp(a2, 0.18), Color(0, 0, 0, 0.6), 9.0, true)
 			draw_line(a2.lerp(c2, 0.18), c2.lerp(a2, 0.18), Color(GREEN, 0.45 + 0.5 * pulse), 6.0, true)
+	if xp:
+		_draw_ships(pulse)
 	# Avamposti e città.
 	for v: int in b.vertex_pos.size():
 		var o: int = g.vertex_owner[v]
@@ -1446,7 +1830,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			draw_arc(p, _side * 0.56, 0.0, TAU, 28, Color(INK, 0.95), 3.0, true)
 		if metro:
 			draw_circle(p, _side * 0.62, Color(GOLD, 0.16 + 0.08 * pulse))
-		var art2: Texture2D = ART_METRO if metro else (ART_CITY if city else ART_OUTPOST)
+		var art2: Texture2D = ART_METRO if metro else ((ART_SPACEPORT if xp else ART_CITY) if city else ART_OUTPOST)
 		var piece_w: float = _side * (1.3 if metro else (1.08 if city else 0.8))
 		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
 		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v)
@@ -1485,6 +1869,15 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		draw_set_transform(Vector2.ZERO)
 	if g.expansion == 2 and not building:
 		_draw_fleet(what, pulse)
+	var fought: float = _time - _fight_time
+	if xp and fought < 4.5 and not g.last_fight.is_empty():
+		# Lo scontro con il Corsaro: il dado e com'è finita.
+		var seen: float = clampf(fought / 0.25, 0.0, 1.0) * clampf((4.5 - fought) / 0.5, 0.0, 1.0)
+		var won: bool = bool(g.last_fight.get("won", false))
+		var plate := Rect2(16.0, 152.0, size.x - 32.0, 40.0)
+		_glass(plate, Color(0.1, 0.03, 0.09, seen), Color(GREEN if won else RED, 0.8 * seen), true, 8)
+		_say(plate.position + Vector2(14, 17), "SCONTRO CON IL CORSARO // DADO %d" % int(g.last_fight.get("die", 0)), 10, Color(GOLD, seen), true)
+		_say(plate.position + Vector2(14, 32), ("%s lo scaccia: +%d Credito." % [g.names[int(g.last_fight.get("p", 0))], TableExplorers.FIGHT_PRIZE]) if won else ("Il Corsaro resiste: a %s serviva almeno %d." % [g.names[int(g.last_fight.get("p", 0))], int(g.last_fight.get("need", 4))]), 11, Color(INK, seen))
 	_draw_dice()
 
 
@@ -1664,7 +2057,13 @@ func _message(what: StringName) -> String:
 	match what:
 		&"wait":
 			return g.events[g.events.size() - 1] if not g.events.is_empty() else ""
+		&"port":
+			return "Tocca un tuo avamposto sul Vuoto: diventa Spazioporto, vale 2 punti e da lì partono le Navette." if not TableExplorers.spaceport_spots(g, human).is_empty() else "Nessun tuo avamposto tocca il Vuoto."
+		&"xship":
+			return "Tocca un lato verde accanto a un tuo Spazioporto: lì nasce la Navetta." if not TableExplorers.ship_edges(g, human).is_empty() else "Serve uno Spazioporto con un lato sul Vuoto."
 		&"spot":
+			if g.expansion == TableExplorers.ID and TableExplorers.setup_is_port(g):
+				return "Ora lo Spazioporto: tocca un cerchio verde sulla costa. Vale 2 punti e da lì partono le Navette."
 			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
 		&"first_trail":
 			if g.expansion > 0 and _ship_first:
@@ -1718,6 +2117,8 @@ func _message(what: StringName) -> String:
 				return "Devi cedere %d carte: tocca in alto quelle che dai. Ne mancano %d." % [g.discard_need[human], left]
 			return "È uscito 7 e hai più di 7 risorse: tocca in alto quelle da scartare. Ne mancano %d." % left
 		&"raider":
+			if g.expansion == TableExplorers.ID:
+				return "È uscito 7: sposta il Corsaro su una casella di Vuoto (bordo viola). Deruba chi ha una Navetta lì accanto e sbarra il passo."
 			if g.expansion > 0 and g.can_pirate():
 				return "Sposta il Razziatore su una casella di terra, oppure il Corsaro nel Vuoto (caselle viola): blocca le Navette vicine."
 			return "Sposta il Razziatore: tocca una casella. Finché ci resta, quella casella non produce."
@@ -1733,6 +2134,15 @@ func _message(what: StringName) -> String:
 			return "Tocca in alto la risorsa che vuoi." if _pick_kind == TableGame.Dev.MONOPOLY else "Tocca in alto due risorse da prendere."
 		&"over":
 			return ""
+	var tail: String = "Costruisci, scambia o passa il turno."
+	if g.expansion == TableExplorers.ID and what == &"":
+		var info: Dictionary = _ship_info()
+		if not info.is_empty():
+			return _ship_message(info)
+		if TableExplorers.ship_count(g, human) > 0:
+			tail = "Tocca una tua Navetta per muoverla, costruisci o passa il turno."
+		if human < g.last_credits.size() and g.last_credits[human] > 0:
+			return "Il tiro non ti ha dato risorse: prendi %d Credito. %s" % [g.last_credits[human], tail]
 	var got: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0])
 	var any: bool = false
 	for gain: Vector4i in g.last_gains:
@@ -1740,12 +2150,12 @@ func _message(what: StringName) -> String:
 			got[gain.z] += gain.w
 			any = true
 	if not any:
-		return "Questo tiro non ti ha dato niente. Costruisci, scambia o passa il turno."
+		return "Questo tiro non ti ha dato niente. %s" % tail
 	var parts: PackedStringArray = []
 	for r: int in got.size():
 		if got[r] > 0:
 			parts.append("%d %s" % [got[r], TableBoard.RES_NAMES[r] if r < 5 else TableKnights.GOOD_NAMES[r - 5]])
-	return "Hai ricevuto %s. Costruisci, scambia o passa il turno." % ", ".join(parts)
+	return "Hai ricevuto %s. %s" % [", ".join(parts), tail]
 
 
 ## Che cosa chiede la carta progresso che si sta giocando.
@@ -1853,7 +2263,11 @@ func _draw_buttons(what: StringName) -> void:
 	if g.expansion == 2 and g.phase == TableGame.Phase.MAIN and g.actor() == human and not String(what).begins_with("p_") and what != &"wait":
 		_draw_knight_dock(what, top, w)
 		return
-	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold" or String(what).begins_with("p_"):
+	var xp: bool = g.expansion == TableExplorers.ID
+	if xp and g.phase == TableGame.Phase.MAIN and g.actor() == human and what != &"wait":
+		_draw_explorer_dock(what, top, w)
+		return
+	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold" or String(what).begins_with("p_") or (xp and (what == &"discard" or what == &"raider" or what == &"victim")):
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
@@ -2313,12 +2727,18 @@ func _draw_chat() -> void:
 
 
 func _draw_help() -> void:
-	var rect: Rect2 = _open_panel(560.0 if game.expansion == 1 else (640.0 if game.expansion == 2 else 420.0), "Come si vince")
+	var rect: Rect2 = _open_panel(560.0 if game.expansion == 1 else (640.0 if game.expansion >= 2 else 420.0), "Come si vince")
 	var y: float = rect.position.y + 72.0
-	for line: String in (HELP + HELP_SEA if game.expansion == 1 else (HELP + HELP_KNIGHTS if game.expansion == 2 else HELP)):
+	var lines: Array[String] = HELP + HELP_SEA if game.expansion == 1 else (HELP + HELP_KNIGHTS if game.expansion == 2 else HELP)
+	if game.expansion == TableExplorers.ID:
+		lines = ["Vince chi arriva per primo a %d punti: 1 per avamposto, 2 per Spazioporto, più i punti missione e gli Encomi. Niente città né carte." % game.goal]
+		lines.append_array(TableExplorers.HELP)
+	var small: bool = game.expansion == TableExplorers.ID
+	for line: String in lines:
 		draw_circle(Vector2(rect.position.x + 20.0, y - 4.0), 2.5, LAMP)
-		draw_multiline_string(_font, Vector2(rect.position.x + 32.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 3, INK)
-		y += 22.0 * ceilf(_font.get_multiline_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13).y / _font.get_height(13)) + 6.0
+		var fs: int = 11 if small else 13
+		draw_multiline_string(_font, Vector2(rect.position.x + 32.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, fs, 4 if small else 3, INK)
+		y += (18.0 if small else 22.0) * ceilf(_font.get_multiline_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, fs).y / _font.get_height(fs)) + 6.0
 
 
 
@@ -2350,7 +2770,14 @@ func _draw_over() -> void:
 		var detail: Dictionary = g.points_detail(p)
 		var parts: PackedStringArray = []
 		parts.append("%d avamposti" % int(detail.get("outpost_count", 0)))
-		parts.append("%d città" % int(detail.get("city_count", 0)))
+		if g.expansion == TableExplorers.ID:
+			parts.append("%d spazioporti" % int(detail.get("spaceport_count", 0)))
+			if int(detail.get("missions", 0)) > 0:
+				parts.append("missioni +%d" % int(detail.get("missions", 0)))
+			if int(detail.get("encomi", 0)) > 0:
+				parts.append("encomi +%d" % int(detail.get("encomi", 0)))
+		else:
+			parts.append("%d città" % int(detail.get("city_count", 0)))
 		if int(detail.get("cards", 0)) > 0:
 			parts.append("%d scoperte" % int(detail.get("cards", 0)))
 		if int(detail.get("longest", 0)) > 0:
