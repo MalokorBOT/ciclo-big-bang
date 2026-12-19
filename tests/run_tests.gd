@@ -48,6 +48,7 @@ const TESTS: Array[String] = [
 	"test_table_events",
 	"test_table_goal",
 	"test_table_navigatori",
+	"test_table_cavalieri",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1543,7 +1544,7 @@ func _nav_set_post(g: TableGame, p: int, v: int, level: int = 1) -> void:
 func test_table_navigatori() -> bool:
 	# Il verbo: prima del primo tiro, da qualunque posto, e va nel registro.
 	var g := TableGame.new(7)
-	check(g.expansion == 0 and g.command({"p": 1, "verb": "expansion", "id": 2}) != "" and g.command({"p": 1, "verb": "expansion", "id": -1}) != "" and g.record.is_empty(), "navigatori: un'espansione che non c'è è rifiutata")
+	check(g.expansion == 0 and g.command({"p": 1, "verb": "expansion", "id": 3}) != "" and g.command({"p": 1, "verb": "expansion", "id": -1}) != "" and g.record.is_empty(), "navigatori: un'espansione che non c'è è rifiutata")
 	check(g.command({"p": 2, "verb": "expansion", "id": 1}) == "" and g.expansion == 1 and g.record.size() == 1, "navigatori: si accende prima del primo tiro e va nel registro")
 	check(g.command({"p": 3, "verb": "expansion", "id": 0}) == "" and g.expansion == 0 and g.command({"p": 0, "verb": "expansion", "id": 1}) == "", "navigatori: si può spegnere e riaccendere")
 	check(g.command({"p": 0, "verb": "build_ship", "at": 0}) != "" and g.command({"p": 0, "verb": "gold", "res": 0}) != "", "navigatori: niente Navette né Giacimenti prima di giocare")
@@ -1900,6 +1901,786 @@ func test_table_navigatori() -> bool:
 	check(differs == 12, "navigatori: l'espansione entra nell'impronta della partita")
 	check(sums == 12, "navigatori: punti, risorse e pezzi tornano a fine partita (%d)" % sums)
 	check(ships > 0 and reached > 0, "navigatori: i bot lanciano Navette e raggiungono i Frammenti (%d Navette, %d arrivi)" % [ships, reached])
+	return true
+
+
+## Una partita con Città e Cavalieri a fondazioni fatte, nel turno di chi comincia, già dopo il tiro.
+func _kg(game_seed: int) -> TableGame:
+	var g := TableGame.new(game_seed)
+	g.command({"p": 0, "verb": "expansion", "id": 2})
+	while g.phase <= TableGame.Phase.TRAIL:
+		g.command(TableBot.next_command(g, g.actor()))
+	g.phase = TableGame.Phase.MAIN
+	return g
+
+
+## Toglie tutto dalla plancia e dalle mani: resta la partita nel turno di chi è di turno, dopo il tiro.
+func _k_blank(g: TableGame) -> void:
+	g.vertex_owner.fill(-1)
+	g.vertex_level.fill(0)
+	g.edge_owner.fill(-1)
+	g.knight_owner.fill(-1)
+	g.knight_rank.fill(0)
+	g.knight_active.fill(0)
+	g.knight_turn.fill(-1)
+	g.knight_up.fill(-1)
+	g.walls.fill(0)
+	g.metro_holder.fill(-1)
+	g.metro_vertex.fill(-1)
+	g.pending.clear()
+	g.offer = {}
+	g.merchant_hex = -1
+	g.merchant_owner = -1
+	g.convoy = PackedInt32Array()
+	g.free_trails = 0
+	g.route_holder = -1
+	for q: int in g.players:
+		g.hand[q] = PackedInt32Array([0, 0, 0, 0, 0])
+		g.goods[q] = PackedInt32Array([0, 0, 0])
+		g.improve[q] = PackedInt32Array([0, 0, 0])
+		g.progress[q] = PackedInt32Array()
+		g.trails_left[q] = TableGame.TRAILS
+		g.outposts_left[q] = TableGame.OUTPOSTS
+		g.cities_left[q] = TableGame.CITIES
+		g.discard_need[q] = 0
+		g.defender[q] = 0
+		g.point_cards[q] = 0
+	g.phase = TableGame.Phase.MAIN
+
+
+## Fa finta che sia uscito quel tiro (dado bianco, dado rosso, dado degli eventi) e lo fa risolvere alle regole.
+func _k_roll(g: TableGame, white: int, red: int, event: int) -> void:
+	g.phase = TableGame.Phase.ROLL
+	g.dice = Vector2i(white, red)
+	g.red_die = red
+	g.event_die = event
+	g.last_gains.clear()
+	g.roll_stage = 1
+	TableKnights.advance(g)
+
+
+## Il tiro che dà quel totale (mai 7), con la faccia Flotta.
+func _k_number(g: TableGame, total: int) -> void:
+	_k_roll(g, total - mini(6, total - 1), mini(6, total - 1), TableKnights.EVENT_FLEET)
+
+
+## Dà la carta al giocatore e la gioca con il comando vero; se è rifiutata la toglie di nuovo.
+func _k_card(g: TableGame, p: int, kind: int, extra: Dictionary = {}) -> String:
+	g.progress[p].append(kind)
+	var cmd: Dictionary = {"p": p, "verb": "progress", "kind": kind}
+	cmd.merge(extra)
+	var why: String = g.command(cmd)
+	if why != "":
+		g.progress[p].remove_at(g.progress[p].size() - 1)
+	return why
+
+
+## Una fila di angoli collegati (n lati): [angoli, lati].
+func _k_line(g: TableGame, n: int) -> Array:
+	var verts := PackedInt32Array([0])
+	var edges := PackedInt32Array()
+	_k_grow(g, verts, edges, n)
+	return [verts, edges]
+
+
+func _k_grow(g: TableGame, verts: PackedInt32Array, edges: PackedInt32Array, n: int) -> bool:
+	if edges.size() == n:
+		return true
+	var v: int = verts[verts.size() - 1]
+	for e: int in g.board.vertex_edges[v]:
+		var w: int = g.board.edge_other(e, v)
+		if verts.has(w):
+			continue
+		verts.append(w)
+		edges.append(e)
+		if _k_grow(g, verts, edges, n):
+			return true
+		verts.remove_at(verts.size() - 1)
+		edges.remove_at(edges.size() - 1)
+	return false
+
+
+## Una casella di quel terreno con il numero (non sotto il Razziatore), -1 se non c'è.
+func _k_hex(g: TableGame, terrain: int) -> int:
+	for h: int in g.board.hexes.size():
+		if g.board.terrain[h] == terrain and g.board.token[h] > 0 and h != g.raider_hex:
+			return h
+	return -1
+
+
+## Un angolo libero di quella casella senza approdo, diverso da `skip`.
+func _k_inland(g: TableGame, hex: int, skip: int = -1) -> int:
+	for v: int in g.board.hex_vertices[hex]:
+		if v != skip and g.board.vertex_harbor[v] < 0 and g.vertex_owner[v] == -1:
+			return v
+	return -1
+
+
+func _k_city(g: TableGame, p: int, v: int, level: int = 2) -> void:
+	g.vertex_owner[v] = p
+	g.vertex_level[v] = level
+
+
+func _k_sorted(list: PackedInt32Array) -> PackedInt32Array:
+	var out: PackedInt32Array = list.duplicate()
+	out.sort()
+	return out
+
+
+func test_table_cavalieri() -> bool:
+	# --- Il verbo, i punti per vincere, gli eventi ---
+	var g := TableGame.new(11)
+	check(g.command({"p": 1, "verb": "expansion", "id": 3}) != "" and g.command({"p": 1, "verb": "expansion", "id": 2}) == "" and g.expansion == 2 and g.goal == 13, "cavalieri: si accende con il verbo expansion e porta il traguardo a 13")
+	check(g.command({"p": 0, "verb": "events", "on": true}) != "" and not g.events_on, "cavalieri: gli eventi cosmici non si accendono insieme")
+	check(g.command({"p": 0, "verb": "expansion", "id": 0}) == "" and g.goal == 10 and g.command({"p": 0, "verb": "goal", "points": 11}) == "" and g.command({"p": 0, "verb": "expansion", "id": 2}) == "" and g.goal == 11, "cavalieri: spenta torna a 10; un traguardo scelto a mano resta")
+	check(g.command({"p": 0, "verb": "goal", "points": 15}) == "" and g.goal == 15, "cavalieri: il traguardo si può ancora cambiare dopo")
+	var with_events := TableGame.new(11)
+	with_events.command({"p": 0, "verb": "events", "on": true})
+	with_events.command({"p": 0, "verb": "expansion", "id": 2})
+	check(not with_events.events_on, "cavalieri: accendendola gli eventi cosmici si spengono")
+	check(TableKnights.PROGRESS_NAMES.size() == 25 and TableKnights.PROGRESS_TEXT.size() == 25 and TableKnights.PROGRESS_TRACK.size() == 25 and TableKnights.PROGRESS_MIX.size() == 25 and TableKnights.PROGRESS_INPUT.size() == 25 and TableKnightsBot.KEEP.size() == 25, "cavalieri: 25 tipi di carta progresso, con nome, testo, ramo e copie")
+
+	# --- Fondazione: la seconda è una città; i mazzi sono tre da 18 ---
+	g = _kg(11)
+	var a: int = g.current
+	var b: int = (a + 1) % 4
+	var c: int = (a + 2) % 4
+	var d: int = (a + 3) % 4
+	var setup_ok: bool = true
+	for q: int in 4:
+		setup_ok = setup_ok and g.points_detail(q)["outpost_count"] == 1 and g.points_detail(q)["city_count"] == 1 and g.cities_left[q] == 3 and g.outposts_left[q] == 4 and g.points(q) == 3
+	check(setup_ok, "cavalieri: ognuno parte con un avamposto e una città (3 punti)")
+	var decks_ok: bool = g.progress_decks.size() == 3
+	var copies: Array[int] = []
+	copies.resize(25)
+	copies.fill(0)
+	for t: int in 3:
+		decks_ok = decks_ok and g.progress_decks[t].size() == 18
+		for card: int in g.progress_decks[t]:
+			decks_ok = decks_ok and TableKnights.PROGRESS_TRACK[card] == t
+			copies[card] += 1
+	check(decks_ok and copies == TableKnights.PROGRESS_MIX, "cavalieri: tre mazzi da 18 carte, ognuno con le carte del suo ramo")
+	check(g.command({"p": a, "verb": "buy_dev"}) != "" and g.command({"p": a, "verb": "dev", "kind": 0}) != "", "cavalieri: le carte del gioco base non si comprano e non si giocano")
+	var base := TableGame.new(11)
+	check(base.command({"p": 0, "verb": "knight", "at": 0}) != "" and base.command({"p": 0, "verb": "improve", "track": 0}) != "" and base.pending.is_empty() and base.goal == 10, "cavalieri: spenta, i suoi comandi non esistono")
+
+	# --- Produzione: la città su Selva, Prateria, Vette dà 1 risorsa e 1 merce; altrove 2 risorse ---
+	var prod_ok: int = 0
+	for terrain: int in 5:
+		_k_blank(g)
+		var h: int = _k_hex(g, terrain)
+		var v: int = g.board.hex_vertices[h][0]
+		var w: int = g.board.hex_vertices[h][3]
+		_k_city(g, a, v, 2)
+		_k_city(g, b, w, 1)
+		var want_res: Array = [0, 0, 0, 0, 0]
+		var want_goods: Array = [0, 0, 0]
+		var want_b: int = 0
+		for near: int in g.board.hexes.size():
+			if g.board.token[near] != g.board.token[h] or near == g.raider_hex or g.board.terrain[near] >= 5:
+				continue
+			var kind: int = TableKnights.GOOD_TERRAIN.find(g.board.terrain[near])
+			if g.board.hex_vertices[near].has(v):
+				want_res[g.board.terrain[near]] += 1 if kind >= 0 else 2
+				if kind >= 0:
+					want_goods[kind] += 1
+			if g.board.hex_vertices[near].has(w):
+				want_b += 1
+		_k_number(g, g.board.token[h])
+		prod_ok += 1 if Array(g.hand[a]) == want_res and Array(g.goods[a]) == want_goods and g.hand_total(b) == want_b and TableKnights.goods_total(g, b) == 0 and g.phase == TableGame.Phase.MAIN else 0
+	check(prod_ok == 5, "cavalieri: produzione di città e avamposti sui cinque terreni (%d su 5)" % prod_ok)
+	check(g.fleet == 5 and g.attacks == 0, "cavalieri: ogni faccia Flotta fa avanzare gli invasori di un passo")
+
+	# --- Scienza 3: chi non riceve niente sceglie una risorsa (scelta in sospeso) ---
+	_k_blank(g)
+	g.fleet = 0
+	var quiet: int = _k_hex(g, TableBoard.Terrain.CLAY)
+	_k_city(g, a, g.board.hex_vertices[quiet][0], 1)
+	g.improve[b][0] = 3
+	g.improve[c][0] = 2
+	_k_number(g, g.board.token[quiet])
+	check(g.pending.size() == 1 and g.actor() == b and TableKnights.pending_now(g)["kind"] == "pick" and g.phase == TableGame.Phase.MAIN, "cavalieri: Scienza 3 dà una scelta a chi non ha ricevuto niente")
+	check(g.command({"p": a, "verb": "end"}) != "" and g.command({"p": a, "verb": "pick", "res": 0}) != "" and g.command({"p": b, "verb": "pick", "res": 9}) != "" and g.command({"p": b, "verb": "draw", "track": 0}) != "", "cavalieri: finché c'è una scelta in sospeso vale solo quella, e solo per chi deve farla")
+	check(g.command({"p": b, "verb": "pick", "res": 4}) == "" and g.hand[b][4] == 1 and g.pending.is_empty() and g.actor() == a, "cavalieri: la risorsa scelta arriva e il turno riprende")
+	_k_roll(g, 3, 4, TableKnights.EVENT_FLEET)
+	check(g.pending.is_empty() and g.phase == TableGame.Phase.MAIN, "cavalieri: con il 7 Scienza 3 non dà niente")
+
+	# --- Il 7: le merci contano, le Mura alzano il limite, il Razziatore aspetta il primo attacco ---
+	_k_blank(g)
+	g.fleet = 0
+	_k_city(g, a, g.board.hex_vertices[quiet][0], 2)
+	_k_city(g, b, g.board.hex_vertices[quiet][2], 2)
+	g.hand[a] = PackedInt32Array([2, 2, 2, 0, 0])
+	g.goods[a] = PackedInt32Array([1, 1, 0])
+	g.hand[b] = PackedInt32Array([3, 3, 2, 0, 0])
+	g.walls[g.board.hex_vertices[quiet][2]] = 1
+	var raider_was: int = g.raider_hex
+	_k_roll(g, 3, 4, 0)
+	check(g.phase == TableGame.Phase.DISCARD and g.discard_need[a] == 4 and g.discard_need[b] == 0 and TableKnights.hand_limit(g, a) == 7 and TableKnights.hand_limit(g, b) == 9, "cavalieri: 8 carte tra risorse e merci si scartano; con le Mura il limite sale a 9")
+	check(g.command({"p": a, "verb": "discard", "cards": [2, 2, 0, 0, 0]}) == "" and g.phase == TableGame.Phase.MAIN and g.raider_hex == raider_was and g.command({"p": a, "verb": "raider", "at": quiet}) != "", "cavalieri: prima del primo attacco il 7 fa scartare ma il Razziatore non si muove")
+	g.hand[a] = PackedInt32Array([2, 2, 2, 0, 0])
+	g.goods[a] = PackedInt32Array([1, 1, 2])
+	g.first_attack = true
+	_k_roll(g, 1, 6, 0)
+	check(g.discard_need[a] == 5 and g.command({"p": a, "verb": "discard", "cards": [2, 2, 0, 0, 0]}) != "" and g.command({"p": a, "verb": "discard", "cards": [1, 0, 0, 0, 0], "goods": [1, 0, 3]}) != "", "cavalieri: lo scarto deve tornare con il conto e con le carte che si hanno")
+	var goods_bank_was: int = g.goods_bank[2]
+	check(g.command({"p": a, "verb": "discard", "cards": [1, 1, 0, 0, 0], "goods": [1, 0, 2]}) == "" and g.goods[a] == PackedInt32Array([0, 1, 0]) and g.goods_bank[2] == goods_bank_was + 2 and g.phase == TableGame.Phase.RAIDER, "cavalieri: si scartano anche le merci; dopo il primo attacco il 7 muove il Razziatore")
+	g.hand[b] = PackedInt32Array([0, 0, 0, 0, 0])
+	g.goods[b] = PackedInt32Array([0, 0, 1])
+	check(g.command({"p": a, "verb": "raider", "at": quiet, "victim": b}) == "" and g.goods[a][2] == 1 and g.goods[b][2] == 0 and g.phase == TableGame.Phase.MAIN, "cavalieri: il Razziatore ruba anche le merci")
+	g.first_attack = false
+	g.raider_hex = g.board.waste
+
+	# --- Mura ---
+	_k_blank(g)
+	var line: Array = _k_line(g, 8)
+	var lv: PackedInt32Array = line[0]
+	var le: PackedInt32Array = line[1]
+	check(lv.size() == 9 and le.size() == 8, "cavalieri: (prova) una fila di otto lati sulla plancia")
+	for i: int in [0, 2, 4, 6]:
+		_k_city(g, a, lv[i], 2)
+	_k_city(g, a, lv[8], 1)
+	g.hand[a] = PackedInt32Array([0, 0, 0, 7, 0])
+	check(g.command({"p": a, "verb": "wall", "at": lv[8]}) != "" and g.command({"p": a, "verb": "wall", "at": lv[1]}) != "" and TableKnights.wall_spots(g, a).size() == 4, "cavalieri: le Mura vanno solo su una propria città")
+	check(g.command({"p": a, "verb": "wall", "at": lv[0]}) == "" and g.hand[a][3] == 5 and g.command({"p": a, "verb": "wall", "at": lv[0]}) != "" and g.command({"p": a, "verb": "wall", "at": lv[2]}) == "" and g.command({"p": a, "verb": "wall", "at": lv[4]}) == "", "cavalieri: le Mura costano 2 Argilla, una per città")
+	check(g.command({"p": a, "verb": "wall", "at": lv[6]}) != "" and TableKnights.walls_of(g, a) == 3 and TableKnights.hand_limit(g, a) == 13 and TableKnights.wall_spots(g, a).is_empty() and g.hand[a][3] == 1, "cavalieri: al massimo tre Mura, e il limite di mano sale a 13")
+
+	# --- Sviluppi e Metropoli ---
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	g.goods[a] = PackedInt32Array([9, 9, 9])
+	check(g.command({"p": a, "verb": "improve", "track": 0}) != "" and TableKnights.improvable(g, a).is_empty(), "cavalieri: senza città niente Sviluppi")
+	_k_city(g, a, lv[0], 2)
+	check(g.command({"p": a, "verb": "improve", "track": 3}) != "" and g.command({"p": b, "verb": "improve", "track": 0}) != "" and TableKnights.improvable(g, a).size() == 3 and TableKnights.improve_cost(g, a, 1) == 1, "cavalieri: lo Sviluppo lo compra chi è di turno, in un ramo che esiste")
+	g.goods[a] = PackedInt32Array([0, 6, 0])
+	var cloth_bank: int = g.goods_bank[1]
+	check(TableKnights.card_ratio(g, a, 6) == 4 and g.command({"p": a, "verb": "improve", "track": 1}) == "" and g.command({"p": a, "verb": "improve", "track": 1}) == "" and g.goods[a][1] == 3 and g.command({"p": a, "verb": "improve", "track": 1}) == "" and g.goods[a][1] == 0 and g.improve[a][1] == 3 and g.goods_bank[1] == cloth_bank + 6, "cavalieri: il livello N costa N merci del ramo")
+	g.goods[a] = PackedInt32Array([4, 1, 2])
+	check(TableKnights.card_ratio(g, a, 5) == 2 and TableKnights.card_ratio(g, a, 7) == 2 and g.command({"p": a, "verb": "bank", "give": 5, "get": 2}) == "" and g.goods[a][0] == 2 and g.hand[a][2] == 1 and g.command({"p": a, "verb": "bank", "give": 6, "get": 2}) != "" and g.command({"p": a, "verb": "bank", "give": 7, "get": 6}) == "" and g.goods[a][1] == 2, "cavalieri: Commercio 3 scambia le merci 2 a 1 con la riserva")
+	check(TableKnights.card_ratio(g, b, 5) == 4, "cavalieri: senza Commercio 3 le merci si scambiano 4 a 1")
+	g.improve[a] = PackedInt32Array([3, 0, 0])
+	g.goods[a] = PackedInt32Array([9, 0, 0])
+	check(g.command({"p": a, "verb": "improve", "track": 0}) == "" and g.metro_holder[0] == a and g.metro_vertex[0] == lv[0] and g.pending.is_empty() and g.points(a) == 4 and g.points_detail(a)["metropolis"] == 2 and TableKnights.is_metropolis(g, lv[0]), "cavalieri: al livello 4 arriva la Metropoli (+2 punti); con una sola città va lì da sola")
+	g.improve[a][1] = 3
+	g.goods[a] = PackedInt32Array([0, 9, 0])
+	check(g.command({"p": a, "verb": "improve", "track": 1}) != "" and g.improve[a][1] == 3, "cavalieri: per un'altra Metropoli serve una città che non ne ha")
+	_k_city(g, a, lv[2], 2)
+	_k_city(g, a, lv[4], 2)
+	check(g.command({"p": a, "verb": "improve", "track": 1}) == "" and g.metro_holder[1] == a and g.metro_vertex[1] == -1 and TableKnights.pending_now(g)["kind"] == "metropolis" and TableKnights.pending_spots(g) == _k_sorted(PackedInt32Array([lv[2], lv[4]])) and g.points(a) == 10, "cavalieri: con più città la Metropoli chiede dove andare")
+	check(g.command({"p": a, "verb": "metropolis", "at": lv[0]}) != "" and g.command({"p": a, "verb": "end"}) != "" and g.command({"p": a, "verb": "metropolis", "at": lv[4]}) == "" and g.metro_vertex[1] == lv[4] and g.pending.is_empty(), "cavalieri: la Metropoli va su una città che non ne ha già una")
+	# Un altro arriva a 5 e la strappa a chi è rimasto a 4; a 5 è al sicuro.
+	g.command({"p": a, "verb": "end"})
+	g.phase = TableGame.Phase.MAIN
+	_k_city(g, b, lv[6], 2)
+	g.improve[b][0] = 3
+	g.goods[b] = PackedInt32Array([9, 0, 0])
+	check(g.current == b and g.command({"p": b, "verb": "improve", "track": 0}) == "" and g.metro_holder[0] == a and g.points(b) == 2, "cavalieri: arrivare a 4 dopo un altro non dà la Metropoli")
+	check(g.command({"p": b, "verb": "improve", "track": 0}) == "" and g.improve[b][0] == 5 and g.metro_holder[0] == b and g.metro_vertex[0] == lv[6] and not TableKnights.is_metropolis(g, lv[0]) and g.points(b) == 4 and g.points(a) == 8, "cavalieri: chi arriva a 5 strappa la Metropoli a chi è fermo a 4")
+	g.improve[a][0] = 4
+	g.goods[a] = PackedInt32Array([5, 0, 0])
+	g.current = a
+	check(g.command({"p": a, "verb": "improve", "track": 0}) == "" and g.improve[a][0] == 5 and g.metro_holder[0] == b and g.command({"p": a, "verb": "improve", "track": 0}) != "", "cavalieri: una Metropoli a livello 5 non si perde più; il sesto livello non c'è")
+
+	# --- Dado degli eventi: le carte progresso ---
+	_k_blank(g)
+	g.fleet = 0
+	g.current = a
+	g.improve[a][2] = 1
+	g.improve[b][2] = 3
+	g.improve[c][2] = 0
+	g.improve[d][2] = 5
+	var top_cards := PackedInt32Array()
+	for i: int in 2:
+		top_cards.append(g.progress_decks[2][g.progress_decks[2].size() - 1 - i])
+	var points_in_top: int = (1 if TableKnights.is_point(top_cards[0]) else 0) + (1 if TableKnights.is_point(top_cards[1]) else 0)
+	_k_roll(g, 1, 3, 2)
+	check(g.progress[a].is_empty() and g.progress[c].is_empty() and g.progress[b].size() + g.point_cards[b] == 1 and g.progress[d].size() + g.point_cards[d] == 1 and g.progress_decks[2].size() == 16, "cavalieri: pesca chi ha livello L almeno 1 e dado rosso entro L+1")
+	check((g.progress[b] == PackedInt32Array([top_cards[0]]) or (TableKnights.is_point(top_cards[0]) and g.point_cards[b] == 1)) and g.point_cards[b] + g.point_cards[d] == points_in_top, "cavalieri: si pesca in giro da chi ha tirato; le carte da 1 punto si rivelano subito")
+	_k_roll(g, 2, 2, 2)
+	check(g.progress[a].size() + g.point_cards[a] == 1 and g.progress[c].is_empty(), "cavalieri: con il dado rosso a 2 pesca anche chi è al livello 1")
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.progress_decks[2].size() + g.progress[a].size() + g.progress[b].size() + g.progress[d].size() + g.point_cards[a] + g.point_cards[b] + g.point_cards[d] == 18 and g.fleet == 1, "cavalieri: con la faccia Flotta non si pesca")
+	# Il punto rivelato e il limite di quattro carte.
+	_k_blank(g)
+	g.improve[a][2] = 5
+	g.progress_decks[2].append(TableKnights.Card.POINT_D)
+	_k_roll(g, 1, 1, 2)
+	check(g.point_cards[a] == 1 and g.progress[a].is_empty() and g.points(a) == 1 and g.points_detail(a)["progress"] == 1, "cavalieri: la carta da 1 punto non resta in mano e vale subito")
+	g.progress[a] = PackedInt32Array([TableKnights.Card.CRANE, TableKnights.Card.WALL, TableKnights.Card.SWAP, TableKnights.Card.GRAIN])
+	g.progress_decks[2].append(TableKnights.Card.ORE)
+	var deck_was: int = g.progress_decks[2].size()
+	_k_roll(g, 1, 1, 2)
+	check(g.progress[a].size() == 5 and TableKnights.pending_now(g)["kind"] == "progress_discard" and g.actor() == a and g.command({"p": a, "verb": "progress_discard", "kind": TableKnights.Card.TRAILS}) != "" and g.command({"p": a, "verb": "progress", "kind": TableKnights.Card.GRAIN}) != "", "cavalieri: la quinta carta progresso obbliga a scartarne una")
+	check(g.command({"p": a, "verb": "progress_discard", "kind": TableKnights.Card.SWAP}) == "" and g.progress[a] == PackedInt32Array([TableKnights.Card.CRANE, TableKnights.Card.WALL, TableKnights.Card.GRAIN, TableKnights.Card.ORE]) and g.progress_decks[0][0] == TableKnights.Card.SWAP and g.progress_decks[2].size() == deck_was - 1 and g.pending.is_empty() and g.phase == TableGame.Phase.MAIN, "cavalieri: la carta scartata torna sotto il suo mazzo e il tiro riprende")
+
+	# --- Sentinelle ---
+	_k_blank(g)
+	g.fleet = 0
+	_k_city(g, a, lv[0], 1)
+	g.edge_owner[le[0]] = a
+	g.edge_owner[le[1]] = a
+	var spots_now: PackedInt32Array = TableKnights.knight_spots(g, a)
+	check(spots_now.has(lv[1]) and spots_now.has(lv[2]) and not spots_now.has(lv[0]) and not spots_now.has(lv[3]), "cavalieri: la Sentinella va su un angolo libero toccato da una propria rotta")
+	check(g.command({"p": a, "verb": "knight", "at": lv[1]}) != "", "cavalieri: senza Fibre e Metalli niente Sentinella")
+	g.hand[a] = PackedInt32Array([0, 5, 5, 0, 5])
+	check(g.command({"p": a, "verb": "knight", "at": lv[3]}) != "" and g.command({"p": a, "verb": "knight", "at": lv[0]}) != "" and g.command({"p": b, "verb": "knight", "at": lv[1]}) != "", "cavalieri: non su una costruzione, non lontano dalle rotte, non fuori turno")
+	check(g.command({"p": a, "verb": "knight", "at": lv[1]}) == "" and g.knight_owner[lv[1]] == a and g.knight_rank[lv[1]] == 1 and g.knight_active[lv[1]] == 0 and g.hand[a] == PackedInt32Array([0, 4, 5, 0, 4]) and TableKnights.strength(g, a) == 0, "cavalieri: la Sentinella costa 1 Fibre e 1 Metalli e nasce spenta")
+	check(g.command({"p": a, "verb": "knight", "at": lv[1]}) != "" and g.command({"p": a, "verb": "knight", "at": lv[2]}) == "" and TableKnights.knight_spots(g, a).is_empty(), "cavalieri: una Sentinella per angolo")
+	g.edge_owner[le[2]] = a
+	check(g.command({"p": a, "verb": "knight", "at": lv[3]}) != "" and TableKnights.knight_why(g, a, lv[3]) != "", "cavalieri: al massimo due Sentinelle di grado 1")
+	check(g.command({"p": a, "verb": "promote", "at": lv[1]}) == "" and g.knight_rank[lv[1]] == 2 and g.knight_active[lv[1]] == 0 and g.hand[a] == PackedInt32Array([0, 2, 5, 0, 2]) and g.command({"p": a, "verb": "promote", "at": lv[1]}) != "", "cavalieri: promuovere costa come arruolare, una volta per turno, e non cambia lo stato")
+	check(g.command({"p": a, "verb": "knight_move", "from": lv[1], "at": lv[3]}) != "" and g.command({"p": a, "verb": "activate", "at": lv[1]}) == "" and g.hand[a][2] == 4 and g.knight_active[lv[1]] == 1 and TableKnights.strength(g, a) == 2 and g.command({"p": a, "verb": "activate", "at": lv[1]}) != "", "cavalieri: attivare costa 1 Nutrienti; una Sentinella spenta non agisce")
+	check(not TableKnights.can_act(g, a, lv[1]) and g.command({"p": a, "verb": "knight_move", "from": lv[1], "at": lv[3]}) != "" and TableKnights.acting_knights(g, a).is_empty(), "cavalieri: la Sentinella attivata in questo turno agisce dal prossimo")
+	g.turn += 4
+	check(g.command({"p": a, "verb": "promote", "at": lv[1]}) != "" and TableKnights.promotable(g, a) == PackedInt32Array([lv[2]]), "cavalieri: il grado 3 chiede Difesa al livello 3")
+	g.improve[a][2] = 3
+	check(g.command({"p": a, "verb": "promote", "at": lv[1]}) == "" and g.knight_rank[lv[1]] == 3 and g.knight_active[lv[1]] == 1 and TableKnights.strength(g, a) == 3, "cavalieri: con Difesa 3 la Sentinella arriva al grado 3 e resta attiva")
+	check(TableKnights.can_act(g, a, lv[1]) and TableKnights.knight_moves(g, a, lv[1]) == PackedInt32Array([lv[3]]) and g.command({"p": a, "verb": "knight_move", "from": lv[1], "at": lv[4]}) != "" and g.command({"p": a, "verb": "knight_move", "from": lv[1], "at": lv[2]}) != "", "cavalieri: la Sentinella si muove solo su angoli liberi della sua rete")
+	check(g.command({"p": a, "verb": "knight_move", "from": lv[1], "at": lv[3]}) == "" and g.knight_owner[lv[1]] == -1 and g.knight_owner[lv[3]] == a and g.knight_rank[lv[3]] == 3 and g.knight_active[lv[3]] == 0, "cavalieri: dopo lo spostamento la Sentinella si spegne")
+	# La Sentinella blocca chi vuole fondare e le rotte dei rivali.
+	g.edge_owner[le[3]] = b
+	g.edge_owner[le[4]] = b
+	_k_city(g, b, lv[5], 1)
+	g._update_routes()
+	var side3: int = -1
+	for e: int in g.board.vertex_edges[lv[3]]:
+		if e != le[2] and e != le[3]:
+			side3 = e
+	var blocked_now: bool = not g.spot_free(lv[3]) and not g._reaches(b, lv[3], -1) and not TableKnights.knight_spots(g, b).has(lv[3]) and (side3 == -1 or not g.trail_edges(b).has(side3))
+	g.edge_owner[le[2]] = b
+	g._update_routes()
+	var cut_len: int = g.route_len[b]
+	TableKnights._clear(g, lv[3])
+	g._update_routes()
+	check(blocked_now and g._reaches(b, lv[3], -1) and (side3 == -1 or g.trail_edges(b).has(side3)), "cavalieri: sull'angolo di una Sentinella non si fonda e i rivali non passano")
+	check(cut_len == 2 and g.route_len[b] == 3, "cavalieri: una Sentinella rivale spezza la rotta (%d poi %d)" % [cut_len, g.route_len[b]])
+	# Scacciare: la Sentinella più debole va dove può (una sola via: da sola; più vie: sceglie; nessuna: persa).
+	g.edge_owner[le[2]] = a
+	TableKnights._place(g, a, lv[2], 2, 1)
+	TableKnights._place(g, b, lv[3], 1, 1)
+	check(TableKnights.knight_displaces(g, a, lv[2]) == PackedInt32Array([lv[3]]) and TableKnights.knight_moves(g, a, lv[2]).has(lv[1]), "cavalieri: si può scacciare una Sentinella rivale più debole raggiunta dalle proprie rotte")
+	g.knight_rank[lv[3]] = 2
+	check(TableKnights.knight_displaces(g, a, lv[2]).is_empty() and g.command({"p": a, "verb": "knight_move", "from": lv[2], "at": lv[3]}) != "", "cavalieri: una Sentinella di pari grado non si scaccia")
+	g.knight_rank[lv[3]] = 1
+	check(g.command({"p": a, "verb": "knight_move", "from": lv[2], "at": lv[3]}) == "" and g.knight_owner[lv[3]] == a and g.knight_active[lv[3]] == 0 and g.knight_owner[lv[4]] == b and g.knight_active[lv[4]] == 1 and g.pending.is_empty(), "cavalieri: la Sentinella scacciata va sull'unico angolo libero della sua rete e resta com'era")
+	# Più vie: sceglie il padrone.
+	TableKnights._clear(g, lv[3])
+	TableKnights._clear(g, lv[4])
+	TableKnights._place(g, a, lv[2], 2, 1)
+	TableKnights._place(g, b, lv[3], 1, 0)
+	g.edge_owner[le[5]] = b
+	g.vertex_owner[lv[5]] = -1
+	g.vertex_level[lv[5]] = 0
+	check(g.command({"p": a, "verb": "knight_move", "from": lv[2], "at": lv[3]}) == "" and TableKnights.pending_now(g)["kind"] == "relocate" and g.actor() == b and TableKnights.pending_spots(g) == PackedInt32Array([lv[4], lv[5], lv[6]]) and TableKnights.knights_of(g, b).is_empty(), "cavalieri: con più angoli liberi il padrone sceglie dove mandare la Sentinella scacciata")
+	check(g.command({"p": b, "verb": "relocate", "at": lv[1]}) != "" and g.command({"p": a, "verb": "relocate", "at": lv[5]}) != "" and g.command({"p": b, "verb": "relocate", "at": lv[6]}) == "" and g.knight_owner[lv[6]] == b and g.knight_rank[lv[6]] == 1 and g.knight_active[lv[6]] == 0 and g.pending.is_empty() and g.actor() == a, "cavalieri: la Sentinella scacciata si rimette sulla propria rete")
+	# Nessuna via: persa.
+	TableKnights._clear(g, lv[3])
+	TableKnights._clear(g, lv[6])
+	TableKnights._place(g, a, lv[2], 2, 1)
+	TableKnights._place(g, b, lv[3], 1, 1)
+	g.edge_owner[le[3]] = -1
+	check(g.command({"p": a, "verb": "knight_move", "from": lv[2], "at": lv[3]}) == "" and TableKnights.knights_of(g, b).is_empty() and g.pending.is_empty(), "cavalieri: senza angoli liberi la Sentinella scacciata è persa")
+	# Cacciare il Razziatore.
+	_k_blank(g)
+	var guard_v: int = g.board.hex_vertices[g.raider_hex][0]
+	TableKnights._place(g, a, guard_v, 1, 1)
+	_k_city(g, b, g.board.hex_vertices[quiet][0], 1)
+	g.hand[b][0] = 1
+	g.first_attack = false
+	check(not TableKnights.can_chase(g, a, guard_v) and g.command({"p": a, "verb": "knight_chase", "at": guard_v}) != "", "cavalieri: prima del primo attacco il Razziatore non si caccia")
+	g.first_attack = true
+	check(TableKnights.can_chase(g, a, guard_v) and g.command({"p": a, "verb": "knight_chase", "at": guard_v}) == "" and g.phase == TableGame.Phase.RAIDER and g.knight_active[guard_v] == 0, "cavalieri: una Sentinella attiva accanto al Razziatore lo caccia e si spegne")
+	check(g.command({"p": a, "verb": "raider", "at": quiet, "victim": b}) == "" and g.raider_hex == quiet and g.hand[a][0] == 1 and g.phase == TableGame.Phase.MAIN, "cavalieri: chi caccia il Razziatore lo sposta e ruba come sempre")
+	g.raider_hex = g.board.waste
+	g.first_attack = false
+
+	# --- La Flotta ---
+	# 1. Respinta, un solo migliore: gettone Difensore.
+	_k_blank(g)
+	g.fleet = 6
+	g.attacks = 0
+	g.repelled = 0
+	_k_city(g, a, lv[0], 2)
+	_k_city(g, b, lv[2], 2)
+	TableKnights._place(g, a, lv[4], 2, 1)
+	TableKnights._place(g, b, lv[5], 1, 1)
+	TableKnights._place(g, c, lv[6], 3, 0)
+	check(TableKnights.fleet_strength(g) == 2 and TableKnights.defence_total(g) == 3, "cavalieri: forza della Flotta = città, difesa = gradi delle Sentinelle attive")
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.attacks == 1 and g.repelled == 1 and g.fleet == 0 and g.first_attack and g.defender[a] == 1 and g.defender[b] == 0 and g.points(a) == 3 and g.points_detail(a)["defender"] == 1 and g.pending.is_empty(), "cavalieri: Flotta respinta, il più forte da solo è Difensore (+1 punto)")
+	check(TableKnights.strength(g, a) == 0 and TableKnights.strength(g, b) == 0 and g.knight_active[lv[4]] == 0 and g.vertex_level[lv[0]] == 2 and bool(g.last_attack["won"]) and g.last_attack["heroes"] == PackedInt32Array([a]), "cavalieri: dopo l'attacco tutte le Sentinelle si spengono")
+	# 2. Respinta a pari merito: i pari pescano una carta a scelta.
+	g.fleet = 6
+	g.knight_active[lv[4]] = 1
+	g.knight_rank[lv[4]] = 1
+	g.knight_active[lv[5]] = 1
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.attacks == 2 and g.repelled == 2 and g.defender[a] == 1 and g.pending.size() == 2 and g.actor() == a and TableKnights.pending_now(g)["kind"] == "draw" and g.phase == TableGame.Phase.ROLL, "cavalieri: a pari merito niente gettone, i più forti pescano una carta")
+	var deck1: int = g.progress_decks[1].size()
+	check(g.command({"p": b, "verb": "draw", "track": 1}) != "" and g.command({"p": a, "verb": "draw", "track": 5}) != "" and g.command({"p": a, "verb": "roll"}) != "" and g.command({"p": a, "verb": "draw", "track": 1}) == "" and g.progress[a].size() == 1 and g.progress_decks[1].size() == deck1 - 1 and g.actor() == b, "cavalieri: ognuno sceglie il mazzo, in giro da chi ha tirato")
+	check(g.command({"p": b, "verb": "draw", "track": 1}) == "" and g.progress[b].size() == 1 and g.pending.is_empty() and g.phase == TableGame.Phase.MAIN and g.actor() == a, "cavalieri: finite le scelte il tiro riprende con la produzione")
+	# 3. Sfondata: perde una città chi difende meno tra chi ne ha una senza Metropoli.
+	_k_blank(g)
+	g.fleet = 6
+	_k_city(g, a, lv[0], 2)
+	_k_city(g, b, lv[2], 2)
+	_k_city(g, c, lv[4], 2)
+	_k_city(g, d, lv[6], 2)
+	g.walls[lv[2]] = 1
+	g.metro_holder[0] = c
+	g.metro_vertex[0] = lv[4]
+	TableKnights._place(g, a, lv[1], 1, 1)
+	TableKnights._place(g, d, lv[7], 1, 1)
+	g.cities_left[b] = 3
+	g.outposts_left[b] = 4
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.attacks == 3 and g.repelled == 2 and not bool(g.last_attack["won"]) and g.vertex_level[lv[2]] == 1 and g.vertex_owner[lv[2]] == b and g.walls[lv[2]] == 0 and g.cities_left[b] == 4 and g.outposts_left[b] == 3 and g.sacked[b] == 1, "cavalieri: Flotta più forte, chi difende meno perde una città (torna avamposto) e le sue Mura")
+	check(g.vertex_level[lv[4]] == 2 and g.vertex_level[lv[0]] == 2 and g.vertex_level[lv[6]] == 2 and g.sacked[c] == 0 and g.last_attack["losers"] == PackedInt32Array([b]) and g.defender == PackedInt32Array([0, 0, 0, 0]) and TableKnights.strength(g, a) == 0, "cavalieri: la Metropoli non si saccheggia, e chi ha difeso tiene le sue città")
+	# Due città: sceglie il padrone; senza pedine di avamposto la città sparisce.
+	_k_blank(g)
+	g.fleet = 6
+	_k_city(g, a, lv[0], 2)
+	_k_city(g, a, lv[2], 2)
+	_k_city(g, b, lv[4], 2)
+	g.outposts_left[b] = 0
+	g.current = a
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.vertex_owner[lv[4]] == -1 and g.vertex_level[lv[4]] == 0 and TableKnights.pending_now(g)["kind"] == "sack" and g.actor() == a and TableKnights.pending_spots(g) == _k_sorted(PackedInt32Array([lv[0], lv[2]])), "cavalieri: a pari difesa perdono tutti; senza pedine di avamposto la città sparisce; con due città si sceglie")
+	check(g.command({"p": a, "verb": "sack", "at": lv[4]}) != "" and g.command({"p": a, "verb": "sack", "at": lv[2]}) == "" and g.vertex_level[lv[2]] == 1 and g.vertex_level[lv[0]] == 2 and g.pending.is_empty() and g.phase == TableGame.Phase.MAIN, "cavalieri: la città ceduta la sceglie chi la perde")
+	# Niente difensori e niente città: nessun premio.
+	_k_blank(g)
+	g.fleet = 6
+	_k_roll(g, 1, 1, TableKnights.EVENT_FLEET)
+	check(g.pending.is_empty() and g.defender == PackedInt32Array([0, 0, 0, 0]) and bool(g.last_attack["won"]), "cavalieri: senza città e senza Sentinelle l'attacco passa a vuoto")
+	g.first_attack = false
+
+	# --- Scambi con le merci ---
+	_k_blank(g)
+	g.current = a
+	g.hand[a] = PackedInt32Array([2, 0, 0, 0, 0])
+	g.goods[a] = PackedInt32Array([0, 4, 0])
+	g.hand[b] = PackedInt32Array([0, 0, 1, 0, 0])
+	g.goods[b] = PackedInt32Array([1, 0, 0])
+	check(g.command({"p": a, "verb": "bank", "give": 6, "get": 4}) == "" and g.goods[a][1] == 0 and g.hand[a][4] == 1 and g.command({"p": a, "verb": "bank", "give": 6, "get": 4}) != "" and g.command({"p": a, "verb": "bank", "give": 0, "get": 8}) != "", "cavalieri: le merci si scambiano 4 a 1 con la riserva")
+	check(g.command({"p": a, "verb": "offer", "with": b, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 0], "get_goods": [2, 0, 0]}) == "" and g.actor() == b and g.command({"p": b, "verb": "answer", "yes": true}) == "" and g.goods[b][0] == 1 and g.hand[a][0] == 2, "cavalieri: uno scambio che l'altro non può onorare salta")
+	check(g.command({"p": a, "verb": "offer", "with": b, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 0], "give_goods": [0, 1, 0]}) != "" and g.command({"p": a, "verb": "offer", "with": b, "give": [0, 0, 0, 0, 0], "get": [0, 0, 0, 0, 0]}) != "", "cavalieri: non si offrono merci che non si hanno, né scambi a vuoto")
+	check(g.command({"p": a, "verb": "offer", "with": b, "give": [1, 0, 0, 0, 0], "get": [0, 0, 1, 0, 0], "get_goods": [1, 0, 0]}) == "" and g.command({"p": b, "verb": "answer", "yes": true}) == "" and g.goods[a][0] == 1 and g.goods[b][0] == 0 and g.hand[a] == PackedInt32Array([1, 0, 1, 0, 1]) and g.hand[b] == PackedInt32Array([1, 0, 0, 0, 0]), "cavalieri: nelle proposte tra giocatori entrano anche le merci")
+	check(g.command({"p": a, "verb": "offer", "with": b, "give": [1, 0, 0, 0, 0], "get": [1, 0, 0, 0, 0]}) != "" and g.command({"p": a, "verb": "offer", "with": b, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 0], "get_goods": [0, 0, 0]}) != "", "cavalieri: i vecchi comandi di scambio valgono ancora, con le stesse regole")
+
+	# --- Le carte progresso, una per una ---
+	# Trasmutatore: prima del tiro, decide i due dadi.
+	_k_blank(g)
+	check(_k_card(g, a, TableKnights.Card.DICE, {"a": 3, "b": 2}) != "", "carta Trasmutatore: non dopo il tiro")
+	g.phase = TableGame.Phase.ROLL
+	var serial: int = g.roll_serial
+	check(_k_card(g, a, TableKnights.Card.DICE, {"a": 0, "b": 2}) != "" and _k_card(g, a, TableKnights.Card.GRAIN) != "" and _k_card(g, a, TableKnights.Card.DICE, {"a": 3, "b": 2}) == "" and g.dice == Vector2i(3, 2) and g.red_die == 2 and g.event_die >= 0 and g.roll_serial == serial + 1 and g.phase == TableGame.Phase.MAIN and g.progress[a].is_empty() and g.progress_decks[0][0] == TableKnights.Card.DICE, "carta Trasmutatore: prima del tiro decide i dadi di produzione, e torna sotto il mazzo")
+	g.fleet = 0
+	# Gru orbitale: uno Sviluppo con una merce in meno.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 2)
+	g.improve[a][2] = 2
+	g.goods[a] = PackedInt32Array([0, 0, 2])
+	check(TableKnights.improvable(g, a).is_empty() and TableKnights.progress_targets(g, a, TableKnights.Card.CRANE) == PackedInt32Array([0, 1, 2]) and _k_card(g, a, TableKnights.Card.CRANE, {"a": 5}) != "" and _k_card(g, a, TableKnights.Card.CRANE, {"a": 2}) == "" and g.improve[a][2] == 3 and g.goods[a][2] == 0, "carta Gru orbitale: lo Sviluppo costa una merce in meno")
+	g.improve[a][0] = 2
+	check(_k_card(g, a, TableKnights.Card.CRANE, {"a": 0}) != "" and g.improve[a][0] == 2, "carta Gru orbitale: le altre merci si pagano")
+	# Genio civile: Mura gratis.
+	check(_k_card(g, a, TableKnights.Card.WALL, {"at": lv[1]}) != "" and _k_card(g, a, TableKnights.Card.WALL, {"at": lv[0]}) == "" and g.walls[lv[0]] == 1 and g.hand_total(a) == 0 and _k_card(g, a, TableKnights.Card.WALL, {"at": lv[0]}) != "", "carta Genio civile: Mura senza pagare")
+	# Riallineamento: scambia due numeri, non 2, 6, 8, 12.
+	var free_hexes: PackedInt32Array = TableKnights.swap_hexes(g)
+	var hot: int = -1
+	for h: int in g.board.hexes.size():
+		if g.board.token[h] == 6 or g.board.token[h] == 8:
+			hot = h
+	var first_token: int = g.board.token[free_hexes[0]]
+	var other_hex: int = -1
+	for h: int in free_hexes:
+		if g.board.token[h] != first_token:
+			other_hex = h
+	var other_token: int = g.board.token[other_hex]
+	var digest_before: String = g.digest()
+	check(_k_card(g, a, TableKnights.Card.SWAP, {"a": free_hexes[0], "b": hot}) != "" and _k_card(g, a, TableKnights.Card.SWAP, {"a": free_hexes[0], "b": free_hexes[0]}) != "" and _k_card(g, a, TableKnights.Card.SWAP, {"a": g.board.waste, "b": other_hex}) != "" and _k_card(g, a, TableKnights.Card.SWAP, {"a": free_hexes[0], "b": other_hex}) == "" and g.board.token[free_hexes[0]] == other_token and g.board.token[other_hex] == first_token and g.digest() != digest_before, "carta Riallineamento: scambia i numeri di due caselle, mai 2, 6, 8 e 12")
+	# Serre idroponiche e Trivelle profonde.
+	_k_blank(g)
+	var fertile: int = _k_hex(g, TableBoard.Terrain.FERTILE)
+	check(_k_card(g, a, TableKnights.Card.GRAIN) != "", "carta Serre idroponiche: serve un Bassopiano accanto")
+	_k_city(g, a, g.board.hex_vertices[fertile][0], 1)
+	var fertile_cells: int = TableKnights.terrain_touch(g, a, TableBoard.Terrain.FERTILE)
+	check(fertile_cells >= 1 and _k_card(g, a, TableKnights.Card.GRAIN) == "" and g.hand[a][2] == 2 * fertile_cells, "carta Serre idroponiche: 2 Nutrienti per ogni Bassopiano accanto")
+	_k_city(g, a, g.board.hex_vertices[_k_hex(g, TableBoard.Terrain.PEAK)][0], 2)
+	g.hand[a] = PackedInt32Array([0, 0, 0, 0, 0])
+	var peak_cells: int = TableKnights.terrain_touch(g, a, TableBoard.Terrain.PEAK)
+	check(peak_cells >= 1 and _k_card(g, a, TableKnights.Card.ORE) == "" and g.hand[a][4] == 2 * peak_cells, "carta Trivelle profonde: 2 Metalli per ogni casella Vette accanto")
+	# Biostampa: città a prezzo ridotto.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	g.outposts_left[a] = 4
+	g.hand[a] = PackedInt32Array([0, 0, 1, 0, 1])
+	check(_k_card(g, a, TableKnights.Card.CITY, {"at": lv[0]}) != "" and TableKnights.progress_targets(g, a, TableKnights.Card.CITY).is_empty(), "carta Biostampa: servono 2 Metalli e 1 Nutrienti")
+	g.hand[a] = PackedInt32Array([0, 0, 1, 0, 2])
+	check(_k_card(g, a, TableKnights.Card.CITY, {"at": lv[1]}) != "" and _k_card(g, a, TableKnights.Card.CITY, {"at": lv[0]}) == "" and g.vertex_level[lv[0]] == 2 and g.hand_total(a) == 0 and g.cities_left[a] == 3 and g.outposts_left[a] == 5, "carta Biostampa: l'avamposto diventa città pagando meno")
+	# Archivio stellare e Carta dei coloni: non si giocano.
+	check(_k_card(g, a, TableKnights.Card.POINT_S) != "" and _k_card(g, a, TableKnights.Card.POINT_D) != "", "carte da 1 punto: non si giocano")
+	# Tracciatori: due rotte gratis.
+	g.edge_owner[le[0]] = a
+	g.trails_left[a] = 14
+	check(_k_card(g, a, TableKnights.Card.TRAILS) == "" and g.free_trails == 2 and g.command({"p": a, "verb": "build_trail", "at": le[1]}) == "" and g.command({"p": a, "verb": "build_trail", "at": le[2]}) == "" and g.free_trails == 0 and g.hand_total(a) == 0 and g.command({"p": a, "verb": "build_trail", "at": le[3]}) != "", "carta Tracciatori: due rotte senza pagare")
+	# Armaiolo: due promozioni gratis, con le regole di sempre.
+	TableKnights._place(g, a, lv[1], 1, 0)
+	TableKnights._place(g, a, lv[2], 1, 1)
+	TableKnights._place(g, a, lv[3], 2, 0)
+	check(_k_card(g, a, TableKnights.Card.PROMOTE, {"a": lv[1], "b": lv[1]}) != "" and _k_card(g, a, TableKnights.Card.PROMOTE, {"a": lv[3], "b": lv[1]}) != "" and _k_card(g, a, TableKnights.Card.PROMOTE, {"a": lv[1], "b": lv[2]}) != "" and g.knight_rank[lv[1]] == 1, "carta Armaiolo: non oltre due Sentinelle per grado, niente grado 3 senza Difesa 3")
+	check(_k_card(g, a, TableKnights.Card.PROMOTE, {"a": lv[1], "b": -1}) == "" and g.knight_rank[lv[1]] == 2 and g.knight_active[lv[1]] == 0 and g.hand_total(a) == 0, "carta Armaiolo: una promozione senza pagare")
+	g.improve[a][2] = 3
+	g.turn += 4
+	check(_k_card(g, a, TableKnights.Card.PROMOTE, {"a": lv[3], "b": lv[2]}) == "" and g.knight_rank[lv[3]] == 3 and g.knight_rank[lv[2]] == 2 and g.knight_active[lv[2]] == 1, "carta Armaiolo: due promozioni insieme")
+	# Scalo franco: una risorsa a ogni rivale con merci, in cambio di una merce.
+	_k_blank(g)
+	g.hand[a] = PackedInt32Array([0, 2, 0, 0, 0])
+	check(_k_card(g, a, TableKnights.Card.FORCE, {"a": 1}) != "", "carta Scalo franco: serve un rivale con merci")
+	g.goods[b] = PackedInt32Array([1, 0, 2])
+	g.goods[c] = PackedInt32Array([0, 1, 0])
+	g.goods[d] = PackedInt32Array([1, 0, 0])
+	check(_k_card(g, a, TableKnights.Card.FORCE, {"a": 0}) != "" and _k_card(g, a, TableKnights.Card.FORCE, {"a": 1}) == "" and g.hand[a][1] == 0 and g.goods[a] == PackedInt32Array([0, 1, 1]) and g.hand[b][1] == 1 and g.hand[c][1] == 1 and g.goods[b] == PackedInt32Array([1, 0, 1]) and g.goods[d] == PackedInt32Array([1, 0, 0]), "carta Scalo franco: dà una risorsa e riceve una merce, in giro, finché ne ha")
+	# Mediatore: due carte a scelta da chi ha più punti.
+	_k_blank(g)
+	_k_city(g, b, lv[0], 2)
+	g.hand[b] = PackedInt32Array([1, 0, 0, 0, 0])
+	g.goods[b] = PackedInt32Array([0, 0, 2])
+	g.hand[c] = PackedInt32Array([3, 0, 0, 0, 0])
+	check(TableKnights.progress_targets(g, a, TableKnights.Card.TAKE2) == PackedInt32Array([b]) and _k_card(g, a, TableKnights.Card.TAKE2, {"victim": c, "a": 0, "b": 0}) != "" and _k_card(g, a, TableKnights.Card.TAKE2, {"victim": b, "a": 0, "b": 0}) != "" and _k_card(g, a, TableKnights.Card.TAKE2, {"victim": b, "a": 1, "b": 7}) != "", "carta Mediatore: solo a chi ha più punti, solo carte che ha")
+	check(_k_card(g, a, TableKnights.Card.TAKE2, {"victim": b, "a": 7, "b": 7}) == "" and g.goods[a][2] == 2 and g.goods[b][2] == 0 and g.hand[b][0] == 1, "carta Mediatore: prende due carte a scelta, anche merci")
+	check(_k_card(g, a, TableKnights.Card.TAKE2, {"victim": b, "a": 0, "b": -1}) == "" and g.hand[a][0] == 1 and g.hand_total(b) == 0 and TableKnights.progress_targets(g, a, TableKnights.Card.TAKE2).is_empty(), "carta Mediatore: se il rivale ha una carta sola prende quella")
+	# Emporio: 2 a 1 su quella risorsa e 1 punto, finché non lo sposta un altro.
+	_k_blank(g)
+	var wild: int = _k_hex(g, TableBoard.Terrain.WILD)
+	var shop_a: int = _k_inland(g, wild)
+	_k_city(g, a, shop_a, 1)
+	var shop_b: int = -1
+	for v: int in g.board.hex_vertices[wild]:
+		var rich: int = 0
+		for h: int in g.board.vertex_hexes[v]:
+			rich += 1 if g.board.terrain[h] < 5 else 0
+		if v != shop_a and g.board.vertex_harbor[v] < 0 and rich >= 2:
+			shop_b = v
+	_k_city(g, b, shop_b, 1)
+	g.hand[a] = PackedInt32Array([2, 0, 0, 0, 0])
+	check(g.ratio(a, 0) == 4 and _k_card(g, a, TableKnights.Card.EMPORIUM, {"at": g.board.waste}) != "" and _k_card(g, a, TableKnights.Card.EMPORIUM, {"at": wild}) == "" and g.merchant_owner == a and g.merchant_hex == wild and g.ratio(a, 0) == 2 and g.ratio(b, 0) == 4 and g.points(a) == 2 and g.points_detail(a)["merchant"] == 1, "carta Emporio: 2 a 1 sulla risorsa della casella e 1 punto")
+	check(g.command({"p": a, "verb": "bank", "give": 0, "get": 4}) == "" and g.hand[a] == PackedInt32Array([0, 0, 0, 0, 1]), "carta Emporio: lo scambio 2 a 1 passa dalla riserva")
+	g.command({"p": a, "verb": "end"})
+	g.phase = TableGame.Phase.MAIN
+	check(g.current == b and _k_card(g, b, TableKnights.Card.EMPORIUM, {"at": wild}) != "", "carta Emporio: deve cambiare casella")
+	var b_hexes: PackedInt32Array = TableKnights.emporium_hexes(g, b)
+	check(not b_hexes.is_empty() and _k_card(g, b, TableKnights.Card.EMPORIUM, {"at": b_hexes[0]}) == "" and g.merchant_owner == b and g.points(a) == 1 and g.points(b) == 2, "carta Emporio: chi lo sposta si prende anche il punto")
+	# Convoglio: 2 a 1 per un turno su una risorsa o una merce.
+	_k_blank(g)
+	g.current = a
+	g.hand[a] = PackedInt32Array([0, 0, 0, 4, 0])
+	g.goods[a] = PackedInt32Array([2, 0, 0])
+	check(_k_card(g, a, TableKnights.Card.CONVOY, {"a": 9}) != "" and _k_card(g, a, TableKnights.Card.CONVOY, {"a": 3}) == "" and g.ratio(a, 3) == 2 and g.ratio(b, 3) == 4 and g.command({"p": a, "verb": "bank", "give": 3, "get": 0}) == "" and g.hand[a] == PackedInt32Array([1, 0, 0, 2, 0]), "carta Convoglio: una risorsa 2 a 1 per questo turno")
+	check(_k_card(g, a, TableKnights.Card.CONVOY, {"a": 5}) == "" and TableKnights.card_ratio(g, a, 5) == 2 and g.command({"p": a, "verb": "bank", "give": 5, "get": 6}) == "" and g.goods[a] == PackedInt32Array([0, 1, 0]), "carta Convoglio: vale anche per una merce")
+	g.command({"p": a, "verb": "end"})
+	check(g.convoy.is_empty() and g.ratio(a, 3) == 4 and TableKnights.card_ratio(g, a, 5) == 4, "carta Convoglio: finisce con il turno")
+	g.current = a
+	g.phase = TableGame.Phase.MAIN
+	# Requisizione ed Esclusiva.
+	_k_blank(g)
+	g.hand[b] = PackedInt32Array([0, 0, 0, 3, 0])
+	g.hand[c] = PackedInt32Array([0, 0, 0, 1, 0])
+	g.goods[b] = PackedInt32Array([0, 3, 0])
+	g.goods[d] = PackedInt32Array([0, 1, 0])
+	check(_k_card(g, a, TableKnights.Card.RES_MONO, {"a": 5}) != "" and _k_card(g, a, TableKnights.Card.RES_MONO, {"a": 3}) == "" and g.hand[a][3] == 3 and g.hand[b][3] == 1 and g.hand[c][3] == 0, "carta Requisizione: ogni rivale dà 2 di quella risorsa (o quelle che ha)")
+	check(_k_card(g, a, TableKnights.Card.GOODS_MONO, {"a": 1}) != "" and _k_card(g, a, TableKnights.Card.GOODS_MONO, {"a": 6}) == "" and g.goods[a][1] == 2 and g.goods[b][1] == 2 and g.goods[d][1] == 0, "carta Esclusiva: ogni rivale dà 1 di quella merce")
+	# Emissario: sposta il Razziatore e ruba a tutti quelli della casella.
+	_k_blank(g)
+	_k_city(g, b, g.board.hex_vertices[wild][0], 1)
+	_k_city(g, c, g.board.hex_vertices[wild][2], 2)
+	_k_city(g, a, g.board.hex_vertices[wild][4], 1)
+	g.hand[b] = PackedInt32Array([0, 2, 0, 0, 0])
+	g.goods[c] = PackedInt32Array([0, 0, 1])
+	g.first_attack = false
+	check(_k_card(g, a, TableKnights.Card.RAID_ALL, {"at": wild}) != "" and TableKnights.progress_targets(g, a, TableKnights.Card.RAID_ALL).is_empty(), "carta Emissario: non prima del primo attacco")
+	g.first_attack = true
+	check(_k_card(g, a, TableKnights.Card.RAID_ALL, {"at": g.raider_hex}) != "" and _k_card(g, a, TableKnights.Card.RAID_ALL, {"at": wild}) == "" and g.raider_hex == wild and g.hand[a][1] == 1 and g.goods[a][2] == 1 and g.hand[b][1] == 1 and g.goods[c][2] == 0 and g.phase == TableGame.Phase.MAIN, "carta Emissario: una carta da ogni rivale che ha costruito lì")
+	g.raider_hex = g.board.waste
+	g.first_attack = false
+	# Diserzione: toglie una Sentinella rivale e ne mette una propria dello stesso grado.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	g.edge_owner[le[0]] = a
+	TableKnights._place(g, b, lv[5], 2, 1)
+	TableKnights._place(g, a, lv[7], 1, 0)
+	check(_k_card(g, a, TableKnights.Card.DEFECT, {"at": lv[7], "b": -1}) != "" and _k_card(g, a, TableKnights.Card.DEFECT, {"at": lv[5], "b": lv[4]}) != "" and _k_card(g, a, TableKnights.Card.DEFECT, {"at": lv[5], "b": lv[1]}) == "" and g.knight_owner[lv[5]] == -1 and g.knight_owner[lv[1]] == a and g.knight_rank[lv[1]] == 2 and g.knight_active[lv[1]] == 1 and g.hand_total(a) == 0, "carta Diserzione: la Sentinella rivale sparisce e ne nasce una propria uguale")
+	TableKnights._place(g, b, lv[5], 3, 0)
+	TableKnights._place(g, a, lv[6], 3, 0)
+	TableKnights._place(g, a, lv[8], 3, 0)
+	TableKnights._place(g, a, lv[3], 2, 0)
+	g.edge_owner[le[1]] = a
+	check(TableKnights._defect_rank(g, a, 3) == 1 and _k_card(g, a, TableKnights.Card.DEFECT, {"at": lv[5], "b": lv[2]}) == "" and g.knight_rank[lv[2]] == 1 and g.knight_active[lv[2]] == 0 and TableKnights.knights_of(g, b).is_empty(), "carta Diserzione: senza pedine di quel grado ne mette una più bassa")
+	TableKnights._place(g, b, lv[5], 1, 0)
+	check(_k_card(g, a, TableKnights.Card.DEFECT, {"at": lv[5], "b": -1}) == "" and TableKnights.knights_of(g, b).is_empty() and TableKnights.knights_of(g, a).size() == 6, "carta Diserzione: si può anche solo togliere")
+	# Negoziatore: toglie una rotta aperta; la propria si rimette altrove.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	_k_city(g, b, lv[8], 1)
+	for i: int in [0, 1, 2]:
+		g.edge_owner[le[i]] = a
+	g.trails_left[a] = 12
+	for i: int in [6, 7]:
+		g.edge_owner[le[i]] = b
+	g.trails_left[b] = 13
+	check(TableKnights.open_trails(g) == _k_sorted(PackedInt32Array([le[2], le[6]])), "carta Negoziatore: sono aperte solo le rotte con un capo libero")
+	check(_k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[0]}) != "" and _k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[6], "b": le[3]}) != "" and _k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[6]}) == "" and g.edge_owner[le[6]] == -1 and g.trails_left[b] == 14, "carta Negoziatore: toglie la rotta aperta di un rivale")
+	var side: int = -1
+	for e: int in g.trail_edges(a):
+		if g.board.edge_a[e] != lv[3] and g.board.edge_b[e] != lv[3]:
+			side = e
+	check(side >= 0 and _k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[2], "b": le[2]}) != "" and _k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[2], "b": le[5]}) != "" and _k_card(g, a, TableKnights.Card.UNTRAIL, {"at": le[2], "b": side}) == "" and g.edge_owner[le[2]] == -1 and g.edge_owner[side] == a and g.trails_left[a] == 12, "carta Negoziatore: la propria rotta aperta si rimette altrove senza pagare")
+	# Sotterfugio: scaccia una Sentinella rivale accanto a una propria rotta, senza Sentinelle proprie.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	g.edge_owner[le[0]] = a
+	g.edge_owner[le[1]] = a
+	check(TableKnights.open_trails(g) == PackedInt32Array([le[1]]), "carta Negoziatore: (prova) la rotta in fondo è aperta")
+	TableKnights._place(g, a, lv[2], 1, 0)
+	check(TableKnights.open_trails(g).is_empty(), "carta Negoziatore: una rotta che arriva a una propria Sentinella non è aperta")
+	TableKnights._clear(g, lv[2])
+	g.edge_owner[le[2]] = b
+	TableKnights._place(g, b, lv[2], 3, 1)
+	TableKnights._place(g, b, lv[6], 1, 1)
+	check(TableKnights.progress_targets(g, a, TableKnights.Card.DISPLACE) == PackedInt32Array([lv[2]]) and _k_card(g, a, TableKnights.Card.DISPLACE, {"at": lv[6]}) != "" and _k_card(g, a, TableKnights.Card.DISPLACE, {"at": lv[2]}) == "" and g.knight_owner[lv[2]] == -1 and g.knight_owner[lv[3]] == b and g.knight_rank[lv[3]] == 3 and g.knight_active[lv[3]] == 1, "carta Sotterfugio: scaccia una Sentinella rivale, che si sposta sulla sua rete")
+	# Guasto indotto: chi ha almeno i punti di chi gioca scarta metà mano.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	_k_city(g, b, lv[2], 2)
+	_k_city(g, c, lv[4], 1)
+	g.hand[a] = PackedInt32Array([6, 0, 0, 0, 0])
+	g.hand[b] = PackedInt32Array([2, 0, 0, 0, 0])
+	g.goods[b] = PackedInt32Array([0, 0, 3])
+	g.hand[c] = PackedInt32Array([0, 3, 0, 0, 0])
+	g.hand[d] = PackedInt32Array([5, 0, 0, 0, 0])
+	var bank_before: int = g.bank[0]
+	check(_k_card(g, a, TableKnights.Card.HALVE) == "" and g.phase == TableGame.Phase.DISCARD and g.discard_need[a] == 0 and g.discard_need[b] == 2 and g.discard_need[c] == 1 and g.discard_need[d] == 0, "carta Guasto indotto: scarta metà chi ha almeno i punti di chi gioca")
+	check(g.command({"p": a, "verb": "end"}) != "" and g.command({"p": b, "verb": "discard", "cards": [2, 0, 0, 0, 0]}) == "" and g.phase == TableGame.Phase.DISCARD and g.command({"p": c, "verb": "discard", "cards": [0, 1, 0, 0, 0]}) == "" and g.phase == TableGame.Phase.MAIN and g.bank[0] == bank_before + 2 and g.raider_hex == g.board.waste and g.hand[a][0] == 6, "carta Guasto indotto: le carte vanno alla riserva e il turno riprende")
+	g.hand[b] = PackedInt32Array([1, 0, 0, 0, 0])
+	g.goods[b] = PackedInt32Array([0, 0, 0])
+	g.hand[c] = PackedInt32Array([1, 0, 0, 0, 0])
+	check(_k_card(g, a, TableKnights.Card.HALVE) != "", "carta Guasto indotto: non si gioca a vuoto")
+	# Intercettazione: una carta progresso a scelta dal rivale.
+	_k_blank(g)
+	g.progress[b] = PackedInt32Array([TableKnights.Card.MUSTER, TableKnights.Card.GRAIN])
+	check(TableKnights.progress_targets(g, a, TableKnights.Card.PEEK) == PackedInt32Array([b]) and _k_card(g, a, TableKnights.Card.PEEK, {"victim": c, "a": TableKnights.Card.GRAIN}) != "" and _k_card(g, a, TableKnights.Card.PEEK, {"victim": b, "a": TableKnights.Card.ORE}) != "" and _k_card(g, a, TableKnights.Card.PEEK, {"victim": b, "a": TableKnights.Card.GRAIN}) == "" and g.progress[a] == PackedInt32Array([TableKnights.Card.GRAIN]) and g.progress[b] == PackedInt32Array([TableKnights.Card.MUSTER]), "carta Intercettazione: prende una carta progresso a scelta")
+	g.progress[a] = PackedInt32Array([TableKnights.Card.CRANE, TableKnights.Card.WALL, TableKnights.Card.SWAP, TableKnights.Card.GRAIN])
+	check(_k_card(g, a, TableKnights.Card.PEEK, {"victim": b, "a": TableKnights.Card.MUSTER}) == "" and g.progress[a].size() == 5 and TableKnights.pending_now(g)["kind"] == "progress_discard" and g.command({"p": a, "verb": "progress_discard", "kind": TableKnights.Card.MUSTER}) == "" and g.progress[a].size() == 4, "carta Intercettazione: oltre le quattro carte se ne scarta una")
+	# Adunata: attiva tutte le proprie Sentinelle.
+	_k_blank(g)
+	check(_k_card(g, a, TableKnights.Card.MUSTER) != "", "carta Adunata: servono Sentinelle spente")
+	TableKnights._place(g, a, lv[1], 1, 0)
+	TableKnights._place(g, a, lv[3], 2, 0)
+	TableKnights._place(g, b, lv[5], 1, 0)
+	check(_k_card(g, a, TableKnights.Card.MUSTER) == "" and TableKnights.strength(g, a) == 3 and TableKnights.strength(g, b) == 0 and g.hand_total(a) == 0 and TableKnights.acting_knights(g, a).is_empty(), "carta Adunata: attiva tutte le proprie Sentinelle senza pagare")
+	# Patto di alleanza: chi ha più punti dà 2 carte a sua scelta.
+	_k_blank(g)
+	_k_city(g, a, lv[0], 1)
+	_k_city(g, b, lv[2], 2)
+	_k_city(g, c, lv[4], 1)
+	_k_city(g, d, lv[6], 2)
+	g.hand[b] = PackedInt32Array([0, 3, 0, 0, 0])
+	g.goods[b] = PackedInt32Array([1, 0, 0])
+	g.hand[c] = PackedInt32Array([4, 0, 0, 0, 0])
+	g.hand[d] = PackedInt32Array([0, 0, 0, 0, 1])
+	check(_k_card(g, a, TableKnights.Card.TRIBUTE) == "" and g.phase == TableGame.Phase.DISCARD and g.discard_to == a and g.discard_need[b] == 2 and g.discard_need[c] == 0 and g.discard_need[d] == 1 and g.actor() == mini(b, d), "carta Patto di alleanza: deve 2 carte chi ha più punti")
+	check(g.command({"p": b, "verb": "discard", "cards": [0, 1, 0, 0, 0], "goods": [1, 0, 0]}) == "" and g.command({"p": d, "verb": "discard", "cards": [0, 0, 0, 0, 1]}) == "" and g.phase == TableGame.Phase.MAIN and g.hand[a] == PackedInt32Array([0, 1, 0, 0, 1]) and g.goods[a][0] == 1 and g.discard_to == -1, "carta Patto di alleanza: le carte scelte arrivano a chi l'ha giocata")
+	g.hand[b] = PackedInt32Array([0, 0, 0, 0, 0])
+	check(_k_card(g, a, TableKnights.Card.TRIBUTE) != "", "carta Patto di alleanza: non si gioca a vuoto")
+	# Chi può giocare che cosa: fuori turno, in sospeso, senza la carta.
+	_k_blank(g)
+	g.progress[a] = PackedInt32Array([TableKnights.Card.RES_MONO, TableKnights.Card.TRIBUTE, TableKnights.Card.DICE])
+	g.progress[b] = PackedInt32Array([TableKnights.Card.RES_MONO])
+	check(TableKnights.progress_playable(g, a, TableKnights.Card.RES_MONO) and not TableKnights.progress_playable(g, a, TableKnights.Card.GOODS_MONO) and not TableKnights.progress_playable(g, a, TableKnights.Card.TRIBUTE) and not TableKnights.progress_playable(g, a, TableKnights.Card.DICE) and not TableKnights.progress_playable(g, b, TableKnights.Card.RES_MONO), "cavalieri: progress_playable dice quali carte si possono giocare adesso")
+	check(g.command({"p": a, "verb": "progress", "kind": TableKnights.Card.GOODS_MONO, "a": 5}) != "" and g.command({"p": b, "verb": "progress", "kind": TableKnights.Card.RES_MONO, "a": 0}) != "" and g.command({"p": a, "verb": "progress", "kind": 99}) != "", "cavalieri: una carta la gioca chi ce l'ha, nel suo turno")
+	check(g.command({"p": a, "verb": "progress", "kind": TableKnights.Card.RES_MONO, "a": 0}) == "" and g.progress[a].size() == 2, "cavalieri: la carta giocata lascia la mano")
+
+	# --- Punti: niente guardia più grande; il traguardo ---
+	_k_blank(g)
+	g.current = a
+	_k_city(g, a, lv[0], 2)
+	_k_city(g, a, lv[2], 2)
+	_k_city(g, a, lv[4], 1)
+	g.metro_holder[0] = a
+	g.metro_vertex[0] = lv[0]
+	g.defender[a] = 2
+	g.point_cards[a] = 1
+	var detail: Dictionary = g.points_detail(a)
+	check(g.points(a) == 10 and g.public_points(a) == 10 and detail["total"] == 10 and detail["cities"] == 4 and detail["outposts"] == 1 and detail["metropolis"] == 2 and detail["defender"] == 2 and detail["progress"] == 1 and detail["merchant"] == 0 and detail["guard"] == 0 and detail["cards"] == 0 and g.guard_holder == -1, "cavalieri: punti da città, Metropoli, Difensore e carte; niente guardia più grande")
+	g.metro_holder[1] = a
+	g.metro_vertex[1] = -1
+	g.pending.append({"kind": "metropolis", "p": a, "track": 1})
+	g.defender[a] = 3
+	check(g.points(a) == 13 and g.phase == TableGame.Phase.MAIN and g.command({"p": a, "verb": "metropolis", "at": lv[2]}) == "" and g.phase == TableGame.Phase.OVER and g.winner == a and g.pending.is_empty(), "cavalieri: a 13 punti si vince, dopo aver fatto le scelte in sospeso")
+
+	# --- Partite intere tra bot: finiscono, e il registro le rifà uguali ---
+	var done: int = 0
+	var replays: int = 0
+	var clean: int = 0
+	var differs: int = 0
+	var sums: int = 0
+	var knights_built: int = 0
+	var cards_played: int = 0
+	var improvements: int = 0
+	var fleet_attacks: int = 0
+	for s: int in range(1, 15):
+		var bots := TableGame.new(s)
+		bots.command({"p": s % 4, "verb": "expansion", "id": 2})
+		if TableBot.play_out(bots) <= 0:
+			continue
+		done += 1
+		replays += 1 if TableGame.replay(s, bots.record).digest() == bots.digest() else 0
+		clean += 1 if bots.pending.is_empty() and bots.points(bots.winner) >= 13 and bots.roll_stage == 0 else 0
+		var plain := TableGame.new(s)
+		TableBot.play_out(plain)
+		differs += 1 if plain.digest() != bots.digest() else 0
+		# Le carte non si creano e non si distruggono: mani + riserva tornano sempre.
+		var right: bool = true
+		for r: int in 5:
+			var total: int = bots.bank[r]
+			for q: int in 4:
+				total += bots.hand[q][r]
+			right = right and total == TableGame.BANK_EACH and bots.bank[r] >= 0
+		for k: int in 3:
+			var total: int = bots.goods_bank[k]
+			for q: int in 4:
+				total += bots.goods[q][k]
+			right = right and total == TableKnights.GOODS_EACH and bots.goods_bank[k] >= 0
+		var cards_total: int = 0
+		for t: int in 3:
+			cards_total += bots.progress_decks[t].size()
+		for q: int in 4:
+			cards_total += bots.progress[q].size() + bots.point_cards[q]
+			right = right and bots.progress[q].size() <= TableKnights.PROGRESS_LIMIT
+			var board_cities: int = 0
+			var board_outposts: int = 0
+			for v: int in bots.vertex_owner.size():
+				board_cities += 1 if bots.vertex_owner[v] == q and bots.vertex_level[v] == 2 else 0
+				board_outposts += 1 if bots.vertex_owner[v] == q and bots.vertex_level[v] == 1 else 0
+			right = right and board_cities + bots.cities_left[q] == TableGame.CITIES and board_outposts + bots.outposts_left[q] == TableGame.OUTPOSTS
+			for rank: int in [1, 2, 3]:
+				right = right and TableKnights.knight_count(bots, q, rank) <= TableKnights.KNIGHTS_PER_RANK
+			right = right and TableKnights.walls_of(bots, q) <= TableKnights.WALLS_MAX
+		for t: int in 3:
+			var holder: int = bots.metro_holder[t]
+			right = right and (holder == -1 or (bots.metro_vertex[t] >= 0 and bots.vertex_owner[bots.metro_vertex[t]] == holder and bots.vertex_level[bots.metro_vertex[t]] == 2 and bots.improve[holder][t] >= 4))
+		sums += 1 if right and cards_total == 54 else 0
+		fleet_attacks += bots.attacks
+		for cmd: Dictionary in bots.record:
+			knights_built += 1 if str(cmd["verb"]) == "knight" else 0
+			cards_played += 1 if str(cmd["verb"]) == "progress" else 0
+			improvements += 1 if str(cmd["verb"]) == "improve" else 0
+	check(done == 14, "cavalieri: quattordici partite tra bot arrivano in fondo (%d)" % done)
+	check(replays == 14, "cavalieri: stesso seme e stesso registro, stessa partita (%d)" % replays)
+	check(clean == 14, "cavalieri: chi vince ha almeno 13 punti e non restano scelte in sospeso (%d)" % clean)
+	check(differs == 14, "cavalieri: l'espansione entra nell'impronta della partita")
+	check(sums == 14, "cavalieri: risorse, merci, carte progresso, pezzi e Metropoli tornano a fine partita (%d)" % sums)
+	check(knights_built > 0 and cards_played > 0 and improvements > 0 and fleet_attacks > 0, "cavalieri: i bot arruolano Sentinelle, comprano Sviluppi, giocano carte e affrontano la Flotta (%d, %d, %d, %d)" % [knights_built, improvements, cards_played, fleet_attacks])
 	return true
 
 

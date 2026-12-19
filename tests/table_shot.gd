@@ -66,6 +66,7 @@ func _process(_delta: float) -> void:
 	if _wait < 6:
 		return
 	_wait = 0
+	if String(what).begins_with("p_") and _once("k6_" + String(what).substr(2)): return
 	match what:
 		&"system":
 			if _once("0_sistema"): return
@@ -92,6 +93,23 @@ func _process(_delta: float) -> void:
 				_table.set("_panel", &"cards")
 				if _once("8_carte"): return
 			_table.set("_panel", &"")
+			if g.expansion == 2:
+				# Città e Cavalieri: i tre pannelli e una carta progresso che chiede un bersaglio.
+				if g.turn > 16 and not _shots.has("k1_sviluppi"):
+					_table.set("_panel", &"improve")
+					if _once("k1_sviluppi"): return
+				if not g.progress[0].is_empty() and not _shots.has("k2_carte"):
+					_table.set("_panel", &"progress")
+					if _once("k2_carte"): return
+				if not TableKnights.knights_of(g, 0).is_empty() and not _shots.has("k3_truppe"):
+					_table.set("_panel", &"troops")
+					if _once("k3_truppe"): return
+				_table.set("_panel", &"")
+				if not TableKnights.knight_spots(g, 0).is_empty() and not _shots.has("k4_sentinella"):
+					_table.set("_mode", &"knight")
+					if _once("k4_sentinella"): return
+				_table.set("_mode", &"")
+				if g.attacks > 0 and _once("k5_dopo_attacco"): return
 			if g.public_points(0) >= 5 and _once("4b_meta_partita"): return
 	var cmd: Dictionary = TableBot.next_command(g, 0)
 	var why: String = _table.send(cmd)

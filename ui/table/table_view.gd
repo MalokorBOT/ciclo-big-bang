@@ -50,6 +50,20 @@ const RES_ART: Array[Texture2D] = [preload("res://assets/table/res0.png"), prelo
 const ART_ROUTE: Texture2D = preload("res://assets/table/route.png")
 const ART_SHIP: Texture2D = preload("res://assets/table/ship.png")
 const ART_CORSAIR: Texture2D = preload("res://assets/table/corsair.png")
+const ART_KNIGHT: Texture2D = preload("res://assets/table/knight.png")
+const ART_METRO: Texture2D = preload("res://assets/table/metropolis.png")
+const ART_FLEET: Texture2D = preload("res://assets/table/fleet.png")
+const GOOD_ART: Array[Texture2D] = [preload("res://assets/table/good0.png"), preload("res://assets/table/good1.png"), preload("res://assets/table/good2.png")]
+const GOOD_COLORS: Array[Color] = [Color("f0e3b0"), Color("9fc4e8"), Color("3fd0c8")]
+const TRACK_COLORS: Array[Color] = [Color("5fe0a0"), Color("ffc94d"), Color("6bc5ff")]
+const SHORT_NAMES: Array[String] = ["Biom.", "Fibre", "Nutr.", "Argilla", "Metalli", "Dati", "Tessuto", "Lega"]
+const TROOP_MODES: Array[StringName] = [&"promote", &"activate", &"kmove", &"chase"]
+const HELP_KNIGHTS: Array[String] = [
+	"Città e Cavalieri: le città su Selva, Prateria e Vette danno anche una merce. Con le merci compri gli Sviluppi.",
+	"Il terzo dado: se esce la Flotta gli invasori avanzano; al settimo passo attaccano. Servono Sentinelle attive forti quanto le città sulla plancia, o chi difende meno perde una città.",
+	"Se esce un colore, chi ha quello Sviluppo abbastanza alto pesca una carta progresso. Al livello 4 arriva la Metropoli: 2 punti.",
+	"Le Mura alzano di 2 il limite di carte in mano quando esce il 7.",
+]
 const ART_PORT: Texture2D = preload("res://assets/table/port.png")
 const ART_TOKEN: Texture2D = preload("res://assets/table/token.png")
 const ART_DIE: Texture2D = preload("res://assets/table/die.png")
@@ -78,6 +92,8 @@ var online: bool = false
 var bot_seats: Array = []
 ## Comandi miei spediti e non ancora tornati dal server.
 var net_pending: int = 0
+## Quando è partito l'ultimo comando ancora senza risposta: dopo dieci secondi si smette di aspettarlo.
+var _pending_since: float = 0.0
 var _offer_left: Array[int] = []
 var _offer_hand := PackedInt32Array()
 
@@ -90,7 +106,7 @@ var _origin := Vector2.ZERO
 var _mode: StringName = &""
 var _note: String = ""
 var _hits: Array[Dictionary] = []
-var _res_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _res_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var _chip_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var _fly: Array[Dictionary] = []
 var _seen_roll: int = 0
@@ -98,7 +114,7 @@ var _roll_time: float = -10.0
 var _raid_hex: int = -1
 var _picks: Array[int] = []
 var _pick_kind: int = -1
-var _discard: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0])
+var _discard: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0])
 var _panel: StringName = &""
 var _give: Array = [0, 0, 0, 0, 0]
 var _take: Array = [0, 0, 0, 0, 0]
@@ -134,6 +150,13 @@ var _chat_edit: LineEdit
 var _ship_first: bool = false
 var _move_from: int = -1
 var _raid_pirate: bool = false
+## Città e Cavalieri: la Sentinella che si sta spostando, la carta progresso che si sta giocando con ciò che le serve
+## ancora, i bersagli possibili del passo in corso, l'ultimo attacco della Flotta mostrato.
+var _k_from: int = -1
+var _card: Dictionary = {}
+var _card_opts := PackedInt32Array()
+var _attack_seen: int = 0
+var _attack_time: float = -10.0
 const HELP_SEA: Array[String] = [
 	"Navigatori: le Navette (1 Biomassa + 1 Fibre) viaggiano sui lati che toccano il Vuoto e portano ai Frammenti.",
 	"Il primo avamposto su ogni Frammento vale 2 punti in più. I Giacimenti danno una risorsa a tua scelta.",
@@ -251,6 +274,7 @@ func receive(cmd: Dictionary) -> void:
 	var mine: bool = p == human or (_is_bot(p) and net.host)
 	if mine:
 		net_pending = maxi(net_pending - 1, 0)
+		_pending_since = _time
 	var why: String = game.command(clean)
 	if why != "":
 		if p == human:
@@ -276,6 +300,7 @@ func _is_bot(p: int) -> bool:
 
 func _net_send(cmd: Dictionary) -> void:
 	net_pending += 1
+	_pending_since = _time
 	net.send_cmd(cmd)
 
 
@@ -298,15 +323,22 @@ func _ints(value: Variant) -> Variant:
 
 func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0, rules: Dictionary = {}) -> void:
 	game = TableGame.new(game_seed, names)
-	var wanted: int = clampi(int(rules.get("expansion", match_expansion)), 0, 1)
+	var wanted: int = clampi(int(rules.get("expansion", match_expansion)), 0, 2)
 	if wanted > 0:
 		game.command({"p": 0, "verb": "expansion", "id": wanted})
 	_ship_first = false
 	_move_from = -1
 	_raid_pirate = false
 	# Le regole scelte prima di cominciare: uguali su ogni dispositivo, e nel registro della partita.
-	game.command({"p": 0, "verb": "goal", "points": clampi(int(rules.get("points", match_points)), 5, 20)})
-	if bool(rules.get("events", match_events)):
+	_k_from = -1
+	_card = {}
+	_attack_seen = 0
+	_attack_time = -10.0
+	# Con Città e Cavalieri la meta classica è 13: il 10 del gioco base si lascia salire da solo.
+	var target: int = clampi(int(rules.get("points", match_points)), 5, 20)
+	if not (wanted == 2 and target == 10):
+		game.command({"p": 0, "verb": "goal", "points": target})
+	if bool(rules.get("events", match_events)) and wanted != 2:
 		game.command({"p": 0, "verb": "events", "on": true})
 	human = seat
 	colors = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
@@ -374,7 +406,12 @@ func _cell(hex: int) -> int:
 func need() -> StringName:
 	if game == null or game.phase == TableGame.Phase.OVER:
 		return &"over"
-	if game.expansion > 0 and human >= 0 and game.gold_due[human] > 0 and not (online and net_pending > 0):
+	if game.expansion == 2 and not game.pending.is_empty():
+		# Una scelta in sospeso viene prima di tutto: tocca a chi la deve fare.
+		if int(game.pending[0]["p"]) != human or (online and net_pending > 0):
+			return &"wait"
+		return StringName("p_" + str(game.pending[0]["kind"]))
+	if game.expansion == 1 and human >= 0 and game.gold_due[human] > 0 and not (online and net_pending > 0):
 		return &"gold"
 	if game.actor() != human or (online and net_pending > 0):
 		return &"wait"
@@ -391,14 +428,18 @@ func need() -> StringName:
 			return &"first_trail"
 		TableGame.Phase.ROLL:
 			if game.free_trails > 0:
-				return &"ship" if _mode == &"ship" and game.expansion > 0 else &"trail"
+				return &"ship" if _mode == &"ship" and game.expansion == 1 else &"trail"
+			if not _card.is_empty():
+				return &"card"
 			return &"pick" if _mode == &"pick" else &"roll"
 		TableGame.Phase.DISCARD:
 			return &"discard"
 		TableGame.Phase.RAIDER:
 			return &"victim" if _raid_hex >= 0 else &"raider"
 	if game.free_trails > 0:
-		return &"ship" if _mode == &"ship" and game.expansion > 0 else &"trail"
+		return &"ship" if _mode == &"ship" and game.expansion == 1 else &"trail"
+	if not _card.is_empty():
+		return &"card"
 	return _mode
 
 
@@ -417,13 +458,238 @@ func send(cmd: Dictionary) -> String:
 
 
 func tap_vertex(v: int) -> void:
-	match need():
+	var what: StringName = need()
+	match what:
 		&"spot":
 			send({"p": human, "verb": "spot", "at": v})
 		&"outpost":
 			send({"p": human, "verb": "build_outpost", "at": v})
 		&"city":
 			send({"p": human, "verb": "build_city", "at": v})
+		&"p_sack", &"p_metropolis", &"p_relocate":
+			if TableKnights.pending_spots(game).has(v):
+				send({"p": human, "verb": String(what).substr(2), "at": v})
+		&"knight":
+			send({"p": human, "verb": "knight", "at": v})
+		&"promote":
+			send({"p": human, "verb": "promote", "at": v})
+		&"activate":
+			send({"p": human, "verb": "activate", "at": v})
+		&"wall":
+			send({"p": human, "verb": "wall", "at": v})
+		&"chase":
+			if send({"p": human, "verb": "knight_chase", "at": v}) == "":
+				_mode = &""
+		&"kmove":
+			if _k_from < 0:
+				if TableKnights.acting_knights(game, human).has(v):
+					_k_from = v
+			elif _spots(what).has(v):
+				var from: int = _k_from
+				_k_from = -1
+				_mode = &""
+				send({"p": human, "verb": "knight_move", "from": from, "at": v})
+			else:
+				_k_from = -1
+		&"card":
+			if _card_need() == &"vertex" and _card_opts.has(v):
+				_card_give(v)
+
+
+## Gli angoli che si possono toccare adesso.
+func _spots(what: StringName) -> PackedInt32Array:
+	var g: TableGame = game
+	match what:
+		&"spot":
+			return g.free_spots()
+		&"outpost":
+			return g.outpost_spots(human)
+		&"city":
+			return g.city_spots(human)
+		&"p_sack", &"p_metropolis", &"p_relocate":
+			return TableKnights.pending_spots(g)
+		&"knight":
+			return TableKnights.knight_spots(g, human)
+		&"promote":
+			return TableKnights.promotable(g, human)
+		&"activate":
+			return TableKnights.inactive_knights(g, human)
+		&"wall":
+			return TableKnights.wall_spots(g, human)
+		&"chase":
+			var out := PackedInt32Array()
+			for v: int in TableKnights.acting_knights(g, human):
+				if TableKnights.can_chase(g, human, v):
+					out.append(v)
+			return out
+		&"kmove":
+			if _k_from < 0:
+				return TableKnights.acting_knights(g, human)
+			var reach: PackedInt32Array = TableKnights.knight_moves(g, human, _k_from)
+			reach.append_array(TableKnights.knight_displaces(g, human, _k_from))
+			return reach
+		&"card":
+			if _card_need() == &"vertex":
+				return _card_opts
+	return PackedInt32Array()
+
+
+# ---------------- Città e Cavalieri: le carte progresso ----------------
+
+## Si comincia a giocare una carta: quello che le serve si chiede un passo alla volta.
+func play_progress(kind: int) -> void:
+	_panel = &""
+	_note = ""
+	_mode = &""
+	_card = {"kind": kind}
+	_card_advance()
+
+
+## Il prossimo dato che manca alla carta: [chiave del comando, come si sceglie].
+func _card_next() -> Array:
+	if _card.is_empty():
+		return ["", &""]
+	match TableKnights.PROGRESS_INPUT[int(_card["kind"])]:
+		"dice":
+			if not _card.has("a"):
+				return ["a", &"dice"]
+			if not _card.has("b"):
+				return ["b", &"dice"]
+		"track":
+			if not _card.has("a"):
+				return ["a", &"track"]
+		"at:wall", "at:outpost", "at:knight":
+			if not _card.has("at"):
+				return ["at", &"vertex"]
+		"at:hex", "at:raider":
+			if not _card.has("at"):
+				return ["at", &"hex"]
+		"swap":
+			if not _card.has("a"):
+				return ["a", &"hex"]
+			if not _card.has("b"):
+				return ["b", &"hex"]
+		"knights":
+			if not _card.has("a"):
+				return ["a", &"vertex"]
+			if not _card.has("b"):
+				return ["b", &"vertex"]
+		"res":
+			if not _card.has("a"):
+				return ["a", &"res"]
+		"good":
+			if not _card.has("a"):
+				return ["a", &"good"]
+		"card":
+			if not _card.has("a"):
+				return ["a", &"anycard"]
+		"take2":
+			if not _card.has("victim"):
+				return ["victim", &"player"]
+			if not _card.has("a"):
+				return ["a", &"theirs"]
+			if not _card.has("b"):
+				return ["b", &"theirs"]
+		"defect":
+			if not _card.has("at"):
+				return ["at", &"vertex"]
+			if not _card.has("b"):
+				return ["b", &"vertex"]
+		"untrail":
+			if not _card.has("at"):
+				return ["at", &"edge"]
+			if not _card.has("b"):
+				return ["b", &"edge"]
+		"peek":
+			if not _card.has("victim"):
+				return ["victim", &"player"]
+			if not _card.has("a"):
+				return ["a", &"theircards"]
+	return ["", &""]
+
+
+func _card_need() -> StringName:
+	var step: StringName = _card_next()[1]
+	return step
+
+
+## Si può saltare il passo in corso (la seconda Sentinella, la propria dopo una Diserzione, la rotta da rimettere)?
+func _card_optional() -> bool:
+	if _card.is_empty():
+		return false
+	var key: String = _card_next()[0]
+	var input: String = TableKnights.PROGRESS_INPUT[int(_card["kind"])]
+	return key == "b" and (input == "knights" or input == "defect" or input == "untrail")
+
+
+func _card_cmd() -> Dictionary:
+	var cmd: Dictionary = {"p": human, "verb": "progress"}
+	cmd.merge(_card)
+	return cmd
+
+
+## Prepara il passo che viene: i bersagli possibili, o il comando se non manca più niente.
+func _card_advance() -> void:
+	var g: TableGame = game
+	for guard: int in 6:
+		var next: Array = _card_next()
+		var key: String = next[0]
+		var step: StringName = next[1]
+		if key == "":
+			var cmd: Dictionary = _card_cmd()
+			var why: String = TableKnights.progress_why(g, human, cmd)
+			_card = {}
+			_card_opts = PackedInt32Array()
+			if why != "":
+				_note = why
+			else:
+				send(cmd)
+			return
+		var kind: int = int(_card["kind"])
+		var input: String = TableKnights.PROGRESS_INPUT[kind]
+		_card_opts = PackedInt32Array()
+		if input == "untrail" and key == "b" and g.edge_owner[int(_card["at"])] != human:
+			_card["b"] = -1
+			continue
+		if input == "take2" and key == "b" and g.hand_total(int(_card["victim"])) <= 1:
+			_card["b"] = -1
+			continue
+		if step != &"vertex" and step != &"hex" and step != &"edge" and step != &"player" and step != &"track":
+			return
+		if key == "b":
+			# L'ultimo dato: si provano tutti i posti e restano quelli che le regole accettano.
+			var count: int = g.board.hexes.size() if step == &"hex" else (g.board.edge_a.size() if step == &"edge" else g.board.vertex_pos.size())
+			var probe: Dictionary = _card_cmd()
+			for i: int in count:
+				probe["b"] = i
+				if not (input != "defect" and int(_card.get("a", -9)) == i) and TableKnights.progress_why(g, human, probe) == "":
+					_card_opts.append(i)
+		else:
+			_card_opts = TableKnights.progress_targets(g, human, kind)
+		if not _card_opts.is_empty():
+			return
+		if _card_optional():
+			_card[key] = -1
+			continue
+		_note = "%s: adesso non c'è niente su cui usarla." % TableKnights.PROGRESS_NAMES[kind]
+		_card = {}
+		return
+
+
+func _card_give(value: int) -> void:
+	var key: String = _card_next()[0]
+	if key == "":
+		return
+	_card[key] = value
+	_card_advance()
+
+
+## Le carte che il rivale scelto ha in mano, tolta quella già presa (Mediatore).
+func _their_cards(i: int) -> int:
+	var victim: int = int(_card.get("victim", -1))
+	if victim < 0:
+		return 0
+	return TableKnights.held(game, victim, i) - (1 if int(_card.get("a", -1)) == i else 0)
 
 
 func tap_edge(e: int) -> void:
@@ -437,6 +703,9 @@ func tap_edge(e: int) -> void:
 			send({"p": human, "verb": "build_ship", "at": e})
 			if keep and _note == "":
 				_mode = &"ship"
+		&"card":
+			if _card_need() == &"edge" and _card_opts.has(e):
+				_card_give(e)
 		&"move":
 			if _move_from < 0:
 				if game.movable_ships(human).has(e):
@@ -450,6 +719,10 @@ func tap_edge(e: int) -> void:
 
 
 func tap_hex(h: int) -> void:
+	if need() == &"card":
+		if _card_need() == &"hex" and _card_opts.has(h):
+			_card_give(h)
+		return
 	if need() == &"raider" and game.expansion > 0 and game.board.sea[h] == 1:
 		# Nel Vuoto va il Corsaro.
 		if not game.can_pirate() or not game.pirate_allowed(h):
@@ -475,6 +748,10 @@ func tap_hex(h: int) -> void:
 
 
 func tap_player(p: int) -> void:
+	if need() == &"card":
+		if _card_need() == &"player" and _card_opts.has(p):
+			_card_give(p)
+		return
 	if need() == &"victim" and _victims().has(p):
 		var hex: int = _raid_hex
 		_raid_hex = -1
@@ -504,19 +781,29 @@ func _open_edges(what: StringName) -> PackedInt32Array:
 
 
 func tap_resource(r: int) -> void:
+	var cav: bool = game.expansion == 2
 	match need():
 		&"gold":
 			send({"p": human, "verb": "gold", "res": r})
+		&"p_pick":
+			send({"p": human, "verb": "pick", "res": r})
+		&"card":
+			var step: StringName = _card_need()
+			if (step == &"res" and r < 5) or (step == &"good" and r >= 5) or step == &"anycard":
+				_card_give(r)
 		&"discard":
-			if _discard[r] < game.hand[human][r]:
+			var own: int = TableKnights.held(game, human, r) if cav else game.hand[human][r]
+			if _discard[r] < own:
 				_discard[r] += 1
 			var total: int = 0
 			for n: int in _discard:
 				total += n
 			if total >= game.discard_need[human]:
-				var cards: Array = Array(_discard)
+				var cmd: Dictionary = {"p": human, "verb": "discard", "cards": Array(_discard.slice(0, 5))}
+				if cav:
+					cmd["goods"] = Array(_discard.slice(5, 8))
 				_discard.fill(0)
-				send({"p": human, "verb": "discard", "cards": cards})
+				send(cmd)
 		&"pick":
 			_picks.append(r)
 			if _pick_kind == TableGame.Dev.MONOPOLY:
@@ -530,6 +817,7 @@ func tap_resource(r: int) -> void:
 func arm(mode: StringName) -> void:
 	_note = ""
 	_move_from = -1
+	_k_from = -1
 	_mode = &"" if _mode == mode else mode
 
 
@@ -566,6 +854,9 @@ func _process(delta: float) -> void:
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
 	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 and game.expansion == 0 else -1)
+	if online and net_pending > 0 and _time - _pending_since > 10.0:
+		# Un comando perso per strada non deve fermare la partita.
+		net_pending = 0
 	if online:
 		# In rete i bot li muove solo chi guida la stanza, un comando alla volta.
 		var who: int = game.actor()
@@ -611,6 +902,10 @@ func _after_command() -> void:
 		if game.edge_owner[e] != _seen_edges[e] and game.edge_owner[e] >= 0:
 			_pops.append({"at": b.edge_mid(e), "t0": _time, "color": colors[game.edge_owner[e]], "big": false})
 			_born_edge[e] = _time
+	if game.expansion == 2 and game.attacks != _attack_seen:
+		_attack_seen = game.attacks
+		_attack_time = _time
+		_sound(&"raid")
 	if game.raider_hex != _seen_raider:
 		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
 		_sound(&"raid")
@@ -676,8 +971,19 @@ func _gui_input(event: InputEvent) -> void:
 		if d2 < de:
 			de = d2
 			best_e = e
-	match need():
-		&"spot", &"outpost", &"city":
+	var asked: StringName = need()
+	var step: StringName = _card_need() if asked == &"card" else &""
+	if step == &"hex":
+		var cell: Vector2i = HexGrid.from_point(click.position - _origin, _side)
+		if b.hexes.find(cell) >= 0:
+			tap_hex(b.hexes.find(cell))
+		return
+	if step == &"edge":
+		if best_e >= 0:
+			tap_edge(best_e)
+		return
+	match asked:
+		&"spot", &"outpost", &"city", &"p_sack", &"p_metropolis", &"p_relocate", &"knight", &"promote", &"activate", &"wall", &"chase", &"kmove", &"card":
 			if best_v >= 0:
 				tap_vertex(best_v)
 		&"first_trail", &"trail", &"ship", &"move":
@@ -820,12 +1126,26 @@ func _draw_icon(c: Vector2, kind: StringName, color: Color) -> void:
 		&"ship":
 			art = ART_SHIP
 			high = 20.0
+		&"knight":
+			art = ART_KNIGHT
+			high = 24.0
+		&"wall":
+			art = ART_BLOCK
+			high = 22.0
 	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
 	draw_texture_rect(art, Rect2(c - art_size * 0.5, art_size), false, color)
 
 
 ## La forma di ogni risorsa: foglia, filo, chicco, mattone, lingotto.
 func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
+	if r >= 5:
+		# Una merce di Città e Cavalieri.
+		var good: Texture2D = GOOD_ART[r - 5]
+		var box: float = k * 2.9
+		var scale_by: float = box / maxf(good.get_width(), good.get_height())
+		var good_size := Vector2(good.get_width(), good.get_height()) * scale_by
+		draw_texture_rect(good, Rect2(c - good_size * 0.5, good_size), false, Color(1, 1, 1, color.a))
+		return
 	var art: Texture2D = RES_ART[r]
 	var high: float = k * 3.3
 	var art_size := Vector2(high * art.get_width() / art.get_height(), high)
@@ -851,6 +1171,12 @@ func _draw() -> void:
 		_draw_cards()
 	elif _panel == &"help":
 		_draw_help()
+	elif _panel == &"improve":
+		_draw_improve()
+	elif _panel == &"troops":
+		_draw_troops()
+	elif _panel == &"progress" or what == &"p_progress_discard":
+		_draw_progress(what == &"p_progress_discard")
 	elif _panel == &"chat":
 		_draw_chat()
 	elif online and _time - _chat_time < 4.5 and not _chat.is_empty():
@@ -908,7 +1234,7 @@ func _draw_top(what: StringName, pulse: float) -> void:
 	for p: int in g.players:
 		var rect := Rect2(8.0 + p * (chip_w + 6.0), 48.0, chip_w, 44.0)
 		_chip_pos[p] = rect.get_center()
-		var target: bool = what == &"victim" and _victims().has(p)
+		var target: bool = (what == &"victim" and _victims().has(p)) or (what == &"card" and _card_need() == &"player" and _card_opts.has(p))
 		var turn: bool = p == who
 		_glass(rect, Color(0.14, 0.09, 0.02, 1.0) if turn else Color(0.04, 0.06, 0.09, 1.0), Color(GREEN, 0.5 + 0.5 * pulse) if target else (Color(LAMP, 0.95) if turn else Color(1, 1, 1, 0.07)), false, 8)
 		draw_circle(rect.position + Vector2(11, 13), 4.5, Color(0, 0, 0, 0.7))
@@ -927,17 +1253,27 @@ func _draw_top(what: StringName, pulse: float) -> void:
 			_hit(rect, tap_player.bind(p))
 	# Le risorse della persona: un contenitore per tipo.
 	var me: int = maxi(human, 0)
-	var cell: float = (size.x - 16.0 + 4.0) / 5.0
-	for r: int in TableBoard.RES_COUNT:
+	var cav: bool = g.expansion == 2
+	var kinds: int = TableKnights.CARD_KINDS if cav else TableBoard.RES_COUNT
+	var cell: float = (size.x - 16.0 + 4.0) / kinds
+	var step: StringName = _card_need() if what == &"card" else &""
+	for r: int in kinds:
 		var rect2 := Rect2(8.0 + r * cell, 98.0, cell - 4.0, 44.0)
-		_res_pos[r] = rect2.position + Vector2(16.0, 22.0)
-		var active: bool = what == &"discard" or what == &"pick" or what == &"gold"
-		var count: int = g.hand[me][r] - (_discard[r] if what == &"discard" else 0)
+		_res_pos[r] = rect2.position + (Vector2(12.0, 19.0) if cav else Vector2(16.0, 22.0))
+		var plain: bool = what == &"pick" or what == &"gold" or what == &"p_pick" or step == &"res"
+		var active: bool = what == &"discard" or (plain and r < 5) or (step == &"good" and r >= 5) or step == &"anycard"
+		var own: int = TableKnights.held(g, me, r) if cav else g.hand[me][r]
+		var count: int = own - (_discard[r] if what == &"discard" else 0)
 		var has: bool = count > 0
-		_glass(rect2, Color(0.03, 0.045, 0.07, 1.0), Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(RES_COLORS[r], 0.55 if has else 0.0), false, 8)
-		draw_res(_res_pos[r], r, 10.0, Color(1, 1, 1, 1.0 if has else 0.4))
-		_say(rect2.position + Vector2(30, 27), str(count), 20, INK if has else Color(DIM, 0.55), true)
-		_say(rect2.position + Vector2(30, 38), TableBoard.RES_NAMES[r], 8, DIM if has else Color(DIM, 0.55))
+		var tone: Color = RES_COLORS[r] if r < 5 else GOOD_COLORS[r - 5]
+		_glass(rect2, Color(0.03, 0.045, 0.07, 1.0), Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(tone, 0.55 if has else 0.0), false, 8)
+		draw_res(_res_pos[r], r, 7.0 if cav else 10.0, Color(1, 1, 1, 1.0 if has else 0.4))
+		if cav:
+			_say(rect2.position + Vector2(0, 25), str(count), 16, INK if has else Color(DIM, 0.55), true, HORIZONTAL_ALIGNMENT_RIGHT, rect2.size.x - 6.0)
+			_say(rect2.position + Vector2(0, 39), SHORT_NAMES[r], 7, DIM if has else Color(DIM, 0.55), false, HORIZONTAL_ALIGNMENT_CENTER, rect2.size.x)
+		else:
+			_say(rect2.position + Vector2(30, 27), str(count), 20, INK if has else Color(DIM, 0.55), true)
+			_say(rect2.position + Vector2(30, 38), TableBoard.RES_NAMES[r], 8, DIM if has else Color(DIM, 0.55))
 		if active:
 			_hit(rect2, tap_resource.bind(r))
 
@@ -1103,8 +1439,15 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		draw_circle(p + Vector2(0, k2 * 0.9), k2 * (0.7 + 0.6 * landed), Color(0, 0, 0, 0.4 * landed))
 		# La pedina: il modello chiaro prende il colore del giocatore, con un bordo scuro.
 		var city: bool = g.vertex_level[v] == 2
-		var art2: Texture2D = ART_CITY if city else ART_OUTPOST
-		var piece_w: float = _side * (1.08 if city else 0.8)
+		var metro: bool = g.expansion == 2 and city and TableKnights.is_metropolis(g, v)
+		if g.expansion == 2 and g.walls[v] == 1:
+			# Le Mura: un anello attorno alla città.
+			draw_arc(p, _side * 0.56, 0.0, TAU, 28, Color(0, 0, 0, 0.8), 6.0, true)
+			draw_arc(p, _side * 0.56, 0.0, TAU, 28, Color(INK, 0.95), 3.0, true)
+		if metro:
+			draw_circle(p, _side * 0.62, Color(GOLD, 0.16 + 0.08 * pulse))
+		var art2: Texture2D = ART_METRO if metro else (ART_CITY if city else ART_OUTPOST)
+		var piece_w: float = _side * (1.3 if metro else (1.08 if city else 0.8))
 		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
 		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v)
 		draw_set_transform(Vector2(0, drop))
@@ -1113,14 +1456,9 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			draw_texture_rect(art2, Rect2(at2.position + off, at2.size), false, Color(0, 0, 0, 0.85))
 		draw_texture_rect(art2, at2, false, tone2.lerp(Color.WHITE, 0.1))
 		draw_set_transform(Vector2.ZERO)
-	var spots := PackedInt32Array()
-	match what:
-		&"spot":
-			spots = g.free_spots()
-		&"outpost":
-			spots = g.outpost_spots(human)
-		&"city":
-			spots = g.city_spots(human)
+	if g.expansion == 2:
+		_draw_knights(what, pulse)
+	var spots: PackedInt32Array = _spots(what)
 	for v: int in spots:
 		draw_circle(_point(b.vertex_pos[v]), 4.0, Color(0, 0, 0, 0.5))
 		draw_arc(_point(b.vertex_pos[v]), 6.0 + 2.5 * pulse, 0.0, TAU, 16, Color(GREEN, 0.5 + 0.5 * pulse), 2.5, true)
@@ -1145,15 +1483,19 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		_say(note.position + Vector2(24, 20), "EVENTO COSMICO // %s" % str(g.last_event.get("name", "")).to_upper(), 11, Color(GOLD, fade), true)
 		draw_multiline_string(_font, note.position + Vector2(24, 35), str(g.last_event.get("text", "")), HORIZONTAL_ALIGNMENT_LEFT, note.size.x - 34.0, 10, 2, Color(INK, fade))
 		draw_set_transform(Vector2.ZERO)
+	if g.expansion == 2 and not building:
+		_draw_fleet(what, pulse)
 	_draw_dice()
 
 
 func _draw_dice() -> void:
 	var g: TableGame = game
 	var rolled: int = g.dice.x + g.dice.y
+	var cav: bool = g.expansion == 2
 	# Il vano dei dadi sta in basso, sopra il messaggio: griglia a sinistra, dadi al centro, totale a destra.
 	var rolling: bool = _time - _roll_time < 0.5 and g.dice != Vector2i.ZERO
-	var tray := Rect2(size.x * 0.5 - 96.0, _dice_top, 192.0, 46.0)
+	var wide: float = 232.0 if cav else 192.0
+	var tray := Rect2(size.x * 0.5 - wide * 0.5, _dice_top, wide, 46.0)
 	_glass(tray, Color(0.03, 0.045, 0.07, 1.0), Color(1, 1, 1, 0.08), false, 9)
 	for k: int in 5:
 		draw_rect(Rect2(tray.position + Vector2(10 + k * 5, 12), Vector2(2.5, 22)), Color(0, 0, 0, 0.75))
@@ -1161,14 +1503,88 @@ func _draw_dice() -> void:
 		var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
 		var face := Rect2(tray.position + Vector2(42 + i * 40.0, 6.0) + shake, Vector2(34.0, 34.0))
 		draw_texture_rect(ART_DIE, Rect2(face.position + Vector2(0, 3), face.size), false, Color(0, 0, 0, 0.5))
-		draw_texture_rect(ART_DIE, face, false, Color.WHITE if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62))
+		var blank: Color = Color.WHITE if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62)
+		draw_texture_rect(ART_DIE, face, false, blank * Color(1.0, 0.62, 0.58) if cav and i == 1 else blank)
 		if g.dice != Vector2i.ZERO:
 			_draw_pips(face, (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y))
+	if cav:
+		# Il dado degli eventi: il colore di un ramo, o la Flotta.
+		var slot := Rect2(tray.position + Vector2(122.0, 6.0), Vector2(34.0, 34.0))
+		var shown: int = g.event_die if not rolling else int(_time * 18.0) % 4
+		var hue: Color = Color(0.25, 0.27, 0.3) if shown < 0 else (Color("7a1f1a") if shown == TableKnights.EVENT_FLEET else TRACK_COLORS[shown].darkened(0.35))
+		_box(slot, hue, Color(0, 0, 0, 0.7), 6)
+		if shown == TableKnights.EVENT_FLEET:
+			var ship := Vector2(28.0, 28.0 * ART_FLEET.get_height() / ART_FLEET.get_width())
+			draw_texture_rect(ART_FLEET, Rect2(slot.get_center() - ship * 0.5, ship), false)
+		elif shown >= 0:
+			_say(slot.position + Vector2(0, 22), TableKnights.EVENT_NAMES[shown].substr(0, 3).to_upper(), 10, Color.WHITE, true, HORIZONTAL_ALIGNMENT_CENTER, slot.size.x)
 	var screen := Rect2(tray.end.x - 66.0, tray.position.y + 9.0, 58.0, 28.0)
 	_box(screen, Color("120c04"), Color(LAMP, 0.35), 5)
 	var total: String = "--" if g.dice == Vector2i.ZERO or rolling else str(rolled)
 	_say(screen.position + Vector2(0, 11), "TIRO", 7, Color(LAMP, 0.7), true, HORIZONTAL_ALIGNMENT_CENTER, screen.size.x)
 	_say(screen.position + Vector2(0, 25), total, 14, RED if rolled == 7 and not rolling else LAMP, true, HORIZONTAL_ALIGNMENT_CENTER, screen.size.x)
+
+
+## Città e Cavalieri sulla plancia: le Sentinelle sugli angoli e l'Emporio sulla sua casella.
+func _draw_knights(what: StringName, pulse: float) -> void:
+	var g: TableGame = game
+	var b: TableBoard = g.board
+	if g.merchant_hex >= 0 and g.merchant_owner >= 0:
+		var shop: Vector2 = _point(b.hex_center(g.merchant_hex)) + Vector2(0, _side * 0.5)
+		draw_circle(shop, _side * 0.2, Color(0, 0, 0, 0.75))
+		draw_circle(shop, _side * 0.16, colors[g.merchant_owner])
+		_say(shop + Vector2(-_side * 0.2, 4.0), "2:1", 8, Color("1a1206"), true, HORIZONTAL_ALIGNMENT_CENTER, _side * 0.4)
+	for v: int in g.knight_owner.size():
+		var o: int = g.knight_owner[v]
+		if o < 0:
+			continue
+		var at: Vector2 = _point(b.vertex_pos[v])
+		var awake: bool = g.knight_active[v] == 1
+		var high: float = _side * 0.74
+		var body := Vector2(high * ART_KNIGHT.get_width() / ART_KNIGHT.get_height(), high)
+		var tone: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v).lerp(Color.WHITE, 0.1)
+		if not awake:
+			tone = tone.darkened(0.5)
+		var rect := Rect2(at - Vector2(body.x * 0.5, body.y * 0.62), body)
+		if what == &"kmove" and _k_from == v:
+			draw_circle(at, _side * 0.5, Color(GREEN, 0.25 + 0.2 * pulse))
+		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
+			draw_texture_rect(ART_KNIGHT, Rect2(rect.position + off, rect.size), false, Color(0, 0, 0, 0.85))
+		draw_texture_rect(ART_KNIGHT, rect, false, tone)
+		# Il grado: da una a tre tacche; la spia verde dice che è attiva.
+		for k: int in g.knight_rank[v]:
+			var dot: Vector2 = at + Vector2((k - (g.knight_rank[v] - 1) * 0.5) * 6.0, body.y * 0.46)
+			draw_circle(dot, 3.0, Color(0, 0, 0, 0.85))
+			draw_circle(dot, 2.0, GOLD)
+		if awake:
+			draw_circle(rect.position + Vector2(body.x - 2.0, 3.0), 3.4, Color(0, 0, 0, 0.85))
+			draw_circle(rect.position + Vector2(body.x - 2.0, 3.0), 2.3, GREEN)
+
+
+## La Flotta in arrivo: i sette passi, la sua forza contro la difesa di tutti, e l'esito dell'ultimo attacco.
+func _draw_fleet(_what: StringName, pulse: float) -> void:
+	var g: TableGame = game
+	var bar := Rect2(8.0, 150.0, size.x - 16.0, 30.0)
+	var force: int = TableKnights.fleet_strength(g)
+	var shield: int = TableKnights.defence_total(g)
+	var danger: bool = shield < force
+	_glass(bar, Color(0.05, 0.02, 0.02, 0.92), Color(RED, 0.55 + 0.35 * pulse) if danger and g.fleet >= 4 else Color(1, 1, 1, 0.08), false, 8)
+	var ship := Vector2(30.0, 30.0 * ART_FLEET.get_height() / ART_FLEET.get_width())
+	draw_texture_rect(ART_FLEET, Rect2(bar.position + Vector2(6.0, 15.0 - ship.y * 0.5), ship), false)
+	for k: int in TableKnights.FLEET_STEPS:
+		var dot: Vector2 = bar.position + Vector2(50.0 + k * 15.0, 15.0)
+		draw_circle(dot, 5.0, Color(0, 0, 0, 0.8))
+		draw_circle(dot, 3.6, RED if k < g.fleet else Color(0.25, 0.27, 0.3))
+	_say(bar.position + Vector2(0, 13), "FLOTTA %d  //  DIFESA %d" % [force, shield], 10, RED if danger else GREEN, true, HORIZONTAL_ALIGNMENT_RIGHT, bar.size.x - 10.0)
+	_say(bar.position + Vector2(0, 25), "la tua forza attiva: %d" % TableKnights.strength(g, maxi(human, 0)), 8, DIM, false, HORIZONTAL_ALIGNMENT_RIGHT, bar.size.x - 10.0)
+	var since: float = _time - _attack_time
+	if since < 6.0 and not g.last_attack.is_empty():
+		var fade: float = clampf(since / 0.25, 0.0, 1.0) * clampf((6.0 - since) / 0.5, 0.0, 1.0)
+		var won: bool = bool(g.last_attack.get("won", false))
+		var note := Rect2(16.0, 186.0, size.x - 32.0, 46.0)
+		_glass(note, Color(0.03, 0.1, 0.06, fade) if won else Color(0.16, 0.05, 0.03, fade), Color(GREEN if won else RED, 0.8 * fade), true, 8)
+		_say(note.position + Vector2(14, 19), "LA FLOTTA ATTACCA // %s" % ("RESPINTA" if won else "CITTÀ SACCHEGGIATE"), 11, Color(GOLD, fade), true)
+		_say(note.position + Vector2(14, 35), "Forza %d contro difesa %d." % [int(g.last_attack.get("strength", 0)), int(g.last_attack.get("defence", 0))], 10, Color(INK, fade))
 
 
 ## Le tre proposte di sistema solare: chi ha vinto il tiro ne tocca una.
@@ -1240,7 +1656,7 @@ func _draw_flights() -> void:
 		for k: int in range(3, -1, -1):
 			var tk: float = clampf(t - k * 0.06, 0.0, 1.0)
 			var at: Vector2 = from.lerp(to, tk * tk * (3.0 - 2.0 * tk)) + Vector2(0, -26.0 * sin(tk * PI))
-			draw_res(at, res, 7.0 - k * 1.2, Color(RES_COLORS[res], 1.0 - k * 0.28))
+			draw_res(at, res, 7.0 - k * 1.2, Color(1, 1, 1, 1.0 - k * 0.28))
 
 
 func _message(what: StringName) -> String:
@@ -1254,6 +1670,32 @@ func _message(what: StringName) -> String:
 			if g.expansion > 0 and _ship_first:
 				return "Una Navetta al posto della rotta: tocca un lato verde che dà sul Vuoto."
 			return "Ora una rotta: tocca un lato verde accanto all'avamposto."
+		&"p_sack":
+			return "La Flotta ha sfondato: tocca la città che cedi agli invasori (torna avamposto)."
+		&"p_metropolis":
+			return "Hai la Metropoli di %s: tocca la città dove metterla. Vale 2 punti e non si saccheggia." % TableKnights.TRACK_NAMES[int(g.pending[0].get("track", 0))]
+		&"p_relocate":
+			return "La tua Sentinella è stata scacciata: tocca l'angolo verde dove mandarla."
+		&"p_draw":
+			return "Attacco respinto a pari merito: scegli da quale mazzo pescare una carta progresso."
+		&"p_pick":
+			return "Scienza 3: i dadi non ti hanno dato niente. Tocca in alto la risorsa che vuoi."
+		&"p_progress_discard":
+			return "Hai più di 4 carte progresso: scegline una da scartare."
+		&"knight":
+			return "Tocca un angolo verde su una tua rotta: lì nasce la Sentinella (spenta: va attivata con 1 Nutrienti)." if not TableKnights.knight_spots(g, human).is_empty() else "Nessun angolo libero sulle tue rotte, oppure hai già due Sentinelle di grado 1."
+		&"promote":
+			return "Tocca la Sentinella da promuovere di un grado."
+		&"activate":
+			return "Tocca la Sentinella da attivare: costa 1 Nutrienti. Solo quelle attive difendono dalla Flotta."
+		&"wall":
+			return "Tocca una tua città: le Mura alzano di 2 le carte che puoi tenere quando esce il 7."
+		&"chase":
+			return "Tocca la tua Sentinella accanto al Razziatore: lo scaccia e lo sposti tu."
+		&"kmove":
+			return "Tocca la Sentinella attiva da muovere." if _k_from < 0 else "Ora tocca l'angolo verde: libero per spostarla, occupato da una Sentinella più debole per scacciarla."
+		&"card":
+			return _card_message()
 		&"gold":
 			return "Giacimento: tocca in alto la risorsa che vuoi. Te ne spettano %d." % g.gold_due[human]
 		&"ship":
@@ -1272,6 +1714,8 @@ func _message(what: StringName) -> String:
 			var left: int = g.discard_need[human]
 			for n: int in _discard:
 				left -= n
+			if g.expansion == 2:
+				return "Devi cedere %d carte: tocca in alto quelle che dai. Ne mancano %d." % [g.discard_need[human], left]
 			return "È uscito 7 e hai più di 7 risorse: tocca in alto quelle da scartare. Ne mancano %d." % left
 		&"raider":
 			if g.expansion > 0 and g.can_pirate():
@@ -1289,19 +1733,62 @@ func _message(what: StringName) -> String:
 			return "Tocca in alto la risorsa che vuoi." if _pick_kind == TableGame.Dev.MONOPOLY else "Tocca in alto due risorse da prendere."
 		&"over":
 			return ""
-	var got: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0])
+	var got: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0])
 	var any: bool = false
 	for gain: Vector4i in g.last_gains:
-		if gain.y == human:
+		if gain.y == human and gain.z >= 0 and gain.z < 8:
 			got[gain.z] += gain.w
 			any = true
 	if not any:
 		return "Questo tiro non ti ha dato niente. Costruisci, scambia o passa il turno."
 	var parts: PackedStringArray = []
-	for r: int in TableBoard.RES_COUNT:
+	for r: int in got.size():
 		if got[r] > 0:
-			parts.append("%d %s" % [got[r], TableBoard.RES_NAMES[r]])
+			parts.append("%d %s" % [got[r], TableBoard.RES_NAMES[r] if r < 5 else TableKnights.GOOD_NAMES[r - 5]])
 	return "Hai ricevuto %s. Costruisci, scambia o passa il turno." % ", ".join(parts)
+
+
+## Che cosa chiede la carta progresso che si sta giocando.
+func _card_message() -> String:
+	var kind: int = int(_card.get("kind", 0))
+	var next: Array = _card_next()
+	var key: String = next[0]
+	var step: StringName = next[1]
+	var ask: String = "scegli."
+	match TableKnights.PROGRESS_INPUT[kind]:
+		"dice":
+			ask = "scegli il valore del dado bianco." if key == "a" else "ora il dado rosso."
+		"track":
+			ask = "scegli lo Sviluppo da comprare con lo sconto."
+		"at:wall":
+			ask = "tocca la città dove alzare le Mura."
+		"at:outpost":
+			ask = "tocca l'avamposto che diventa città."
+		"at:knight":
+			ask = "tocca la Sentinella rivale da scacciare."
+		"at:hex":
+			ask = "tocca la casella dove mettere l'Emporio."
+		"at:raider":
+			ask = "tocca la casella dove mandare il Razziatore."
+		"swap":
+			ask = "tocca la prima casella." if key == "a" else "ora la seconda: i due numeri si scambiano."
+		"knights":
+			ask = "tocca la Sentinella da promuovere." if key == "a" else "tocca la seconda, oppure «Basta così»."
+		"res":
+			ask = "tocca in alto una risorsa."
+		"good":
+			ask = "tocca in alto una merce."
+		"card":
+			ask = "tocca in alto la risorsa o la merce da scambiare 2 a 1."
+		"take2":
+			ask = "tocca in alto il rivale." if step == &"player" else "scegli la carta da prendergli."
+		"defect":
+			ask = "tocca la Sentinella rivale da togliere." if key == "at" else "tocca dove nasce la tua, oppure «Nessuna»."
+		"untrail":
+			ask = "tocca la rotta aperta da togliere." if key == "at" else "tocca dove rimetterla, oppure «Non rimetterla»."
+		"peek":
+			ask = "tocca in alto il rivale." if step == &"player" else "scegli la carta progresso da prendergli."
+	return "%s: %s" % [TableKnights.PROGRESS_NAMES[kind], ask]
 
 
 func _draw_message(what: StringName) -> void:
@@ -1336,6 +1823,20 @@ func _draw_buttons(what: StringName) -> void:
 		if chooser:
 			_button(Rect2(8.0, top + 72.0, w, 40.0), "Eventi cosmici sul 7: %s" % ("SÌ" if g.events_on else "NO"), true, func() -> void: send({"p": human, "verb": "events", "on": not g.events_on}), false, [], g.events_on)
 		return
+	if what == &"card":
+		_draw_card_dock(top, w)
+		return
+	if what == &"p_draw":
+		var third: float = (w - 12.0) / 3.0
+		for t: int in TableKnights.GOODS:
+			_button(Rect2(8.0 + t * (third + 6.0), top, third, 112.0), TableKnights.TRACK_NAMES[t], not g.progress_decks[t].is_empty(), func() -> void: send({"p": human, "verb": "draw", "track": t}), false, [], true)
+		return
+	if what == &"roll" and g.expansion == 2:
+		var trick: bool = g.progress[human].has(TableKnights.Card.DICE)
+		_button(Rect2(8.0, top, w if not trick else w * 0.62, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "roll"}), true)
+		if trick:
+			_button(Rect2(8.0 + w * 0.64, top, w * 0.36, 112.0), "Trasmutatore", true, play_progress.bind(TableKnights.Card.DICE))
+		return
 	if what == &"roll":
 		var playable: int = g.dev_total(human) - g.devs[human][TableGame.Dev.FINDING] - g.fresh[human][TableGame.Dev.FINDING]
 		var has_card: bool = playable > 0 and not g.dev_played
@@ -1349,7 +1850,10 @@ func _draw_buttons(what: StringName) -> void:
 		_button(Rect2(8.0 + w * 0.5 + 3.0, top + 30.0, w * 0.5 - 3.0, 54.0), "Navetta", true, func() -> void: _ship_first = true, false, [], _ship_first, &"ship")
 		_say(Vector2(22.0, top + 18.0), "Cosa parte dal tuo avamposto?", 12, DIM)
 		return
-	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold":
+	if g.expansion == 2 and g.phase == TableGame.Phase.MAIN and g.actor() == human and not String(what).begins_with("p_") and what != &"wait":
+		_draw_knight_dock(what, top, w)
+		return
+	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold" or String(what).begins_with("p_"):
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
@@ -1393,6 +1897,151 @@ func _draw_buttons(what: StringName) -> void:
 		x += cw + 6.0
 	_button(Rect2(x, top + 60.0, cw, 52.0), "Fine turno", not busy and free, func() -> void: send({"p": human, "verb": "end"}), true)
 
+## Il dock di Città e Cavalieri: costruzioni sopra; scambi, Sviluppi, carte, Sentinelle e fine turno sotto.
+func _draw_knight_dock(what: StringName, top: float, w: float) -> void:
+	var g: TableGame = game
+	var free: bool = g.free_trails == 0
+	var bw: float = (w - 24.0) / 5.0
+	var route_cost: Array[int] = g.trail_cost(human)
+	_button(Rect2(8.0, top, bw, 54.0), "Rotta", g.trails_left[human] > 0 and (g.free_trails > 0 or g.can_pay(human, route_cost)),
+		arm.bind(&"trail"), false, route_cost, what == &"trail", &"trail")
+	_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Avamp.", free and g.outposts_left[human] > 0 and g.can_pay(human, TableGame.COST_OUTPOST),
+		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
+	_button(Rect2(8.0 + 2.0 * (bw + 6.0), top, bw, 54.0), "Città", free and g.cities_left[human] > 0 and g.can_pay(human, TableGame.COST_CITY) and not g.city_spots(human).is_empty(),
+		arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city", &"city")
+	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Sentin.", free and g.can_pay(human, TableKnights.COST_KNIGHT) and not TableKnights.knight_spots(g, human).is_empty(),
+		arm.bind(&"knight"), false, TableKnights.COST_KNIGHT, what == &"knight", &"knight")
+	_button(Rect2(8.0 + 4.0 * (bw + 6.0), top, bw, 54.0), "Mura", free and g.can_pay(human, TableKnights.COST_WALL) and not TableKnights.wall_spots(g, human).is_empty(),
+		arm.bind(&"wall"), false, TableKnights.COST_WALL, what == &"wall", &"wall")
+	var open := func(panel: StringName) -> void:
+		_mode = &""
+		_k_from = -1
+		_note = ""
+		_trade_note = ""
+		_give = [0, 0, 0, 0, 0, 0, 0, 0]
+		_take = [0, 0, 0, 0, 0, 0, 0, 0]
+		_panel = panel
+	_button(Rect2(8.0, top + 60.0, bw, 52.0), "Scambia", free, open.bind(&"trade"))
+	_button(Rect2(8.0 + (bw + 6.0), top + 60.0, bw, 52.0), "Sviluppi", free, open.bind(&"improve"), false, [], not TableKnights.improvable(g, human).is_empty())
+	_button(Rect2(8.0 + 2.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Carte %d" % g.progress[human].size(), free and not g.progress[human].is_empty(), open.bind(&"progress"))
+	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Truppe", free and not TableKnights.knights_of(g, human).is_empty(), open.bind(&"troops"), false, [], TROOP_MODES.has(what))
+	_button(Rect2(8.0 + 4.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Fine", free, func() -> void:
+		_mode = &""
+		send({"p": human, "verb": "end"}), true)
+
+
+## Il dock mentre si gioca una carta progresso: le scelte del passo in corso e «Annulla».
+func _draw_card_dock(top: float, w: float) -> void:
+	var g: TableGame = game
+	var step: StringName = _card_need()
+	match step:
+		&"dice":
+			var dw: float = (w - 30.0) / 6.0
+			for n: int in 6:
+				_button(Rect2(8.0 + n * (dw + 6.0), top, dw, 54.0), str(n + 1), true, _card_give.bind(n + 1))
+		&"track":
+			var tw: float = (w - 12.0) / 3.0
+			for t: int in TableKnights.GOODS:
+				_button(Rect2(8.0 + t * (tw + 6.0), top, tw, 54.0), TableKnights.TRACK_NAMES[t], _card_opts.has(t), _card_give.bind(t))
+		&"theirs":
+			var cw: float = (w - 42.0) / 8.0
+			for i: int in TableKnights.CARD_KINDS:
+				var box := Rect2(8.0 + i * (cw + 6.0), top, cw, 54.0)
+				var n2: int = _their_cards(i)
+				_button(box, "", n2 > 0, _card_give.bind(i))
+				draw_res(box.position + Vector2(cw * 0.5, 18.0), i, 6.5, Color(1, 1, 1, 1.0 if n2 > 0 else 0.35))
+				_say(box.position + Vector2(0, 46), str(n2), 12, INK if n2 > 0 else DIM, true, HORIZONTAL_ALIGNMENT_CENTER, cw)
+		&"theircards":
+			var theirs: PackedInt32Array = g.progress[int(_card.get("victim", 0))]
+			var seen: Array[int] = []
+			for kind: int in theirs:
+				if not seen.has(kind):
+					seen.append(kind)
+			var pw: float = (w - 6.0 * maxi(seen.size() - 1, 0)) / maxi(seen.size(), 1)
+			for i: int in seen.size():
+				_button(Rect2(8.0 + i * (pw + 6.0), top, pw, 54.0), TableKnights.PROGRESS_NAMES[seen[i]], true, _card_give.bind(seen[i]))
+		_:
+			_say(Vector2(8.0, top + 32.0), TableKnights.PROGRESS_TEXT[int(_card.get("kind", 0))], 11, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, w)
+	var skip: bool = _card_optional()
+	var half: float = (w - 6.0) / 2.0
+	if skip:
+		var label: String = "Basta così" if TableKnights.PROGRESS_INPUT[int(_card["kind"])] == "knights" else ("Nessuna" if TableKnights.PROGRESS_INPUT[int(_card["kind"])] == "defect" else "Non rimetterla")
+		_button(Rect2(8.0, top + 60.0, half, 52.0), label, true, _card_give.bind(-1), true)
+	_button(Rect2(8.0 + (half + 6.0 if skip else 0.0), top + 60.0, half if skip else w, 52.0), "Annulla", true, func() -> void:
+		_card = {}
+		_card_opts = PackedInt32Array())
+
+
+## Gli Sviluppi della città: tre rami, cinque livelli, il potere del terzo e la Metropoli dal quarto.
+func _draw_improve() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(388.0, "Sviluppi della città")
+	for t: int in TableKnights.GOODS:
+		var row := Rect2(rect.position.x + 12.0, rect.position.y + 58.0 + t * 106.0, rect.size.x - 24.0, 100.0)
+		var level: int = g.improve[human][t]
+		_glass(row, Color(0.03, 0.045, 0.07, 1.0), Color(TRACK_COLORS[t], 0.5), false, 8)
+		_say(row.position + Vector2(12, 20), TableKnights.TRACK_NAMES[t].to_upper(), 13, TRACK_COLORS[t], true)
+		for k: int in TableKnights.LEVELS:
+			var dot: Vector2 = row.position + Vector2(104.0 + k * 16.0, 15.0)
+			draw_circle(dot, 6.0, Color(0, 0, 0, 0.8))
+			draw_circle(dot, 4.4, TRACK_COLORS[t] if k < level else Color(0.22, 0.24, 0.28))
+		var holder: int = g.metro_holder[t]
+		_say(row.position + Vector2(0, 20), "Metropoli: %s" % (g.names[holder] if holder >= 0 else "libera"), 10, colors[holder] if holder >= 0 else DIM, true, HORIZONTAL_ALIGNMENT_RIGHT, row.size.x - 12.0)
+		draw_multiline_string(_font, row.position + Vector2(12, 38), TableKnights.TRACK_POWER[t], HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 24.0, 10, 2, Color(INK, 0.9))
+		var why: String = TableKnights.improve_why(g, human, t) if level < TableKnights.LEVELS else "Ramo completo."
+		var price: int = TableKnights.improve_cost(g, human, t) if level < TableKnights.LEVELS else 0
+		var buy := Rect2(row.end.x - 150.0, row.end.y - 36.0, 142.0, 30.0)
+		_button(buy, "Livello %d · %d" % [level + 1, price] if level < TableKnights.LEVELS else "Completo", why == "", func() -> void: send({"p": human, "verb": "improve", "track": t}), why == "")
+		if level < TableKnights.LEVELS:
+			draw_res(Vector2(buy.end.x - 16.0, buy.get_center().y), 5 + t, 5.5, Color.WHITE)
+		_say(row.position + Vector2(12, row.size.y - 14.0), why if why != "" else "Hai %d %s." % [g.goods[human][t], TableKnights.GOOD_NAMES[t]], 10, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 170.0)
+
+
+## Le Sentinelle: promuovere, attivare, spostare o scacciare, cacciare il Razziatore.
+func _draw_troops() -> void:
+	var g: TableGame = game
+	var rect: Rect2 = _open_panel(262.0, "Sentinelle")
+	_say(rect.position + Vector2(22, 68), "Forza attiva: tua %d, di tutti %d. La Flotta attacca con forza %d tra %d passi." % [TableKnights.strength(g, human), TableKnights.defence_total(g), TableKnights.fleet_strength(g), TableKnights.FLEET_STEPS - g.fleet], 11, INK, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 40.0)
+	var bw: float = (rect.size.x - 30.0) / 2.0
+	var go := func(mode: StringName) -> void:
+		_panel = &""
+		_note = ""
+		_k_from = -1
+		_mode = mode
+	var chase: bool = false
+	for v: int in TableKnights.acting_knights(g, human):
+		chase = chase or TableKnights.can_chase(g, human, v)
+	_button(Rect2(rect.position.x + 12.0, rect.position.y + 84.0, bw, 74.0), "Promuovi", not TableKnights.promotable(g, human).is_empty(), go.bind(&"promote"), false, TableKnights.COST_KNIGHT, false, &"knight")
+	_button(Rect2(rect.position.x + 18.0 + bw, rect.position.y + 84.0, bw, 74.0), "Attiva", g.can_pay(human, TableKnights.COST_ACTIVATE) and not TableKnights.inactive_knights(g, human).is_empty(), go.bind(&"activate"), false, TableKnights.COST_ACTIVATE, false, &"knight")
+	_button(Rect2(rect.position.x + 12.0, rect.position.y + 164.0, bw, 74.0), "Sposta o scaccia", not TableKnights.acting_knights(g, human).is_empty(), go.bind(&"kmove"), false, [], false, &"knight")
+	_button(Rect2(rect.position.x + 18.0 + bw, rect.position.y + 164.0, bw, 74.0), "Caccia il Razziatore", chase, go.bind(&"chase"), false, [], false, &"knight")
+
+
+## Le carte progresso in mano: si giocano da qui; oltre le quattro se ne scarta una.
+func _draw_progress(discarding: bool) -> void:
+	var g: TableGame = game
+	var hand: PackedInt32Array = g.progress[human]
+	var rect: Rect2 = _open_panel(96.0 + maxi(hand.size(), 1) * 76.0, "Scarta una carta" if discarding else "Carte progresso")
+	if hand.is_empty():
+		_say(rect.position + Vector2(22, 84), "Nessuna carta: si pescano quando il dado degli eventi dà il colore di un tuo Sviluppo.", 11, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 44.0)
+	for i: int in hand.size():
+		var kind: int = hand[i]
+		var tone: Color = TRACK_COLORS[TableKnights.PROGRESS_TRACK[kind]]
+		var row := Rect2(rect.position.x + 12.0, rect.position.y + 56.0 + i * 76.0, rect.size.x - 24.0, 70.0)
+		_glass(row, Color(0.03, 0.045, 0.07, 1.0), Color(tone, 0.55), false, 8)
+		draw_rect(Rect2(row.position + Vector2(5, 8), Vector2(3, row.size.y - 16.0)), tone)
+		_say(row.position + Vector2(16, 19), TableKnights.PROGRESS_NAMES[kind].to_upper(), 12, tone, true)
+		draw_multiline_string(_font, row.position + Vector2(16, 35), TableKnights.PROGRESS_TEXT[kind], HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 116.0, 10, 3, Color(INK, 0.92))
+		var act := Rect2(row.end.x - 90.0, row.position.y + 17.0, 82.0, 36.0)
+		if discarding:
+			_button(act, "Scarta", true, func() -> void: send({"p": human, "verb": "progress_discard", "kind": kind}), true)
+		else:
+			var can: bool = TableKnights.progress_playable(g, human, kind)
+			_button(act, "Gioca", can, play_progress.bind(kind), can)
+	if g.point_cards[human] > 0:
+		_say(Vector2(rect.position.x + 22.0, rect.end.y - 12.0), "Carte da 1 punto già rivelate: %d." % g.point_cards[human], 11, GOLD)
+
+
 func _open_panel(height: float, title: String) -> Rect2:
 	_hit(Rect2(Vector2.ZERO, size), func() -> void: _panel = &"")
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.01, 0.03, 0.66))
@@ -1410,23 +2059,36 @@ func _open_panel(height: float, title: String) -> Rect2:
 
 func _draw_trade() -> void:
 	var g: TableGame = game
+	var cav: bool = g.expansion == 2
+	var kinds: int = TableKnights.CARD_KINDS if cav else TableBoard.RES_COUNT
+	if _give.size() != kinds:
+		_give.resize(kinds)
+		_give.fill(0)
+		_take.resize(kinds)
+		_take.fill(0)
 	var rect: Rect2 = _open_panel(346.0, "Scambia")
-	var cell: float = (rect.size.x - 24.0) / 5.0
+	var cell: float = (rect.size.x - 24.0) / kinds
 	var rows: Array = [["Dai", _give, 72.0], ["Vuoi", _take, 152.0]]
 	for row: Array in rows:
 		var list: Array = row[1]
 		var y: float = rect.position.y + float(row[2])
 		_say(Vector2(rect.position.x + 16.0, y - 6.0), str(row[0]).to_upper(), 11, LAMP, true)
-		for r: int in TableBoard.RES_COUNT:
+		for r: int in kinds:
 			var box := Rect2(rect.position.x + 12.0 + r * cell, y, cell - 4.0, 56.0)
 			var n: int = int(list[r])
-			var tone: Color = RES_COLORS[r]
+			var tone: Color = RES_COLORS[r] if r < 5 else GOOD_COLORS[r - 5]
+			var own: int = TableKnights.held(g, human, r) if cav else g.hand[human][r]
+			var rate: int = TableKnights.card_ratio(g, human, r) if cav else g.ratio(human, r)
 			_glass(box, Color(0.03, 0.045, 0.07, 1.0), Color(tone, 0.9 if n > 0 else 0.0), false, 8)
-			draw_res(box.position + Vector2(16, 20), r, 9.0, Color.WHITE)
-			_say(box.position + Vector2(30, 25), str(n), 20, INK if n > 0 else DIM, true)
+			if cav:
+				draw_res(box.position + Vector2(11, 18), r, 6.5, Color.WHITE)
+				_say(box.position + Vector2(0, 26), str(n), 16, INK if n > 0 else DIM, true, HORIZONTAL_ALIGNMENT_RIGHT, box.size.x - 5.0)
+			else:
+				draw_res(box.position + Vector2(16, 20), r, 9.0, Color.WHITE)
+				_say(box.position + Vector2(30, 25), str(n), 20, INK if n > 0 else DIM, true)
 			var giving: bool = str(row[0]) == "Dai"
-			var limit: int = g.hand[human][r] if giving else 4
-			_say(box.position + Vector2(0, 48), "hai %d" % g.hand[human][r] if giving else "%d:1" % g.ratio(human, r), 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+			var limit: int = own if giving else 4
+			_say(box.position + Vector2(0, 48), "hai %d" % own if giving else "%d:1" % rate, 9 if cav else 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
 			_hit(box, func() -> void:
 				list[r] = 0 if int(list[r]) >= limit else int(list[r]) + 1
 				_trade_note = "")
@@ -1436,6 +2098,23 @@ func _draw_trade() -> void:
 	var bw: float = (rect.size.x - 30.0) / 2.0
 	_button(Rect2(rect.position.x + 12.0, rect.end.y - 64.0, bw, 52.0), "Con la riserva", _bank_plan().x >= 0, _trade_bank)
 	_button(Rect2(rect.position.x + 18.0 + bw, rect.end.y - 64.0, bw, 52.0), "Proponi ai rivali", _sum(_give) > 0 and _sum(_take) > 0, _trade_rivals, true)
+
+
+## Tutto quello che la persona ha in mano, risorse e merci: per capire se uno scambio è andato in porto.
+func _held_all() -> Array:
+	var out: Array = Array(game.hand[human])
+	if game.expansion == 2:
+		out.append_array(Array(game.goods[human]))
+	return out
+
+
+## La proposta ai rivali come comando: con Città e Cavalieri le merci viaggiano a parte.
+func _offer_cmd(q: int) -> Dictionary:
+	var cmd: Dictionary = {"p": human, "verb": "offer", "with": q, "give": _give.slice(0, 5), "get": _take.slice(0, 5)}
+	if game.expansion == 2:
+		cmd["give_goods"] = _give.slice(5, 8)
+		cmd["get_goods"] = _take.slice(5, 8)
+	return cmd
 
 
 func _sum(list: Array) -> int:
@@ -1448,7 +2127,7 @@ func _sum(list: Array) -> int:
 ## La risorsa che si darebbe alla riserva e quante ne servono (x < 0 = lo scambio non torna).
 func _bank_plan() -> Vector2i:
 	var give: int = -1
-	for r: int in TableBoard.RES_COUNT:
+	for r: int in _give.size():
 		if int(_give[r]) > 0:
 			if give >= 0:
 				return Vector2i(-1, 0)
@@ -1456,7 +2135,7 @@ func _bank_plan() -> Vector2i:
 	var wanted: int = _sum(_take)
 	if give < 0 or wanted == 0 or int(_take[give]) > 0:
 		return Vector2i(-1, 0)
-	var needed: int = game.ratio(human, give) * wanted
+	var needed: int = (TableKnights.card_ratio(game, human, give) if game.expansion == 2 else game.ratio(human, give)) * wanted
 	return Vector2i(give, needed) if int(_give[give]) == needed else Vector2i(-1, needed)
 
 
@@ -1473,7 +2152,7 @@ func _trade_bank() -> void:
 	var plan: Vector2i = _bank_plan()
 	if plan.x < 0:
 		return
-	for r: int in TableBoard.RES_COUNT:
+	for r: int in _take.size():
 		for i: int in int(_take[r]):
 			var why: String = send({"p": human, "verb": "bank", "give": plan.x, "get": r}) if online else game.command({"p": human, "verb": "bank", "give": plan.x, "get": r})
 			if why != "":
@@ -1492,15 +2171,15 @@ func _trade_rivals() -> void:
 		_trade_note = "Proposta inviata: aspetto le risposte."
 		_offer_next()
 		return
-	var before: PackedInt32Array = game.hand[human].duplicate()
+	var before: Array = _held_all()
 	for step: int in range(1, game.players):
 		var q: int = (human + step) % game.players
-		var why: String = game.command({"p": human, "verb": "offer", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
+		var why: String = game.command(_offer_cmd(q))
 		if why != "":
 			_trade_note = why
 			return
 		game.command(TableBot.next_command(game, q))
-		if game.hand[human] != before:
+		if _held_all() != before:
 			_panel = &""
 			_note = ""
 			return
@@ -1512,7 +2191,7 @@ func _offer_next() -> void:
 		_trade_note = "Nessuno accetta. Prova a offrire di più o a chiedere altro."
 		return
 	var q: int = _offer_left.pop_front()
-	_net_send({"p": human, "verb": "offer", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
+	_net_send(_offer_cmd(q))
 
 
 ## La proposta ricevuta da un rivale: che cosa ti dà, che cosa vuole, e i due pulsanti.
@@ -1523,11 +2202,13 @@ func _draw_offer(top: float, w: float) -> void:
 		var x: float = 16.0 + i * (w * 0.5 + 3.0)
 		_glass(Rect2(8.0 + i * (w * 0.5 + 3.0), top, w * 0.5 - 3.0, 34.0), GLASS, Color(colors[from] if i == 0 else LAMP, 0.6), false, 10)
 		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, colors[from] if i == 0 else DIM, true)
-		var list: Array = sides[i][1]
+		var list: Array = Array(sides[i][1]).duplicate()
+		if game.expansion == 2:
+			list.append_array(Array(game.offer.get("give_goods" if i == 0 else "get_goods", [0, 0, 0])))
 		var dx: float = 52.0
-		for r: int in TableBoard.RES_COUNT:
+		for r: int in list.size():
 			if int(list[r]) > 0:
-				draw_res(Vector2(x + dx, top + 15.0), r, 7.0, RES_COLORS[r])
+				draw_res(Vector2(x + dx, top + 15.0), r, 7.0, Color.WHITE)
 				_say(Vector2(x + dx + 11.0, top + 21.0), str(int(list[r])), 13, INK, true)
 				dx += 30.0
 	var bw: float = (w - 6.0) / 2.0
@@ -1632,9 +2313,9 @@ func _draw_chat() -> void:
 
 
 func _draw_help() -> void:
-	var rect: Rect2 = _open_panel(560.0 if game.expansion > 0 else 420.0, "Come si vince")
+	var rect: Rect2 = _open_panel(560.0 if game.expansion == 1 else (640.0 if game.expansion == 2 else 420.0), "Come si vince")
 	var y: float = rect.position.y + 72.0
-	for line: String in (HELP + HELP_SEA if game.expansion > 0 else HELP):
+	for line: String in (HELP + HELP_SEA if game.expansion == 1 else (HELP + HELP_KNIGHTS if game.expansion == 2 else HELP)):
 		draw_circle(Vector2(rect.position.x + 20.0, y - 4.0), 2.5, LAMP)
 		draw_multiline_string(_font, Vector2(rect.position.x + 32.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 3, INK)
 		y += 22.0 * ceilf(_font.get_multiline_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13).y / _font.get_height(13)) + 6.0
@@ -1676,6 +2357,14 @@ func _draw_over() -> void:
 			parts.append("rotta +2")
 		if int(detail.get("guard", 0)) > 0:
 			parts.append("guardia +2")
+		if int(detail.get("metropolis", 0)) > 0:
+			parts.append("metropoli +%d" % int(detail.get("metropolis", 0)))
+		if int(detail.get("defender", 0)) > 0:
+			parts.append("difensore +%d" % int(detail.get("defender", 0)))
+		if int(detail.get("progress", 0)) > 0:
+			parts.append("carte +%d" % int(detail.get("progress", 0)))
+		if int(detail.get("merchant", 0)) > 0:
+			parts.append("emporio +1")
 		if int(detail.get("islands", 0)) > 0:
 			parts.append("frammenti +%d" % int(detail.get("islands", 0)))
 		_say(row.position + Vector2(10, 38), " · ".join(parts), 10, DIM, false, HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 60.0)

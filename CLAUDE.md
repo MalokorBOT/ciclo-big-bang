@@ -190,8 +190,20 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   (`build_ship`, `ship`, `move_ship`, `edge_ship`, `COST_SHIP`), Corsaro (`pirate`, `pirate_hex`), Giacimenti
   (`gold_due`, verbo `gold`), +2 punti per il primo avamposto su ogni Frammento (`island_bonus`). In `TableView`:
   `need()` dà anche `ship`, `move`, `gold`; lo shader della plancia con l'espansione disegna solo lo spazio.
-  `tests/table_shot.tscn -- cartella seme 1 1` gioca con l'espansione. Espansioni 2 e 3 (Città e Cavalieri, Pirati ed
-  Esploratori): non ancora costruite.
+  `tests/table_shot.tscn -- cartella seme 1 1` gioca con l'espansione.
+  Espansione 2 «Città e Cavalieri» (`systems/table_knights.gd` = `TableKnights`, regole e tabelle statiche che
+  prendono la partita; `systems/table_knights_bot.gd`; `test_table_cavalieri`; `table_report.gd -- 60 1 cavalieri`):
+  Merci (indici di carta 5..7 dopo le cinque risorse), Sviluppi in tre rami (Scienza, Commercio, Difesa), Metropoli,
+  Sentinelle (arruola, promuovi, attiva, sposta o scaccia, caccia il Razziatore), Mura, tre dadi (`red_die`,
+  `event_die`), Flotta in sette passi (`fleet`, `last_attack`), 54 carte progresso al posto delle carte di gioco,
+  meta 13. Le scelte fuori turno stanno in `TableGame.pending` (si guarda prima della fase; il verbo è il tipo).
+  Niente eventi cosmici con questa espansione. In `TableView`: `need()` dà `p_<tipo>` per le scelte in sospeso,
+  `card` mentre si gioca una carta progresso (`_card`, `_card_next`, `_card_advance`), i modi `knight`, `promote`,
+  `activate`, `kmove`, `chase`, `wall`; pannelli `improve`, `troops`, `progress`; `_draw_knights`, `_draw_fleet`.
+  Le espansioni si escludono (un solo valore `expansion`). `tests/table_shot.tscn -- cartella seme 1 2` la gioca;
+  `tests/net_test.gd -- server=... [navigatori|cavalieri]` la prova in rete (il server accetta 60 messaggi al
+  secondo per collegamento: la prova resta sotto; un comando senza risposta per 10 s non ferma più la partita).
+  Espansione 3 (Pirati ed Esploratori): non ancora costruita.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

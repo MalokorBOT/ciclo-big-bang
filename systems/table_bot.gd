@@ -5,6 +5,9 @@ extends RefCounted
 
 
 static func next_command(g: TableGame, p: int) -> Dictionary:
+	# Città e Cavalieri ha il suo modo di giocare (TableKnightsBot); il gioco base e i Navigatori restano qui.
+	if g.expansion == TableKnights.ID:
+		return TableKnightsBot.next_command(g, p)
 	if g.gold_due[p] > 0:
 		return {"p": p, "verb": "gold", "res": _gold_pick(g, p)}
 	if not g.offer.is_empty():
@@ -63,7 +66,7 @@ static func play_out(g: TableGame, max_commands: int = 20000) -> int:
 		var p: int = g.actor()
 		var cmd: Dictionary = next_command(g, p)
 		in_turn += 1
-		if in_turn > 80 and g.phase == TableGame.Phase.MAIN and not g.gold_pending():
+		if in_turn > 80 and g.phase == TableGame.Phase.MAIN and not g.gold_pending() and g.pending.is_empty():
 			cmd = {"p": p, "verb": "end"}
 		var why: String = g.command(cmd)
 		if why != "":

@@ -34,10 +34,11 @@ const COST_SHIP: Array[int] = [1, 1, 0, 0, 0]
 const SHIPS: int = 15
 ## Punti per il primo avamposto fondato su ogni Frammento (una volta per giocatore e per Frammento).
 const ISLAND_POINTS: int = 2
-const EXPANSION_NAMES: Array[String] = ["Gioco base", "Navigatori"]
+const EXPANSION_NAMES: Array[String] = ["Gioco base", "Navigatori", "Città e Cavalieri"]
 const EXPANSION_TEXT: Array[String] = [
 	"La plancia classica di 19 caselle.",
 	"Plancia più grande con il Vuoto in mezzo: le Navette lo attraversano, i Frammenti danno 2 punti a chi ci arriva, i Giacimenti danno una risorsa a scelta e il Corsaro ferma le Navette.",
+	"Le città producono Merci per gli Sviluppi e le Metropoli, le Sentinelle difendono dalla Flotta degli invasori, e le carte progresso si pescano con il dado degli eventi. Si vince a 13 punti.",
 ]
 const BANK_EACH: int = 19
 const TRAILS: int = 15
@@ -115,7 +116,8 @@ var roll_counts := PackedInt32Array()
 ## Vero mentre si risolve un 7 tirato (non un Guardiano): solo allora vale la casella vietata e scatta l'evento.
 var raider_from_seven: bool = false
 
-## Espansione scelta prima del primo tiro iniziale con il verbo "expansion": 0 = gioco base, 1 = Navigatori.
+## Espansione scelta prima del primo tiro iniziale con il verbo "expansion": 0 = gioco base, 1 = Navigatori,
+## 2 = Città e Cavalieri (TableKnights). Se ne gioca una alla volta.
 var expansion: int = 0
 ## 1 = il pezzo su quel lato è una Navetta (il padrone sta in edge_owner); 0 = rotta di terra o lato vuoto.
 var edge_ship := PackedByteArray()
@@ -135,6 +137,57 @@ var gold_taken := PackedInt32Array()
 ## I punti dei Frammenti di ogni giocatore, e i Frammenti già raggiunti (bit i = Frammento i).
 var island_bonus := PackedInt32Array()
 var island_mask := PackedInt32Array()
+
+## ---- Espansione 2 «Città e Cavalieri» (regole in TableKnights; tutto resta a zero con le altre espansioni) ----
+## Le Merci in mano a ogni giocatore (Carta dati, Tessuto tecnico, Lega) e quelle della riserva.
+var goods: Array[PackedInt32Array] = []
+var goods_bank := PackedInt32Array()
+## Il livello (0..5) di ogni giocatore nei tre rami: Scienza, Commercio, Difesa.
+var improve: Array[PackedInt32Array] = []
+## Per ogni ramo: chi ha la Metropoli (-1 = nessuno) e su quale città sta (-1 = non ancora messa).
+var metro_holder := PackedInt32Array([-1, -1, -1])
+var metro_vertex := PackedInt32Array([-1, -1, -1])
+## Il dado rosso (uno dei due di produzione: è dice.y) e il dado degli eventi dell'ultimo tiro:
+## -1 = non tirato, 0..2 = ramo uscito (Scienza, Commercio, Difesa), 3 = Flotta.
+var red_die: int = 0
+var event_die: int = -1
+## Quanto è avanzata la Flotta (0..6: al settimo passo attacca e torna a 0), e se ha già attaccato una volta.
+var fleet: int = 0
+var first_attack: bool = false
+## Attacchi della Flotta, attacchi respinti, città perse da ogni giocatore.
+var attacks: int = 0
+var repelled: int = 0
+var sacked := PackedInt32Array()
+## L'ultimo attacco: turn, strength, defence, won, each (forza di ognuno), heroes, losers (vuoto = nessuno finora).
+var last_attack: Dictionary = {}
+## Le Sentinelle, per angolo: padrone (-1 = nessuna), grado 1..3, attiva 0/1, turno in cui è stata attivata e
+## turno in cui è stata promossa (-1 = mai).
+var knight_owner := PackedInt32Array()
+var knight_rank := PackedInt32Array()
+var knight_active := PackedInt32Array()
+var knight_turn := PackedInt32Array()
+var knight_up := PackedInt32Array()
+## 1 = la città su quell'angolo ha le Mura.
+var walls := PackedInt32Array()
+## Le carte progresso in mano a ogni giocatore (tipi TableKnights.Card, nell'ordine di pesca) e i tre mazzi
+## (si pesca dal fondo dell'elenco; le carte giocate o scartate tornano in cima all'elenco, cioè sotto il mazzo).
+var progress: Array[PackedInt32Array] = []
+var progress_decks: Array[PackedInt32Array] = []
+## Punti rivelati dalle carte progresso e gettoni Difensore di ogni giocatore.
+var point_cards := PackedInt32Array()
+var defender := PackedInt32Array()
+## L'Emporio: la casella dove sta e chi lo possiede (-1 = non è in gioco).
+var merchant_hex: int = -1
+var merchant_owner: int = -1
+## Gli indici di carta che chi è di turno scambia 2 a 1 fino a fine turno (Convoglio).
+var convoy := PackedInt32Array()
+## Le scelte in sospeso, in ordine: finché non è vuota vale solo il verbo della prima (TableKnights.PENDING_TEXT).
+var pending: Array[Dictionary] = []
+## A che punto è il tiro in corso (0 = finito; 1 Flotta, 2 carte, 3 produzione): riprende dopo ogni scelta.
+var roll_stage: int = 0
+## Durante uno scarto chiesto da una carta: chi riceve le carte (-1 = la riserva).
+var discard_to: int = -1
+var _discard_card: bool = false
 
 var _rng := RandomNumberGenerator.new()
 var _raider_back: Phase = Phase.MAIN
@@ -165,6 +218,26 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	gold_taken.resize(players)
 	island_bonus.resize(players)
 	island_mask.resize(players)
+	goods_bank.resize(TableKnights.GOODS)
+	goods_bank.fill(TableKnights.GOODS_EACH)
+	sacked.resize(players)
+	point_cards.resize(players)
+	defender.resize(players)
+	knight_owner.resize(board.vertex_pos.size())
+	knight_owner.fill(-1)
+	knight_rank.resize(board.vertex_pos.size())
+	knight_active.resize(board.vertex_pos.size())
+	knight_turn.resize(board.vertex_pos.size())
+	knight_turn.fill(-1)
+	knight_up.resize(board.vertex_pos.size())
+	knight_up.fill(-1)
+	walls.resize(board.vertex_pos.size())
+	for p: int in players:
+		goods.append(_zeros(TableKnights.GOODS))
+		improve.append(_zeros(TableKnights.GOODS))
+		progress.append(PackedInt32Array())
+	for t: int in TableKnights.GOODS:
+		progress_decks.append(PackedInt32Array())
 	for p: int in players:
 		ships_left.append(SHIPS)
 	for p: int in players:
@@ -204,7 +277,7 @@ func command(cmd: Dictionary) -> String:
 	var why: String = _apply(cmd)
 	if why == "":
 		record.append(cmd.duplicate(true))
-		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= goal:
+		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and pending.is_empty() and points(current) >= goal:
 			winner = current
 			phase = Phase.OVER
 			_say("%s arriva a %d punti e vince." % [names[winner], points(winner)])
@@ -213,6 +286,8 @@ func command(cmd: Dictionary) -> String:
 
 ## Chi deve agire adesso (dopo un 7 può essere chi deve scartare).
 func actor() -> int:
+	if not pending.is_empty():
+		return int(pending[0]["p"])
 	if gold_pending():
 		for i: int in players:
 			if gold_due[(current + i) % players] > 0:
@@ -227,9 +302,13 @@ func actor() -> int:
 
 
 func digest() -> String:
-	return str([phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
+	var state: Array = [phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
 		raider_hex, route_holder, guard_holder, dice, events_on, goal, closed_harbor, banned_hex, contract, roll_counts,
-		expansion, edge_ship, ship_turn, ships_left, ship_moved, pirate_hex, gold_due, gold_taken, island_bonus, island_mask]).md5_text()
+		expansion, edge_ship, ship_turn, ships_left, ship_moved, pirate_hex, gold_due, gold_taken, island_bonus, island_mask]
+	# Lo stato di Città e Cavalieri si aggiunge solo con quell'espansione: le altre impronte non cambiano.
+	if expansion == TableKnights.ID:
+		state.append_array(TableKnights.digest_state(self))
+	return str(state).md5_text()
 
 
 # ---------------- Domande ----------------
@@ -237,6 +316,9 @@ func digest() -> String:
 func hand_total(p: int) -> int:
 	var total: int = 0
 	for n: int in hand[p]:
+		total += n
+	# Con Città e Cavalieri le Merci contano come carte in mano (per il 7 e per i furti).
+	for n: int in goods[p]:
 		total += n
 	return total
 
@@ -267,6 +349,8 @@ func public_points(p: int) -> int:
 		if vertex_owner[v] == p:
 			total += vertex_level[v]
 	total += island_bonus[p]
+	if expansion == TableKnights.ID:
+		total += TableKnights.extra_points(self, p)
 	if route_holder == p:
 		total += 2
 	if guard_holder == p:
@@ -276,7 +360,8 @@ func public_points(p: int) -> int:
 
 ## Da dove vengono i punti del giocatore: outposts e cities sono punti (1 per avamposto, 2 per città; i pezzi sono in
 ## outpost_count e city_count), cards le Scoperte, longest e guard 2 oppure 0, islands i punti dei Frammenti
-## (Navigatori: 2 per ogni Frammento raggiunto). total è sempre points(p).
+## (Navigatori: 2 per ogni Frammento raggiunto). Città e Cavalieri: metropolis (2 per Metropoli), defender (gettoni
+## Difensore), progress (carte progresso da 1 punto), merchant (1 se ha l'Emporio). total è sempre points(p).
 func points_detail(p: int) -> Dictionary:
 	var outpost_count: int = 0
 	var city_count: int = 0
@@ -290,6 +375,8 @@ func points_detail(p: int) -> Dictionary:
 		"cards": total - public_points(p),
 		"longest": 2 if route_holder == p else 0, "guard": 2 if guard_holder == p else 0,
 		"islands": island_bonus[p],
+		"metropolis": TableKnights.METRO_POINTS * metro_holder.count(p), "defender": defender[p],
+		"progress": point_cards[p], "merchant": 1 if merchant_owner == p else 0,
 		"total": total, "outpost_count": outpost_count, "city_count": city_count,
 	}
 
@@ -333,6 +420,8 @@ func raider_hexes() -> PackedInt32Array:
 ## Quante carte uguali servono per averne una dalla riserva: 4, 3 con un approdo generico, 2 con quello giusto.
 ## Un approdo chiuso da un evento non conta.
 func ratio(p: int, res: int) -> int:
+	if expansion == TableKnights.ID and TableKnights.boosted(self, p, res):
+		return 2
 	var best: int = 4
 	var shut_a: int = -1
 	var shut_b: int = -1
@@ -354,7 +443,11 @@ func ratio(p: int, res: int) -> int:
 func spot_free(v: int) -> bool:
 	if v < 0 or v >= vertex_owner.size() or vertex_owner[v] != -1:
 		return false
-	if expansion != 0 and not board.vertex_land(v):
+	if expansion == TableKnights.ID:
+		# Una Sentinella occupa l'angolo: lì non si fonda (ma non conta per la distanza tra avamposti).
+		if knight_owner[v] != -1:
+			return false
+	elif expansion != 0 and not board.vertex_land(v):
 		return false
 	for n: int in board.vertex_neighbors[v]:
 		if vertex_owner[n] != -1:
@@ -571,6 +664,10 @@ func _apply(cmd: Dictionary) -> String:
 		return "Giocatore sconosciuto."
 	if verb == "expansion":
 		return _set_expansion(int(cmd.get("id", 0)))
+	if expansion == TableKnights.ID:
+		var special: String = TableKnights.apply(self, p, verb, cmd)
+		if special != TableKnights.PASS:
+			return special
 	if verb == "gold" or gold_pending():
 		return _gold(p, int(cmd.get("res", -1))) if verb == "gold" else "Prima si scelgono le risorse dei Giacimenti."
 	if verb == "discard":
@@ -642,7 +739,14 @@ func _set_expansion(id: int) -> String:
 		return "L'espansione si decide prima del primo tiro."
 	if id < 0 or id >= EXPANSION_NAMES.size():
 		return "Questa espansione non c'è ancora."
+	# Città e Cavalieri si vince a 13 punti, se nessuno ha già scelto altro; spegnendola si torna a 10.
+	if id == TableKnights.ID and expansion != id and goal == GOAL:
+		goal = TableKnights.GOAL
+	elif id != TableKnights.ID and expansion == TableKnights.ID and goal == TableKnights.GOAL:
+		goal = GOAL
 	expansion = id
+	if id == TableKnights.ID:
+		events_on = false
 	_say("Si gioca con: %s." % EXPANSION_NAMES[id])
 	return ""
 
@@ -651,6 +755,8 @@ func _set_expansion(id: int) -> String:
 func _set_events(on: bool) -> String:
 	if phase != Phase.ORDER or _opening_rolled:
 		return "Gli eventi cosmici si decidono prima del primo tiro."
+	if on and expansion == TableKnights.ID:
+		return "Con Città e Cavalieri gli eventi cosmici non si usano."
 	events_on = on
 	_say("Eventi cosmici sul 7: %s." % ("accesi" if on else "spenti"))
 	return ""
@@ -715,6 +821,8 @@ func _choose_system(p: int, index: int) -> String:
 		edge_ship.fill(0)
 		ship_turn.resize(board.edge_a.size())
 		ship_turn.fill(-1)
+	if expansion == TableKnights.ID:
+		TableKnights.prepare(self)
 	phase = Phase.SPOT
 	_say("%s sceglie %s. Comincia la fondazione." % [names[p], chosen["name"]])
 	return ""
@@ -728,10 +836,16 @@ func _setup_spot(p: int, v: int) -> String:
 	if expansion != 0 and board.vertex_island(v) != 0:
 		return "I primi avamposti si fondano sulla terra principale."
 	vertex_owner[v] = p
-	vertex_level[v] = 1
-	outposts_left[p] -= 1
 	last_spot = v
 	phase = Phase.TRAIL
+	# Città e Cavalieri: la seconda fondazione è una città.
+	if expansion == TableKnights.ID and setup_index >= players:
+		vertex_level[v] = 2
+		cities_left[p] -= 1
+		_say("%s fonda una città." % names[p])
+		return ""
+	vertex_level[v] = 1
+	outposts_left[p] -= 1
 	_say("%s fonda un avamposto." % names[p])
 	return ""
 
@@ -776,6 +890,8 @@ func _setup_piece(p: int, e: int, ship: bool) -> String:
 
 
 func _roll(p: int) -> String:
+	if expansion == TableKnights.ID:
+		return TableKnights.roll(self, p)
 	if phase != Phase.ROLL:
 		return "Hai già tirato."
 	dice = Vector2i(_rng.randi_range(1, 6), _rng.randi_range(1, 6))
@@ -949,8 +1065,14 @@ func _steal(p: int, victim: int) -> void:
 		if pick < hand[victim][r]:
 			hand[victim][r] -= 1
 			hand[p][r] += 1
-			break
+			return
 		pick -= hand[victim][r]
+	for k: int in goods[victim].size():
+		if pick < goods[victim][k]:
+			goods[victim][k] -= 1
+			goods[p][k] += 1
+			return
+		pick -= goods[victim][k]
 
 
 ## Razziatore o Corsaro mossi: si torna al turno. `left` = la casella lasciata dal Razziatore (-1 se si è mosso il Corsaro).
@@ -1369,6 +1491,7 @@ func _end(p: int) -> String:
 	dev_played = false
 	ship_moved = false
 	free_trails = 0
+	convoy = PackedInt32Array()
 	offers_this_turn = 0
 	current = (current + 1) % players
 	phase = Phase.ROLL
@@ -1416,6 +1539,8 @@ func _touches(p: int, v: int, skip: int, kind: int = 0) -> bool:
 func _reaches(p: int, v: int, skip: int) -> bool:
 	if vertex_owner[v] == p:
 		return true
+	if expansion == TableKnights.ID and knight_owner[v] != -1 and knight_owner[v] != p:
+		return false
 	return vertex_owner[v] == -1 and _touches(p, v, skip)
 
 
@@ -1459,6 +1584,8 @@ func _walk(p: int, v: int, used: Dictionary[int, bool], kind: int = -1) -> int:
 		var w: int = board.edge_other(e, v)
 		used[e] = true
 		var blocked: bool = vertex_owner[w] != -1 and vertex_owner[w] != p
+		if expansion == TableKnights.ID and knight_owner[w] != -1 and knight_owner[w] != p:
+			blocked = true
 		best = maxi(best, 1 + (0 if blocked else _walk(p, w, used, edge_ship[e])))
 		used.erase(e)
 	return best
