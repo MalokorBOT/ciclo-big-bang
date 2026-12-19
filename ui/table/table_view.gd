@@ -716,8 +716,8 @@ func _hazard(rect: Rect2) -> void:
 	draw_rect(rect, Color("14100a"))
 	var lean: float = 5.0
 	var y0: float = rect.position.y
-	while y0 < rect.end.y - 1.0:
-		var y1: float = minf(y0 + lean, rect.end.y)
+	while y0 + lean * 1.9 <= rect.end.y + 0.01:
+		var y1: float = y0 + lean
 		draw_colored_polygon(PackedVector2Array([Vector2(rect.position.x, y1), Vector2(rect.end.x, y0), Vector2(rect.end.x, minf(y0 + lean * 0.9, rect.end.y)), Vector2(rect.position.x, minf(y1 + lean * 0.9, rect.end.y))]), Color("f2c21a"))
 		y0 += lean * 2.0
 
