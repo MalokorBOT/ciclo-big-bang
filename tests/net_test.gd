@@ -53,6 +53,9 @@ func _step() -> void:
 			if _nets[0].colors != [0.0, 4.0]:
 				_errors += 1
 				print("ERRORE colori: ", _nets[0].colors)
+			# Con l'argomento «navigatori» la stanza gioca con l'espansione e la meta a 12.
+			if OS.get_cmdline_user_args().has("navigatori"):
+				_nets[0].set_options(12, true, 1)
 			_nets[0].start_game()
 	var done: int = 0
 	for view: TableView in _views:

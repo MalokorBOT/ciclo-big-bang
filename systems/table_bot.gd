@@ -5,6 +5,8 @@ extends RefCounted
 
 
 static func next_command(g: TableGame, p: int) -> Dictionary:
+	if g.gold_due[p] > 0:
+		return {"p": p, "verb": "gold", "res": _gold_pick(g, p)}
 	if not g.offer.is_empty():
 		var give: Array = g.offer["give"]
 		var take: Array = g.offer["get"]
@@ -61,7 +63,7 @@ static func play_out(g: TableGame, max_commands: int = 20000) -> int:
 		var p: int = g.actor()
 		var cmd: Dictionary = next_command(g, p)
 		in_turn += 1
-		if in_turn > 80 and g.phase == TableGame.Phase.MAIN:
+		if in_turn > 80 and g.phase == TableGame.Phase.MAIN and not g.gold_pending():
 			cmd = {"p": p, "verb": "end"}
 		var why: String = g.command(cmd)
 		if why != "":
@@ -80,7 +82,11 @@ static func value(g: TableGame, v: int, p: int) -> float:
 	var total: float = 0.0
 	for h: int in b.vertex_hexes[v]:
 		var t: int = b.terrain[h]
-		if t == TableBoard.Terrain.WASTE:
+		if t == TableBoard.Terrain.WASTE or t == TableBoard.Terrain.VOID:
+			continue
+		if t == TableBoard.Terrain.GOLD:
+			# Il Giacimento dà la risorsa che serve: vale un po' più di una casella qualunque.
+			total += 1.3 * TableBoard.pips(b.token[h])
 			continue
 		total += TableBoard.pips(b.token[h])
 		if mine[t] == 0 and not kinds.has(t):
@@ -108,18 +114,24 @@ static func _best_edge(g: TableGame, p: int, list: PackedInt32Array) -> int:
 	var best: int = -1
 	var best_score: float = -1.0
 	for e: int in list:
-		var score: float = 0.1
-		for w: int in [g.board.edge_a[e], g.board.edge_b[e]]:
-			if g.spot_free(w):
-				score = maxf(score, 10.0 + value(g, w, p))
-			elif g.vertex_owner[w] == -1 or g.vertex_owner[w] == p:
-				for x: int in g.board.vertex_neighbors[w]:
-					if g.spot_free(x):
-						score = maxf(score, value(g, x, p))
+		var score: float = _edge_score(g, p, e)
 		if score > best_score:
 			best_score = score
 			best = e
 	return best
+
+
+## Quanto vale un lato: 10 e più se porta subito a un angolo libero, meno se ci porta in due passi, 0,1 se non porta a niente.
+static func _edge_score(g: TableGame, p: int, e: int) -> float:
+	var score: float = 0.1
+	for w: int in [g.board.edge_a[e], g.board.edge_b[e]]:
+		if g.spot_free(w):
+			score = maxf(score, 10.0 + value(g, w, p))
+		elif g.vertex_owner[w] == -1 or g.vertex_owner[w] == p:
+			for x: int in g.board.vertex_neighbors[w]:
+				if g.spot_free(x):
+					score = maxf(score, value(g, x, p))
+	return score
 
 
 static func _raided(g: TableGame, p: int) -> bool:
@@ -161,10 +173,128 @@ static func _raid(g: TableGame, p: int) -> Dictionary:
 			best_score = score
 			best = h
 	var victim: int = -1
-	for o: int in g.raider_victims(best, p):
+	if best >= 0:
+		for o: int in g.raider_victims(best, p):
+			if victim == -1 or g.public_points(o) > g.public_points(victim):
+				victim = o
+	if g.expansion == 1:
+		var sea_raid: Dictionary = _pirate(g, p, best, victim)
+		if not sea_raid.is_empty():
+			return sea_raid
+	return {"p": p, "verb": "raider", "at": best, "victim": victim}
+
+
+## Navigatori: il Corsaro va sulle Navette di chi è più avanti, quando il Razziatore non riesce a colpirlo
+## (o non ha dove andare). Vuoto = meglio il Razziatore.
+static func _pirate(g: TableGame, p: int, raid_hex: int, raid_victim: int) -> Dictionary:
+	var leader: int = -1
+	for q: int in g.players:
+		if q != p and (leader == -1 or g.public_points(q) > g.public_points(leader)):
+			leader = q
+	var best: int = -1
+	var best_score: float = 0.0
+	for h: int in g.pirate_hexes():
+		var score: float = 0.0
+		for e: int in g.board.hex_edges[h]:
+			if g.edge_ship[e] != 1:
+				continue
+			if g.edge_owner[e] == p:
+				score -= 10.0
+			elif g.edge_owner[e] == leader:
+				score += 1.0
+			else:
+				score += 0.25
+		if score > best_score:
+			best_score = score
+			best = h
+	if raid_hex < 0 and best < 0:
+		best = g.pirate_hexes()[0]
+	if best < 0 or (raid_hex >= 0 and (raid_victim == leader or best_score < 1.0)):
+		return {}
+	var victim: int = -1
+	for o: int in g.pirate_victims(best, p):
 		if victim == -1 or g.public_points(o) > g.public_points(victim):
 			victim = o
-	return {"p": p, "verb": "raider", "at": best, "victim": victim}
+	return {"p": p, "verb": "pirate", "at": best, "victim": victim}
+
+
+## La risorsa da prendere da un Giacimento: quella che manca di più per la prossima costruzione, se no la più scarsa in mano.
+static func _gold_pick(g: TableGame, p: int) -> int:
+	var cost: Array[int] = _target_cost(g, p)
+	var best: int = -1
+	var best_lack: int = 0
+	for r: int in TableBoard.RES_COUNT:
+		var lack: int = cost[r] - g.hand[p][r]
+		if g.bank[r] > 0 and lack > best_lack:
+			best_lack = lack
+			best = r
+	if best >= 0:
+		return best
+	for r: int in TableBoard.RES_COUNT:
+		if g.bank[r] > 0 and (best == -1 or g.hand[p][r] < g.hand[p][best]):
+			best = r
+	return best
+
+
+## Navigatori: la prossima Navetta da lanciare e quante ne servono per arrivare a un buon angolo libero oltre il
+## Vuoto (x = lato, y = Navette; x = -1 se non c'è dove andare). Preferisce i Frammenti non ancora raggiunti.
+static func _ship_plan(g: TableGame, p: int) -> Vector2i:
+	if g.expansion != 1 or g.ships_left[p] <= 0:
+		return Vector2i(-1, 0)
+	var b: TableBoard = g.board
+	var count: int = b.vertex_pos.size()
+	var dist := PackedInt32Array()
+	dist.resize(count)
+	dist.fill(-1)
+	var first := PackedInt32Array()
+	first.resize(count)
+	first.fill(-1)
+	var queue := PackedInt32Array()
+	for v: int in count:
+		if g.vertex_owner[v] == p or (g.vertex_owner[v] == -1 and g._touches(p, v, -1, 1)):
+			dist[v] = 0
+			queue.append(v)
+	var head: int = 0
+	while head < queue.size():
+		var v: int = queue[head]
+		head += 1
+		for e: int in b.vertex_edges[v]:
+			if g.edge_owner[e] != -1 or not b.edge_sea(e) or g.pirate_near(e):
+				continue
+			var w: int = b.edge_other(e, v)
+			if dist[w] != -1 or g.vertex_owner[w] != -1:
+				continue
+			dist[w] = dist[v] + 1
+			first[w] = e if dist[v] == 0 else first[v]
+			queue.append(w)
+	var best: int = -1
+	var best_score: float = -1000.0
+	for w: int in count:
+		if dist[w] <= 0 or dist[w] > g.ships_left[p] or not g.spot_free(w):
+			continue
+		var land: int = b.vertex_island(w)
+		var score: float = value(g, w, p) - 1.5 * dist[w]
+		if land > 0:
+			score += 1.0 if g.island_found(p, land) else 5.0
+		if score > best_score:
+			best_score = score
+			best = w
+	if best < 0:
+		return Vector2i(-1, 0)
+	return Vector2i(first[best], dist[best])
+
+
+## Navigatori: dove fondare tra gli angoli possibili; un Frammento non ancora raggiunto vale di più (dà 2 punti).
+static func _best_outpost(g: TableGame, p: int) -> int:
+	var best: int = -1
+	var best_score: float = -1.0
+	for v: int in g.outpost_spots(p):
+		var land: int = g.board.vertex_island(v)
+		var score: float = value(g, v, p) + (5.0 if land > 0 and not g.island_found(p, land) else 0.0)
+		if score > best_score:
+			best_score = score
+			best = v
+	return best
 
 
 ## Le cose che il bot vorrebbe fare, dalla più importante: [verbo, costo].
@@ -176,7 +306,23 @@ static func _targets(g: TableGame, p: int) -> Array:
 		out.append(["build_city", TableGame.COST_CITY])
 	if has_spot:
 		out.append(["build_outpost", TableGame.COST_OUTPOST])
-	if not has_spot and g.trails_left[p] > 0 and not g.trail_edges(p).is_empty():
+	if g.expansion == 1:
+		# Navigatori: senza angoli dove fondare si sceglie tra rotta di terra e Navetta. La Navetta passa davanti
+		# se la meta è vicina o se le rotte di terra non portano più a niente.
+		if not has_spot:
+			var open: PackedInt32Array = g.trail_edges(p) if g.trails_left[p] > 0 else PackedInt32Array()
+			var plan: Vector2i = _ship_plan(g, p)
+			var trail_score: float = 0.0
+			for e: int in open:
+				trail_score = maxf(trail_score, _edge_score(g, p, e))
+			var ship_first: bool = plan.x >= 0 and (plan.y <= 3 or trail_score < 1.0)
+			if ship_first:
+				out.append(["build_ship", TableGame.COST_SHIP])
+			if not open.is_empty():
+				out.append(["build_trail", g.trail_cost(p)])
+			if plan.x >= 0 and not ship_first:
+				out.append(["build_ship", TableGame.COST_SHIP])
+	elif not has_spot and g.trails_left[p] > 0 and not g.trail_edges(p).is_empty():
 		out.append(["build_trail", g.trail_cost(p)])
 	if not g.deck.is_empty() and (not has_city or g.hand_total(p) >= 6):
 		out.append(["buy_dev", TableGame.COST_DEV])
@@ -194,7 +340,18 @@ static func _target_cost(g: TableGame, p: int) -> Array[int]:
 static func _main(g: TableGame, p: int) -> Dictionary:
 	if g.free_trails > 0:
 		var free_edge: int = _best_edge(g, p, g.trail_edges(p))
-		if free_edge >= 0:
+		if g.expansion == 1:
+			# Navigatori: i pezzi gratis possono essere Navette, se portano più lontano delle rotte di terra.
+			var free_plan: Vector2i = _ship_plan(g, p)
+			var by_land: bool = free_edge >= 0 and g.trails_left[p] > 0
+			if free_plan.x >= 0 and (not by_land or _edge_score(g, p, free_edge) < 1.0):
+				return {"p": p, "verb": "build_ship", "at": free_plan.x}
+			if by_land:
+				return {"p": p, "verb": "build_trail", "at": free_edge}
+			var any_ship: PackedInt32Array = g.ship_edges(p)
+			if g.ships_left[p] > 0 and not any_ship.is_empty():
+				return {"p": p, "verb": "build_ship", "at": any_ship[0]}
+		elif free_edge >= 0:
 			return {"p": p, "verb": "build_trail", "at": free_edge}
 	if not g.dev_played:
 		var card: Dictionary = _dev_to_play(g, p)
@@ -218,6 +375,10 @@ static func _main(g: TableGame, p: int) -> Dictionary:
 		var edge: int = _best_edge(g, p, g.trail_edges(p))
 		if edge >= 0:
 			return {"p": p, "verb": "build_trail", "at": edge}
+	if g.expansion == 1 and g.hand_total(p) > TableGame.HAND_LIMIT and g.can_pay(p, TableGame.COST_SHIP):
+		var spare: Vector2i = _ship_plan(g, p)
+		if spare.x >= 0:
+			return {"p": p, "verb": "build_ship", "at": spare.x}
 	return {"p": p, "verb": "end"}
 
 
@@ -226,7 +387,11 @@ static func _do(g: TableGame, p: int, verb: String) -> Dictionary:
 		"build_city":
 			return {"p": p, "verb": verb, "at": _best_vertex(g, p, g.city_spots(p))}
 		"build_outpost":
+			if g.expansion == 1:
+				return {"p": p, "verb": verb, "at": _best_outpost(g, p)}
 			return {"p": p, "verb": verb, "at": _best_vertex(g, p, g.outpost_spots(p))}
+		"build_ship":
+			return {"p": p, "verb": verb, "at": _ship_plan(g, p).x}
 		"build_trail":
 			return {"p": p, "verb": verb, "at": _best_edge(g, p, g.trail_edges(p))}
 	return {"p": p, "verb": verb}

@@ -65,6 +65,7 @@ var _play: MenuPlate
 var _config: MenuPlate
 var _goal_plates: Array[MenuPlate] = []
 var _event_plates: Array[MenuPlate] = []
+var _sea_plates: Array[MenuPlate] = []
 var _sound: MenuPlate
 var _status: Label
 var _captain: Label
@@ -214,7 +215,7 @@ func _show(page: StringName) -> void:
 func _refresh_rules() -> void:
 	var rules: String = "Meta %d punti · eventi sul 7: %s" % [TableView.match_points, "sì" if TableView.match_events else "no"]
 	_play.note = "Da solo contro tre rivali · meta %d punti" % TableView.match_points
-	_config.note = rules + " · gioco base"
+	_config.note = rules + (" · Navigatori" if TableView.match_expansion == 1 else " · gioco base")
 	var room_points: int = int(net.options.get("points", 10)) if net != null else 10
 	var room_events: bool = bool(net.options.get("events", false)) if net != null else false
 	var in_room: bool = _pages[&"room"].visible
@@ -224,6 +225,11 @@ func _refresh_rules() -> void:
 		var on: bool = room_events if plate.get_meta(&"room", false) else TableView.match_events
 		plate.text = "Eventi cosmici sul 7: %s" % ("sì" if on else "no")
 		plate.lamp = on
+	var room_sea: int = int(net.options.get("expansion", 0)) if net != null else 0
+	for plate: MenuPlate in _sea_plates:
+		var sea_on: bool = (room_sea if plate.get_meta(&"room", false) else TableView.match_expansion) == 1
+		plate.text = "Espansione Navigatori: %s" % ("sì" if sea_on else "no")
+		plate.lamp = sea_on
 	_sound.text = "ON" if _volume > 0.0 else "OFF"
 	var who: String = _name_edit.text.strip_edges() if _name_edit.text.strip_edges() != "" else "TU"
 	var tone: String = "—"
@@ -276,7 +282,13 @@ func _build_config(holder: Control) -> void:
 	events.note = "Ogni sistema ha il suo evento quando esce il 7"
 	_event_plates.append(events)
 	_text(page, "ESPANSIONI", 13, UiTheme.DIM)
-	for expansion: String in ["Navigatori", "Città e Cavalieri", "Pirati ed Esploratori"]:
+	var seas: MenuPlate = _button(page, "", func() -> void:
+		TableView.match_expansion = 1 - TableView.match_expansion
+		_save_options()
+		_refresh_rules(), false, &"folder")
+	seas.note = "Mappa più grande con il Vuoto, Navette, Frammenti, Giacimenti e il Corsaro"
+	_sea_plates.append(seas)
+	for expansion: String in ["Città e Cavalieri", "Pirati ed Esploratori"]:
 		var plate: MenuPlate = _button(page, expansion, func() -> void: pass, false, &"folder")
 		plate.disabled = true
 		plate.tag = "[IN COSTRUZIONE]"
@@ -343,16 +355,21 @@ func _build_room(holder: Control) -> void:
 		_preview.append(piece)
 	var goal: MenuPlate = _button(page, "", func() -> void:
 		var now: int = int(net.options.get("points", 10))
-		net.set_options(GOALS[(GOALS.find(now) + 1) % GOALS.size()], bool(net.options.get("events", false))))
+		net.set_options(GOALS[(GOALS.find(now) + 1) % GOALS.size()], bool(net.options.get("events", false)), int(net.options.get("expansion", 0))))
 	goal.set_meta(&"room", true)
 	goal.custom_minimum_size.y = 42
 	_goal_plates.append(goal)
 	var events: MenuPlate = _button(page, "", func() -> void:
-		net.set_options(int(net.options.get("points", 10)), not bool(net.options.get("events", false))))
+		net.set_options(int(net.options.get("points", 10)), not bool(net.options.get("events", false)), int(net.options.get("expansion", 0))))
 	events.set_meta(&"room", true)
 	events.custom_minimum_size.y = 42
 	_event_plates.append(events)
-	_room_rules = _text(page, "Le regole le sceglie chi ha creato la stanza. Espansioni: in costruzione.", 12, UiTheme.DIM)
+	var seas: MenuPlate = _button(page, "", func() -> void:
+		net.set_options(int(net.options.get("points", 10)), bool(net.options.get("events", false)), 1 - int(net.options.get("expansion", 0))))
+	seas.set_meta(&"room", true)
+	seas.custom_minimum_size.y = 42
+	_sea_plates.append(seas)
+	_room_rules = _text(page, "Le regole le sceglie chi ha creato la stanza.", 12, UiTheme.DIM)
 	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true, &"bang")
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
 	_button(page, "Esci dalla stanza", func() -> void:
@@ -442,7 +459,7 @@ func _on_room_changed() -> void:
 		_swatches[k].disabled = taken
 		_swatches[k].text = "✕" if taken else ""
 	_room_wait.visible = not net.host
-	for plate: MenuPlate in _goal_plates + _event_plates:
+	for plate: MenuPlate in _goal_plates + _event_plates + _sea_plates:
 		if plate.get_meta(&"room", false):
 			plate.disabled = not net.host
 	_refresh_rules.call_deferred()
@@ -531,6 +548,7 @@ func _load_options() -> void:
 		_name_edit.text = str(file.get_value("rete", "nome", ""))
 		TableView.match_points = clampi(int(file.get_value("partita", "punti", 10)), 5, 20)
 		TableView.match_events = bool(file.get_value("partita", "eventi", false))
+		TableView.match_expansion = clampi(int(file.get_value("partita", "espansione", 0)), 0, 1)
 	(_pages[&"options"].get_node("Volume") as HSlider).set_value_no_signal(_volume)
 	_apply_volume()
 
@@ -542,6 +560,7 @@ func _save_options() -> void:
 	file.set_value("rete", "nome", _name_edit.text)
 	file.set_value("partita", "punti", TableView.match_points)
 	file.set_value("partita", "eventi", TableView.match_events)
+	file.set_value("partita", "espansione", TableView.match_expansion)
 	file.save(OPTIONS_PATH)
 
 

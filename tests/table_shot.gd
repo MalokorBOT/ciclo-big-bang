@@ -25,6 +25,8 @@ func _ready() -> void:
 	_table = _hud.get("_table") as TableView
 	# Come premere "Nuova partita, da solo".
 	_hud.call("_start_match")
+	if args.size() > 3:
+		TableView.match_expansion = int(args[3])
 	if args.size() > 1:
 		_table.start(int(args[1]))
 	_table.bot_delay = 0.03

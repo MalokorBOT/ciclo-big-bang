@@ -29,6 +29,16 @@ const COST_TRAIL: Array[int] = [1, 0, 0, 1, 0]
 const COST_OUTPOST: Array[int] = [1, 1, 1, 1, 0]
 const COST_CITY: Array[int] = [0, 0, 2, 0, 3]
 const COST_DEV: Array[int] = [0, 1, 1, 0, 1]
+## Espansione Navigatori: la Navetta costa 1 Biomassa e 1 Fibre; ognuno ne ha 15.
+const COST_SHIP: Array[int] = [1, 1, 0, 0, 0]
+const SHIPS: int = 15
+## Punti per il primo avamposto fondato su ogni Frammento (una volta per giocatore e per Frammento).
+const ISLAND_POINTS: int = 2
+const EXPANSION_NAMES: Array[String] = ["Gioco base", "Navigatori"]
+const EXPANSION_TEXT: Array[String] = [
+	"La plancia classica di 19 caselle.",
+	"Plancia più grande con il Vuoto in mezzo: le Navette lo attraversano, i Frammenti danno 2 punti a chi ci arriva, i Giacimenti danno una risorsa a scelta e il Corsaro ferma le Navette.",
+]
 const BANK_EACH: int = 19
 const TRAILS: int = 15
 const OUTPOSTS: int = 5
@@ -105,6 +115,27 @@ var roll_counts := PackedInt32Array()
 ## Vero mentre si risolve un 7 tirato (non un Guardiano): solo allora vale la casella vietata e scatta l'evento.
 var raider_from_seven: bool = false
 
+## Espansione scelta prima del primo tiro iniziale con il verbo "expansion": 0 = gioco base, 1 = Navigatori.
+var expansion: int = 0
+## 1 = il pezzo su quel lato è una Navetta (il padrone sta in edge_owner); 0 = rotta di terra o lato vuoto.
+var edge_ship := PackedByteArray()
+## Il turno in cui la Navetta su quel lato è stata costruita o spostata (0 = fondazione, -1 = nessuna Navetta).
+var ship_turn := PackedInt32Array()
+var ships_left := PackedInt32Array()
+## Vero se chi è di turno ha già spostato una Navetta in questo turno.
+var ship_moved: bool = false
+## La casella di Vuoto dove sta il Corsaro (-1 = fuori dalla plancia, come a inizio partita).
+var pirate_hex: int = -1
+## Quante risorse a scelta deve ancora prendere ogni giocatore dai Giacimenti (verbo "gold").
+var gold_due := PackedInt32Array()
+## Che cosa hanno dato i Giacimenti all'ultimo tiro: x casella, y giocatore, z quante risorse a scelta.
+var last_gold: Array[Vector3i] = []
+## Quante risorse ha preso finora ogni giocatore dai Giacimenti.
+var gold_taken := PackedInt32Array()
+## I punti dei Frammenti di ogni giocatore, e i Frammenti già raggiunti (bit i = Frammento i).
+var island_bonus := PackedInt32Array()
+var island_mask := PackedInt32Array()
+
 var _rng := RandomNumberGenerator.new()
 var _raider_back: Phase = Phase.MAIN
 var _opening_rolled: bool = false
@@ -127,6 +158,15 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	vertex_level.resize(board.vertex_pos.size())
 	edge_owner.resize(board.edge_a.size())
 	edge_owner.fill(-1)
+	edge_ship.resize(board.edge_a.size())
+	ship_turn.resize(board.edge_a.size())
+	ship_turn.fill(-1)
+	gold_due.resize(players)
+	gold_taken.resize(players)
+	island_bonus.resize(players)
+	island_mask.resize(players)
+	for p: int in players:
+		ships_left.append(SHIPS)
 	for p: int in players:
 		hand.append(_zeros(TableBoard.RES_COUNT))
 		devs.append(_zeros(Dev.size()))
@@ -173,6 +213,10 @@ func command(cmd: Dictionary) -> String:
 
 ## Chi deve agire adesso (dopo un 7 può essere chi deve scartare).
 func actor() -> int:
+	if gold_pending():
+		for i: int in players:
+			if gold_due[(current + i) % players] > 0:
+				return (current + i) % players
 	if not offer.is_empty():
 		return int(offer["to"])
 	if phase == Phase.DISCARD:
@@ -184,7 +228,8 @@ func actor() -> int:
 
 func digest() -> String:
 	return str([phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
-		raider_hex, route_holder, guard_holder, dice, events_on, goal, closed_harbor, banned_hex, contract, roll_counts]).md5_text()
+		raider_hex, route_holder, guard_holder, dice, events_on, goal, closed_harbor, banned_hex, contract, roll_counts,
+		expansion, edge_ship, ship_turn, ships_left, ship_moved, pirate_hex, gold_due, gold_taken, island_bonus, island_mask]).md5_text()
 
 
 # ---------------- Domande ----------------
@@ -221,6 +266,7 @@ func public_points(p: int) -> int:
 	for v: int in vertex_owner.size():
 		if vertex_owner[v] == p:
 			total += vertex_level[v]
+	total += island_bonus[p]
 	if route_holder == p:
 		total += 2
 	if guard_holder == p:
@@ -229,7 +275,8 @@ func public_points(p: int) -> int:
 
 
 ## Da dove vengono i punti del giocatore: outposts e cities sono punti (1 per avamposto, 2 per città; i pezzi sono in
-## outpost_count e city_count), cards le Scoperte, longest e guard 2 oppure 0. total è sempre points(p).
+## outpost_count e city_count), cards le Scoperte, longest e guard 2 oppure 0, islands i punti dei Frammenti
+## (Navigatori: 2 per ogni Frammento raggiunto). total è sempre points(p).
 func points_detail(p: int) -> Dictionary:
 	var outpost_count: int = 0
 	var city_count: int = 0
@@ -242,6 +289,7 @@ func points_detail(p: int) -> Dictionary:
 		"outposts": outpost_count, "cities": city_count * 2,
 		"cards": total - public_points(p),
 		"longest": 2 if route_holder == p else 0, "guard": 2 if guard_holder == p else 0,
+		"islands": island_bonus[p],
 		"total": total, "outpost_count": outpost_count, "city_count": city_count,
 	}
 
@@ -269,7 +317,7 @@ func trail_cost(p: int) -> Array[int]:
 
 ## Vero se il Razziatore può andare su quella casella adesso.
 func raider_allowed(hex: int) -> bool:
-	if hex < 0 or hex >= board.hexes.size() or hex == raider_hex:
+	if hex < 0 or hex >= board.hexes.size() or hex == raider_hex or board.sea[hex] == 1:
 		return false
 	return not (raider_from_seven and hex == banned_hex)
 
@@ -302,9 +350,11 @@ func ratio(p: int, res: int) -> int:
 	return best
 
 
-## Vero se nell'angolo si può fondare: è vuoto e nessun angolo vicino è occupato.
+## Vero se nell'angolo si può fondare: è vuoto, tocca terra e nessun angolo vicino è occupato.
 func spot_free(v: int) -> bool:
 	if v < 0 or v >= vertex_owner.size() or vertex_owner[v] != -1:
+		return false
+	if expansion != 0 and not board.vertex_land(v):
 		return false
 	for n: int in board.vertex_neighbors[v]:
 		if vertex_owner[n] != -1:
@@ -312,19 +362,20 @@ func spot_free(v: int) -> bool:
 	return true
 
 
+## Dove si può fondare durante la fondazione iniziale. Con i Navigatori solo sulla terra principale.
 func free_spots() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for v: int in vertex_owner.size():
-		if spot_free(v):
+		if spot_free(v) and (expansion == 0 or board.vertex_island(v) == 0):
 			out.append(v)
 	return out
 
 
-## Dove il giocatore può fondare un avamposto: angoli liberi raggiunti da un suo sentiero.
+## Dove il giocatore può fondare un avamposto: angoli liberi raggiunti da una sua rotta o da una sua Navetta.
 func outpost_spots(p: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for v: int in vertex_owner.size():
-		if spot_free(v) and _touches(p, v, -1):
+		if spot_free(v) and _touches(p, v, -1, -1):
 			out.append(v)
 	return out
 
@@ -341,17 +392,148 @@ func city_spots(p: int) -> PackedInt32Array:
 func trail_edges(p: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for e: int in edge_owner.size():
-		if edge_owner[e] == -1 and (_reaches(p, board.edge_a[e], e) or _reaches(p, board.edge_b[e], e)):
+		if edge_owner[e] == -1 and (expansion == 0 or board.edge_land(e)) and (_reaches(p, board.edge_a[e], e) or _reaches(p, board.edge_b[e], e)):
 			out.append(e)
 	return out
 
 
+## I lati dove può andare la rotta di terra dopo l'avamposto appena fondato.
 func setup_edges() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if last_spot >= 0:
 		for e: int in board.vertex_edges[last_spot]:
-			if edge_owner[e] == -1:
+			if edge_owner[e] == -1 and (expansion == 0 or board.edge_land(e)):
 				out.append(e)
+	return out
+
+
+# ---------------- Domande dei Navigatori ----------------
+
+## I lati dove, al posto della rotta, può andare una Navetta dopo l'avamposto appena fondato (vuoto senza espansione).
+func setup_ship_edges() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if expansion == 1 and last_spot >= 0:
+		for e: int in board.vertex_edges[last_spot]:
+			if edge_owner[e] == -1 and board.edge_sea(e):
+				out.append(e)
+	return out
+
+
+## Vero se il Corsaro sta su una casella che tocca quel lato: lì le Navette non si costruiscono e non si muovono.
+func pirate_near(e: int) -> bool:
+	return pirate_hex >= 0 and board.edge_hexes[e].has(pirate_hex)
+
+
+## Dove il giocatore può mettere una Navetta adesso: lati liberi che toccano il Vuoto, lontani dal Corsaro, che
+## partono da un suo avamposto o città o continuano una sua Navetta. `without` = una Navetta da considerare tolta
+## (serve per lo spostamento). Non guarda costo, pezzi rimasti né fase.
+func ship_edges(p: int, without: int = -1) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if expansion != 1:
+		return out
+	for e: int in edge_owner.size():
+		if ship_why(p, e, without) == "":
+			out.append(e)
+	return out
+
+
+## Perché lì il giocatore non può mettere una Navetta ("" = può).
+func ship_why(p: int, e: int, without: int = -1) -> String:
+	if expansion != 1:
+		return "Le Navette ci sono solo con l'espansione Navigatori."
+	if e < 0 or e >= edge_owner.size() or e == without or edge_owner[e] != -1:
+		return "Quel lato è occupato."
+	if not board.edge_sea(e):
+		return "La Navetta viaggia nel Vuoto: serve un lato che lo tocca."
+	if pirate_near(e):
+		return "Il Corsaro blocca quel lato."
+	if not _ship_reaches(p, board.edge_a[e], e, without) and not _ship_reaches(p, board.edge_b[e], e, without):
+		return "La Navetta deve partire da un tuo avamposto o continuare una tua Navetta."
+	return ""
+
+
+## Vero se quella Navetta si può spostare (a parte il limite di una per turno): è del giocatore, non è stata
+## costruita o spostata in questo turno, il Corsaro non la tocca, e ha un capo aperto (un capo che non tocca né
+## un suo avamposto o città né un'altra sua Navetta).
+func ship_free(p: int, e: int) -> bool:
+	return _ship_stuck(p, e) == ""
+
+
+## Le Navette che chi è di turno può spostare adesso (hanno anche almeno un lato dove andare).
+func movable_ships(p: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if expansion != 1 or phase != Phase.MAIN or p != current or ship_moved or gold_pending() or not offer.is_empty():
+		return out
+	for e: int in edge_owner.size():
+		if edge_owner[e] == p and edge_ship[e] == 1 and ship_free(p, e) and not ship_edges(p, e).is_empty():
+			out.append(e)
+	return out
+
+
+## Dove può andare quella Navetta: i lati dove il giocatore potrebbe costruirne una adesso, con lei tolta.
+func ship_moves(p: int, from: int) -> PackedInt32Array:
+	if expansion != 1 or not ship_free(p, from):
+		return PackedInt32Array()
+	return ship_edges(p, from)
+
+
+## Vero se chi deve muovere il Razziatore può scegliere di muovere invece il Corsaro (verbo "pirate").
+func can_pirate() -> bool:
+	return expansion == 1 and phase == Phase.RAIDER
+
+
+## Vero se il Corsaro può andare su quella casella: è Vuoto e non è dove sta già.
+func pirate_allowed(hex: int) -> bool:
+	return expansion == 1 and hex >= 0 and hex < board.hexes.size() and board.sea[hex] == 1 and hex != pirate_hex
+
+
+func pirate_hexes() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for h: int in board.hexes.size():
+		if pirate_allowed(h):
+			out.append(h)
+	return out
+
+
+## Chi si può derubare mettendo il Corsaro su una casella: chi ha una Navetta su un suo lato e ha risorse in mano.
+func pirate_victims(hex: int, p: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if hex < 0 or hex >= board.hexes.size():
+		return out
+	for e: int in board.hex_edges[hex]:
+		var o: int = edge_owner[e]
+		if edge_ship[e] == 1 and o >= 0 and o != p and hand_total(o) > 0 and not out.has(o):
+			out.append(o)
+	return out
+
+
+## Vero finché qualcuno deve ancora scegliere le risorse dei Giacimenti: fino ad allora vale solo il verbo "gold".
+func gold_pending() -> bool:
+	for q: int in players:
+		if gold_due[q] > 0:
+			return true
+	return false
+
+
+## Vero se il giocatore ha già fondato su quel Frammento (e ne ha preso i punti).
+func island_found(p: int, island: int) -> bool:
+	return island > 0 and (island_mask[p] & (1 << island)) != 0
+
+
+## Quante Navette ha sulla plancia il giocatore.
+func ships_built(p: int) -> int:
+	return SHIPS - ships_left[p]
+
+
+## Quanto rendono al giocatore i Giacimenti (somma delle probabilità dei numeri, come production()).
+func gold_production(p: int) -> int:
+	var out: int = 0
+	for h: int in board.hexes.size():
+		if board.terrain[h] != TableBoard.Terrain.GOLD:
+			continue
+		for v: int in board.hex_vertices[h]:
+			if vertex_owner[v] == p:
+				out += vertex_level[v] * TableBoard.pips(board.token[h])
 	return out
 
 
@@ -369,7 +551,7 @@ func raider_victims(hex: int, p: int) -> PackedInt32Array:
 func production(p: int) -> PackedInt32Array:
 	var out: PackedInt32Array = _zeros(TableBoard.RES_COUNT)
 	for h: int in board.hexes.size():
-		if board.terrain[h] == TableBoard.Terrain.WASTE:
+		if board.terrain[h] >= TableBoard.RES_COUNT:
 			continue
 		for v: int in board.hex_vertices[h]:
 			if vertex_owner[v] == p:
@@ -387,6 +569,10 @@ func _apply(cmd: Dictionary) -> String:
 		return "La partita è finita."
 	if p < 0 or p >= players:
 		return "Giocatore sconosciuto."
+	if verb == "expansion":
+		return _set_expansion(int(cmd.get("id", 0)))
+	if verb == "gold" or gold_pending():
+		return _gold(p, int(cmd.get("res", -1))) if verb == "gold" else "Prima si scelgono le risorse dei Giacimenti."
 	if verb == "discard":
 		return _discard(p, cmd.get("cards", []))
 	if verb == "answer":
@@ -407,7 +593,15 @@ func _apply(cmd: Dictionary) -> String:
 		"spot":
 			return _setup_spot(p, at)
 		"trail":
-			return _setup_trail(p, at)
+			return _setup_piece(p, at, false)
+		"ship":
+			return _setup_piece(p, at, true)
+		"build_ship":
+			return _build_ship(p, at)
+		"move_ship":
+			return _move_ship(p, int(cmd.get("from", -1)), at)
+		"pirate":
+			return _pirate(p, at, int(cmd.get("victim", -1)))
 		"roll":
 			return _roll(p)
 		"raider":
@@ -439,6 +633,17 @@ func _set_goal(points_wanted: int) -> String:
 		return "I punti per vincere vanno da 5 a 20."
 	goal = points_wanted
 	_say("Si vince a %d punti." % goal)
+	return ""
+
+
+## L'espansione si decide prima che qualcuno tiri: la può dare qualunque posto. 0 = gioco base, 1 = Navigatori.
+func _set_expansion(id: int) -> String:
+	if phase != Phase.ORDER or _opening_rolled:
+		return "L'espansione si decide prima del primo tiro."
+	if id < 0 or id >= EXPANSION_NAMES.size():
+		return "Questa espansione non c'è ancora."
+	expansion = id
+	_say("Si gioca con: %s." % EXPANSION_NAMES[id])
 	return ""
 
 
@@ -496,8 +701,20 @@ func _choose_system(p: int, index: int) -> String:
 		return "Sistema non valido."
 	system = index
 	var chosen: Dictionary = offers[index]
-	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"])
+	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"], expansion)
 	raider_hex = board.waste
+	if expansion != 0:
+		# La plancia dell'espansione ha più angoli e lati: le tabelle dei pezzi si rifanno sulla sua misura.
+		vertex_owner.resize(board.vertex_pos.size())
+		vertex_owner.fill(-1)
+		vertex_level.resize(board.vertex_pos.size())
+		vertex_level.fill(0)
+		edge_owner.resize(board.edge_a.size())
+		edge_owner.fill(-1)
+		edge_ship.resize(board.edge_a.size())
+		edge_ship.fill(0)
+		ship_turn.resize(board.edge_a.size())
+		ship_turn.fill(-1)
 	phase = Phase.SPOT
 	_say("%s sceglie %s. Comincia la fondazione." % [names[p], chosen["name"]])
 	return ""
@@ -508,6 +725,8 @@ func _setup_spot(p: int, v: int) -> String:
 		return "Non è il momento di fondare."
 	if not spot_free(v):
 		return "Lì non si può: è occupato o troppo vicino a un altro avamposto."
+	if expansion != 0 and board.vertex_island(v) != 0:
+		return "I primi avamposti si fondano sulla terra principale."
 	vertex_owner[v] = p
 	vertex_level[v] = 1
 	outposts_left[p] -= 1
@@ -517,18 +736,29 @@ func _setup_spot(p: int, v: int) -> String:
 	return ""
 
 
-func _setup_trail(p: int, e: int) -> String:
+## Il pezzo che segue ogni avamposto iniziale: una rotta di terra ("trail") o, con i Navigatori, una Navetta ("ship").
+func _setup_piece(p: int, e: int, ship: bool) -> String:
 	if phase != Phase.TRAIL:
 		return "Non è il momento della rotta."
-	if not setup_edges().has(e):
-		return "La rotta deve partire dall'avamposto appena fondato."
-	edge_owner[e] = p
-	trails_left[p] -= 1
+	if ship:
+		if expansion != 1:
+			return "Le Navette ci sono solo con l'espansione Navigatori."
+		if not setup_ship_edges().has(e):
+			return "La Navetta deve partire dall'avamposto appena fondato, su un lato che tocca il Vuoto."
+		edge_owner[e] = p
+		edge_ship[e] = 1
+		ship_turn[e] = 0
+		ships_left[p] -= 1
+	else:
+		if not setup_edges().has(e):
+			return "La rotta deve partire dall'avamposto appena fondato."
+		edge_owner[e] = p
+		trails_left[p] -= 1
 	# La seconda fondazione porta subito una risorsa per ogni casella vicina.
 	if setup_index >= players:
 		for h: int in board.vertex_hexes[last_spot]:
 			var t: int = board.terrain[h]
-			if t != TableBoard.Terrain.WASTE and bank[t] > 0:
+			if t < TableBoard.RES_COUNT and bank[t] > 0:
 				bank[t] -= 1
 				hand[p][t] += 1
 	setup_index += 1
@@ -551,6 +781,7 @@ func _roll(p: int) -> String:
 	dice = Vector2i(_rng.randi_range(1, 6), _rng.randi_range(1, 6))
 	roll_serial += 1
 	last_gains.clear()
+	last_gold.clear()
 	var total: int = dice.x + dice.y
 	roll_counts[total] += 1
 	if total == 7:
@@ -578,6 +809,14 @@ func _produce(total: int) -> void:
 		if board.token[h] != total or h == raider_hex:
 			continue
 		var r: int = board.terrain[h]
+		if r == TableBoard.Terrain.GOLD:
+			# Il Giacimento non dà una risorsa sua: ognuno sceglie dopo, una risorsa per avamposto e due per città.
+			for v: int in board.hex_vertices[h]:
+				var digger: int = vertex_owner[v]
+				if digger >= 0:
+					gold_due[digger] += vertex_level[v]
+					last_gold.append(Vector3i(h, digger, vertex_level[v]))
+			continue
 		for v: int in board.hex_vertices[h]:
 			var o: int = vertex_owner[v]
 			if o >= 0:
@@ -603,6 +842,33 @@ func _produce(total: int) -> void:
 	for gain: Vector4i in gains:
 		if want[gain.y][gain.z] > 0:
 			last_gains.append(gain)
+	_gold_trim()
+
+
+## Una risorsa a scelta dalla riserva per chi ne deve ancora prendere dai Giacimenti. Possono scegliere in
+## qualunque ordine quelli che ne devono; actor() dice il primo in giro a partire da chi ha tirato.
+func _gold(p: int, res: int) -> String:
+	if gold_due[p] <= 0:
+		return "Non hai risorse da scegliere dai Giacimenti."
+	if not _is_res(res):
+		return "Scegli una risorsa."
+	if bank[res] <= 0:
+		return "La riserva non ne ha più."
+	bank[res] -= 1
+	hand[p][res] += 1
+	gold_due[p] -= 1
+	gold_taken[p] += 1
+	_say("%s prende 1 %s dal Giacimento." % [names[p], TableBoard.RES_NAMES[res]])
+	_gold_trim()
+	return ""
+
+
+## Se la riserva è vuota del tutto non c'è niente da scegliere: i Giacimenti non danno altro.
+func _gold_trim() -> void:
+	for r: int in TableBoard.RES_COUNT:
+		if bank[r] > 0:
+			return
+	gold_due.fill(0)
 
 
 func _discard(p: int, cards: Array) -> String:
@@ -635,6 +901,8 @@ func _raid(p: int, hex: int, victim: int) -> String:
 		return "Il Razziatore non si muove adesso."
 	if hex < 0 or hex >= board.hexes.size() or hex == raider_hex:
 		return "Il Razziatore deve cambiare casella."
+	if board.sea[hex] == 1:
+		return "Il Razziatore si muove solo sulla terra: nel Vuoto va il Corsaro."
 	if not raider_allowed(hex):
 		return "Stasi gravitazionale: il Razziatore non può tornare su quella casella."
 	var victims: PackedInt32Array = raider_victims(hex, p)
@@ -645,14 +913,48 @@ func _raid(p: int, hex: int, victim: int) -> String:
 	if victims.is_empty():
 		_say("%s sposta il Razziatore." % names[p])
 	else:
-		var pick: int = _rng.randi_range(0, hand_total(victim) - 1)
-		for r: int in TableBoard.RES_COUNT:
-			if pick < hand[victim][r]:
-				hand[victim][r] -= 1
-				hand[p][r] += 1
-				break
-			pick -= hand[victim][r]
+		_steal(p, victim)
 		_say("%s sposta il Razziatore e ruba a %s." % [names[p], names[victim]])
+	_seven_done(p, left, -1 if victims.is_empty() else victim)
+	return ""
+
+
+## Al posto del Razziatore, chi ha tirato 7 o giocato un Guardiano può muovere il Corsaro su una casella di Vuoto
+## e derubare chi ha una Navetta su un suo lato.
+func _pirate(p: int, hex: int, victim: int) -> String:
+	if expansion != 1:
+		return "Il Corsaro c'è solo con l'espansione Navigatori."
+	if phase != Phase.RAIDER:
+		return "Il Corsaro non si muove adesso."
+	if hex < 0 or hex >= board.hexes.size() or board.sea[hex] == 0:
+		return "Il Corsaro si muove solo nel Vuoto."
+	if hex == pirate_hex:
+		return "Il Corsaro deve cambiare casella."
+	var victims: PackedInt32Array = pirate_victims(hex, p)
+	if not victims.is_empty() and not victims.has(victim):
+		return "Scegli chi derubare."
+	pirate_hex = hex
+	if victims.is_empty():
+		_say("%s sposta il Corsaro." % names[p])
+	else:
+		_steal(p, victim)
+		_say("%s sposta il Corsaro e ruba a %s." % [names[p], names[victim]])
+	_seven_done(p, -1, -1 if victims.is_empty() else victim)
+	return ""
+
+
+func _steal(p: int, victim: int) -> void:
+	var pick: int = _rng.randi_range(0, hand_total(victim) - 1)
+	for r: int in TableBoard.RES_COUNT:
+		if pick < hand[victim][r]:
+			hand[victim][r] -= 1
+			hand[p][r] += 1
+			break
+		pick -= hand[victim][r]
+
+
+## Razziatore o Corsaro mossi: si torna al turno. `left` = la casella lasciata dal Razziatore (-1 se si è mosso il Corsaro).
+func _seven_done(p: int, left: int, robbed: int) -> void:
 	phase = _raider_back
 	# Il 7 tirato è risolto: riapre l'approdo chiuso, cade il divieto, e se la regola è accesa scatta l'evento.
 	if raider_from_seven:
@@ -660,8 +962,7 @@ func _raid(p: int, hex: int, victim: int) -> String:
 		closed_harbor = -1
 		banned_hex = -1
 		if events_on and system >= 0:
-			_cosmic_event(p, left, -1 if victims.is_empty() else victim)
-	return ""
+			_cosmic_event(p, left, robbed)
 
 
 func _cosmic_event(p: int, left: int, robbed: int) -> void:
@@ -756,7 +1057,7 @@ func _event_echo(robbed: int) -> String:
 ## avanti tra quelli che ne hanno uno (punti visibili; a pari merito il posto più basso; prima i 2 a 1).
 func _event_stasis(p: int, left: int) -> String:
 	banned_hex = left
-	var text: String = "al prossimo 7 il Razziatore non può tornare indietro"
+	var text: String = "al prossimo 7 il Razziatore non può tornare indietro" if left >= 0 else "il Razziatore resta dov'è"
 	var target: int = -1
 	var target_harbor: int = -1
 	for q: int in players:
@@ -794,10 +1095,100 @@ func _build_trail(p: int, e: int) -> String:
 	edge_owner[e] = p
 	trails_left[p] -= 1
 	_update_routes()
-	if free_trails > 0 and (trails_left[p] <= 0 or trail_edges(p).is_empty()):
-		free_trails = 0
+	free_trails = mini(free_trails, _free_pieces(p))
 	_say("%s stende una rotta." % names[p])
 	return ""
+
+
+## Quanti pezzi gratis può ancora mettere chi ha giocato «Due rotte»: rotte di terra e, con i Navigatori, Navette.
+func _free_pieces(p: int) -> int:
+	var n: int = 0 if trail_edges(p).is_empty() else trails_left[p]
+	if expansion == 1 and not ship_edges(p).is_empty():
+		n += ships_left[p]
+	return mini(2, n)
+
+
+func _build_ship(p: int, e: int) -> String:
+	if expansion != 1:
+		return "Le Navette ci sono solo con l'espansione Navigatori."
+	if phase != Phase.MAIN and not (phase == Phase.ROLL and free_trails > 0):
+		return "Prima tira i dadi."
+	if ships_left[p] <= 0:
+		return "Hai finito le Navette."
+	var why: String = ship_why(p, e)
+	if why != "":
+		return why
+	if free_trails > 0:
+		free_trails -= 1
+	elif not _pay(p, COST_SHIP):
+		return "Ti mancano risorse."
+	edge_owner[e] = p
+	edge_ship[e] = 1
+	ship_turn[e] = turn
+	ships_left[p] -= 1
+	_update_routes()
+	free_trails = mini(free_trails, _free_pieces(p))
+	_say("%s lancia una Navetta." % names[p])
+	return ""
+
+
+## Una volta per turno, dopo il tiro, si sposta una Navetta con un capo aperto dove se ne potrebbe costruire una.
+func _move_ship(p: int, from: int, to: int) -> String:
+	if expansion != 1:
+		return "Le Navette ci sono solo con l'espansione Navigatori."
+	if phase != Phase.MAIN:
+		return "Prima tira i dadi."
+	if ship_moved:
+		return "Puoi spostare una sola Navetta per turno."
+	var stuck: String = _ship_stuck(p, from)
+	if stuck != "":
+		return stuck
+	if to == from:
+		return "La Navetta deve cambiare lato."
+	var why: String = ship_why(p, to, from)
+	if why != "":
+		return why
+	edge_owner[from] = -1
+	edge_ship[from] = 0
+	ship_turn[from] = -1
+	edge_owner[to] = p
+	edge_ship[to] = 1
+	ship_turn[to] = turn
+	ship_moved = true
+	_update_routes()
+	_say("%s sposta una Navetta." % names[p])
+	return ""
+
+
+## Perché quella Navetta non si può spostare ("" = si può, a parte il limite di una per turno).
+func _ship_stuck(p: int, e: int) -> String:
+	if e < 0 or e >= edge_owner.size() or edge_owner[e] != p or edge_ship[e] != 1:
+		return "Lì non c'è una tua Navetta."
+	if ship_turn[e] == turn:
+		return "Una Navetta appena arrivata non si sposta in questo turno."
+	if pirate_near(e):
+		return "Il Corsaro blocca quella Navetta."
+	if not _ship_open(p, board.edge_a[e], e) and not _ship_open(p, board.edge_b[e], e):
+		return "Si sposta solo la Navetta in fondo a una rotta aperta."
+	return ""
+
+
+## Vero se da quel capo la Navetta `e` non tocca né un avamposto o città del giocatore né un'altra sua Navetta.
+func _ship_open(p: int, v: int, e: int) -> bool:
+	return vertex_owner[v] != p and not _touches(p, v, e, 1)
+
+
+## Vero se da quell'angolo il giocatore può far partire una Navetta: ci ha costruito, o ci arriva un'altra sua
+## Navetta (non `skip`, non `without`) e nessun rivale lo blocca.
+func _ship_reaches(p: int, v: int, skip: int, without: int) -> bool:
+	if vertex_owner[v] == p:
+		return true
+	if vertex_owner[v] != -1:
+		return false
+	for e: int in board.vertex_edges[v]:
+		if e != skip and e != without and edge_owner[e] == p and edge_ship[e] == 1:
+			return true
+	return false
 
 
 func _build_outpost(p: int, v: int) -> String:
@@ -814,6 +1205,13 @@ func _build_outpost(p: int, v: int) -> String:
 	outposts_left[p] -= 1
 	_update_routes()
 	_say("%s fonda un avamposto." % names[p])
+	# Navigatori: il primo avamposto su un Frammento vale punti in più.
+	if expansion == 1:
+		var land: int = board.vertex_island(v)
+		if land > 0 and not island_found(p, land):
+			island_mask[p] |= 1 << land
+			island_bonus[p] += ISLAND_POINTS
+			_say("%s raggiunge un Frammento: +%d punti." % [names[p], ISLAND_POINTS])
 	return ""
 
 
@@ -867,7 +1265,7 @@ func _play_dev(p: int, kind: int, a: int, b: int) -> String:
 			_raider_back = phase
 			phase = Phase.RAIDER
 		Dev.TRAILS:
-			free_trails = 0 if trail_edges(p).is_empty() else mini(2, trails_left[p])
+			free_trails = _free_pieces(p)
 		Dev.PLENTY:
 			if not _is_res(a) or not _is_res(b) or bank[a] < (2 if a == b else 1) or bank[b] < 1:
 				return "La riserva non ha quelle risorse."
@@ -969,6 +1367,7 @@ func _end(p: int) -> String:
 		devs[p][kind] += fresh[p][kind]
 		fresh[p][kind] = 0
 	dev_played = false
+	ship_moved = false
 	free_trails = 0
 	offers_this_turn = 0
 	current = (current + 1) % players
@@ -1004,10 +1403,11 @@ func _pay(p: int, cost: Array[int]) -> bool:
 	return true
 
 
-## Vero se all'angolo arriva un sentiero del giocatore (escluso il lato `skip`).
-func _touches(p: int, v: int, skip: int) -> bool:
+## Vero se all'angolo arriva un pezzo del giocatore (escluso il lato `skip`): `kind` 0 = rotta di terra,
+## 1 = Navetta, -1 = l'una o l'altra. Senza espansione ci sono solo rotte di terra.
+func _touches(p: int, v: int, skip: int, kind: int = 0) -> bool:
 	for e: int in board.vertex_edges[v]:
-		if e != skip and edge_owner[e] == p:
+		if e != skip and edge_owner[e] == p and (kind == -1 or edge_ship[e] == kind):
 			return true
 	return false
 
@@ -1024,7 +1424,7 @@ func _update_routes() -> void:
 		var best: int = 0
 		var used: Dictionary[int, bool] = {}
 		for v: int in vertex_owner.size():
-			if _touches(p, v, -1):
+			if _touches(p, v, -1, -1):
 				best = maxi(best, _walk(p, v, used))
 		route_len[p] = best
 	var top: int = 0
@@ -1047,14 +1447,18 @@ func _update_routes() -> void:
 
 
 ## Il tratto più lungo che parte da un angolo, senza ripassare su un lato e senza attraversare un rivale.
-func _walk(p: int, v: int, used: Dictionary[int, bool]) -> int:
+## `kind` = il tipo del pezzo da cui si arriva (-1 = partenza): tra rotta di terra e Navetta si passa solo da un
+## proprio avamposto o città.
+func _walk(p: int, v: int, used: Dictionary[int, bool], kind: int = -1) -> int:
 	var best: int = 0
 	for e: int in board.vertex_edges[v]:
 		if edge_owner[e] != p or used.has(e):
 			continue
+		if kind != -1 and edge_ship[e] != kind and vertex_owner[v] != p:
+			continue
 		var w: int = board.edge_other(e, v)
 		used[e] = true
 		var blocked: bool = vertex_owner[w] != -1 and vertex_owner[w] != p
-		best = maxi(best, 1 + (0 if blocked else _walk(p, w, used)))
+		best = maxi(best, 1 + (0 if blocked else _walk(p, w, used, edge_ship[e])))
 		used.erase(e)
 	return best

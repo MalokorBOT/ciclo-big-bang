@@ -178,6 +178,20 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   verbo `events` prima del primo tiro; `TableGame.EVENT_NAMES`, `last_event`, `closed_harbor`, `banned_hex`,
   `trail_cost`, `raider_allowed`). Fine partita: `points_detail`, `roll_counts`, «Stesso seme». Chat della stanza
   (solo online): messaggi `chat` del server, fuori dal registro; `TableNet.send_chat`, `TableView.receive_chat`.
+  Menu (dal 19 dic 2026, modello del proprietario): parete di metallo, `MenuScreen` (schermo con `MenuBackground.framed`:
+  sistema solare animato, ogni tocco un Big Bang con le forme buffe), pulsanti `MenuPlate` (targa, figurina, spia),
+  pagina «Configurazione partita». Regole a scelta prima del primo tiro, tutte nel registro: `goal` (punti per vincere,
+  5..20, `TableGame.goal`), `events`, `expansion`. Da soli vengono da `TableView.match_points/match_events/
+  match_expansion` (salvati in `partita/*` di opzioni.cfg); online le sceglie chi guida la stanza (messaggio `options`
+  del server, arrivano nello `start`). Render non si aggiorna sempre da solo: dopo aver cambiato `server/` serve
+  «Manual Deploy» dal pannello di Render.
+  Espansione 1 «Navigatori» (regole in `systems/`, `test_table_navigatori`, `table_report.gd -- 60 1 navigatori`):
+  plancia a 37 caselle con il Vuoto (`TableBoard.sea`, `island`, terreni `GOLD` = Giacimento e `VOID`), Navette
+  (`build_ship`, `ship`, `move_ship`, `edge_ship`, `COST_SHIP`), Corsaro (`pirate`, `pirate_hex`), Giacimenti
+  (`gold_due`, verbo `gold`), +2 punti per il primo avamposto su ogni Frammento (`island_bonus`). In `TableView`:
+  `need()` dà anche `ship`, `move`, `gold`; lo shader della plancia con l'espansione disegna solo lo spazio.
+  `tests/table_shot.tscn -- cartella seme 1 1` gioca con l'espansione. Espansioni 2 e 3 (Città e Cavalieri, Pirati ed
+  Esploratori): non ancora costruite.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

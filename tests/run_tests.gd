@@ -47,6 +47,7 @@ const TESTS: Array[String] = [
 	"test_table_bots",
 	"test_table_events",
 	"test_table_goal",
+	"test_table_navigatori",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1468,6 +1469,437 @@ func test_table_goal() -> bool:
 				long_turns += m.turn
 	check(ok == 12, "meta: 12 partite finite alla meta scelta e ricostruite dal registro (%d)" % ok)
 	check(short_turns < long_turns, "meta: a 7 punti si finisce prima che a 13 (%d contro %d turni)" % [short_turns, long_turns])
+	return true
+
+
+## Navigatori: una partita con l'espansione accesa, a fondazioni fatte (le fanno i bot).
+func _nav_ready(s: int) -> TableGame:
+	var g := TableGame.new(s)
+	g.command({"p": 0, "verb": "expansion", "id": 1})
+	while g.phase == TableGame.Phase.ORDER:
+		g.command({"p": g.current, "verb": "start_roll"})
+	g.command({"p": g.current, "verb": "system", "at": 0})
+	while g.phase <= TableGame.Phase.TRAIL:
+		g.command(TableBot.next_command(g, g.actor()))
+	return g
+
+
+## Toglie tutti i pezzi e mette `p` di turno dopo il tiro, a mani vuote: da qui i test costruiscono la scena che serve.
+func _nav_wipe(g: TableGame, p: int) -> void:
+	g.vertex_owner.fill(-1)
+	g.vertex_level.fill(0)
+	g.edge_owner.fill(-1)
+	g.edge_ship.fill(0)
+	g.ship_turn.fill(-1)
+	g.gold_due.fill(0)
+	g.pirate_hex = -1
+	g.ship_moved = false
+	g.free_trails = 0
+	g.dev_played = false
+	g.current = p
+	g.phase = TableGame.Phase.MAIN
+	_empty_hands(g)
+	g._update_routes()
+
+
+## Vero se il lato tocca una casella di Vuoto vera (non solo il bordo).
+func _nav_void_edge(b: TableBoard, e: int) -> bool:
+	for h: int in b.edge_hexes[e]:
+		if b.sea[h] == 1:
+			return true
+	return false
+
+
+## Una fila di `length` lati a partire da un angolo, senza ripassare da un angolo: di Vuoto (`sea`) o tra due terre.
+func _nav_path(b: TableBoard, start: int, length: int, sea: bool, seen: PackedInt32Array = PackedInt32Array()) -> PackedInt32Array:
+	if length == 0:
+		return PackedInt32Array()
+	var been: PackedInt32Array = seen.duplicate()
+	been.append(start)
+	for e: int in b.vertex_edges[start]:
+		var w: int = b.edge_other(e, start)
+		var fits: bool = _nav_void_edge(b, e) if sea else (b.edge_land(e) and not b.edge_sea(e))
+		if not fits or been.has(w):
+			continue
+		var rest: PackedInt32Array = _nav_path(b, w, length - 1, sea, been)
+		if rest.size() == length - 1:
+			var out := PackedInt32Array([e])
+			out.append_array(rest)
+			return out
+	return PackedInt32Array([-1])
+
+
+func _nav_set_ship(g: TableGame, p: int, e: int) -> void:
+	g.edge_owner[e] = p
+	g.edge_ship[e] = 1
+	g.ship_turn[e] = 0
+
+
+func _nav_set_post(g: TableGame, p: int, v: int, level: int = 1) -> void:
+	g.vertex_owner[v] = p
+	g.vertex_level[v] = level
+
+
+func test_table_navigatori() -> bool:
+	# Il verbo: prima del primo tiro, da qualunque posto, e va nel registro.
+	var g := TableGame.new(7)
+	check(g.expansion == 0 and g.command({"p": 1, "verb": "expansion", "id": 2}) != "" and g.command({"p": 1, "verb": "expansion", "id": -1}) != "" and g.record.is_empty(), "navigatori: un'espansione che non c'è è rifiutata")
+	check(g.command({"p": 2, "verb": "expansion", "id": 1}) == "" and g.expansion == 1 and g.record.size() == 1, "navigatori: si accende prima del primo tiro e va nel registro")
+	check(g.command({"p": 3, "verb": "expansion", "id": 0}) == "" and g.expansion == 0 and g.command({"p": 0, "verb": "expansion", "id": 1}) == "", "navigatori: si può spegnere e riaccendere")
+	check(g.command({"p": 0, "verb": "build_ship", "at": 0}) != "" and g.command({"p": 0, "verb": "gold", "res": 0}) != "", "navigatori: niente Navette né Giacimenti prima di giocare")
+	g.command({"p": g.current, "verb": "start_roll"})
+	check(g.command({"p": 0, "verb": "expansion", "id": 0}) != "" and g.expansion == 1, "navigatori: rifiutata dopo il primo tiro")
+	var plain := TableGame.new(7)
+	check(plain.command({"p": 0, "verb": "expansion", "id": 0}) == "" and plain.ship_edges(0).is_empty() and not plain.can_pirate() and plain.pirate_hexes().is_empty(), "navigatori: spenta, niente Navette e niente Corsaro")
+
+	# La plancia: 37 caselle, una terra principale, 3 o 4 Frammenti, 2 Giacimenti, approdi sulla costa principale.
+	var shape_ok: int = 0
+	var land_ok: int = 0
+	var gold_ok: int = 0
+	var token_ok: int = 0
+	var harbor_ok: int = 0
+	var same_ok: int = 0
+	var boards: int = 0
+	for s: int in range(1, 31):
+		for offer: Dictionary in TableSystem.offers(s):
+			boards += 1
+			var b: TableBoard = TableBoard.make(s, offer["mix"], offer["harbors"], offer["drop"], 1)
+			shape_ok += 1 if b.hexes.size() == 37 and b.vertex_pos.size() == 96 and b.edge_a.size() == 132 and b.sea.size() == 37 and b.island.size() == 37 else 0
+			var sizes: Array[int] = []
+			for i: int in b.islands + 1:
+				sizes.append(0)
+			var apart: bool = true
+			var golds: Array[int] = []
+			var wastes: int = 0
+			var tokens_right: bool = true
+			for h: int in 37:
+				apart = apart and (b.sea[h] == 1) == (b.island[h] == -1) and (b.sea[h] == 1) == (b.terrain[h] == TableBoard.Terrain.VOID)
+				if b.island[h] >= 0:
+					sizes[b.island[h]] += 1
+					for n: int in b.hex_neighbors[h]:
+						apart = apart and (b.island[n] == -1 or b.island[n] == b.island[h])
+				if b.terrain[h] == TableBoard.Terrain.GOLD:
+					golds.append(b.island[h])
+				if b.terrain[h] == TableBoard.Terrain.WASTE:
+					wastes += 1 if b.island[h] == 0 and h == b.waste else 100
+				var producing: bool = b.island[h] >= 0 and b.terrain[h] != TableBoard.Terrain.WASTE
+				tokens_right = tokens_right and (b.token[h] >= 2 and b.token[h] <= 12 and b.token[h] != 7) == producing and (producing or b.token[h] == 0) and b.yields(h) == producing
+			var small_ok: bool = b.islands >= 3 and b.islands <= 4
+			for i: int in range(1, b.islands + 1):
+				small_ok = small_ok and sizes[i] >= 2 and sizes[i] <= 3
+			var centre: int = b.hexes.find(Vector2i.ZERO)
+			land_ok += 1 if apart and small_ok and sizes[0] >= 13 and sizes[0] <= 15 and b.island[centre] == 0 else 0
+			gold_ok += 1 if golds.size() == 2 and golds[0] > 0 and golds[1] > 0 and golds[0] != golds[1] and wastes == 1 else 0
+			token_ok += 1 if tokens_right and not b._hot_neighbors() else 0
+			var used: Dictionary[int, bool] = {}
+			var harbors_right: bool = b.harbor_edge.size() == 9 and b.harbor_kind.size() == 9
+			for e: int in b.harbor_edge:
+				var on_main: bool = false
+				for h: int in b.edge_hexes[e]:
+					on_main = on_main or b.island[h] == 0
+				harbors_right = harbors_right and on_main and b.edge_sea(e) and b.edge_land(e) and not used.has(b.edge_a[e]) and not used.has(b.edge_b[e])
+				used[b.edge_a[e]] = true
+				used[b.edge_b[e]] = true
+			var kinds_sorted: Array = Array(b.harbor_kind)
+			var wanted: Array = (offer["harbors"] as Array).duplicate()
+			kinds_sorted.sort()
+			wanted.sort()
+			harbor_ok += 1 if harbors_right and kinds_sorted == wanted else 0
+			var again: TableBoard = TableBoard.make(s, offer["mix"], offer["harbors"], offer["drop"], 1)
+			same_ok += 1 if again.terrain == b.terrain and again.token == b.token and again.island == b.island and again.harbor_edge == b.harbor_edge and again.harbor_kind == b.harbor_kind else 0
+	check(boards == 90 and shape_ok == boards, "navigatori: 37 caselle, 96 angoli, 132 lati (%d su %d)" % [shape_ok, boards])
+	check(land_ok == boards, "navigatori: terra principale di 13-15 caselle col centro, 3-4 Frammenti di 2-3 caselle separati dal Vuoto (%d su %d)" % [land_ok, boards])
+	check(gold_ok == boards, "navigatori: 2 Giacimenti su due Frammenti diversi, 1 Desolazione sulla terra principale (%d su %d)" % [gold_ok, boards])
+	check(token_ok == boards, "navigatori: un numero su ogni terra che produce, niente nel Vuoto, 6 e 8 mai vicini (%d su %d)" % [token_ok, boards])
+	check(harbor_ok == boards, "navigatori: 9 approdi del sistema sulla costa della terra principale, mai due sullo stesso angolo (%d su %d)" % [harbor_ok, boards])
+	check(same_ok == boards, "navigatori: stesso seme, stessa plancia")
+	var classic: TableBoard = TableBoard.make(7)
+	var all_land: bool = classic.sea.size() == 19 and classic.islands == 0 and classic.expansion == 0
+	for h: int in 19:
+		all_land = all_land and classic.sea[h] == 0 and classic.island[h] == 0
+	check(all_land and classic.edge_land(0) and classic.vertex_land(0) and classic.vertex_island(0) == 0, "navigatori: la plancia classica resta tutta terra")
+
+	# Fondazione: solo sulla terra principale; dopo l'avamposto, rotta di terra oppure Navetta.
+	var setup := TableGame.new(4)
+	setup.command({"p": 1, "verb": "expansion", "id": 1})
+	while setup.phase == TableGame.Phase.ORDER:
+		setup.command({"p": setup.current, "verb": "start_roll"})
+	setup.command({"p": setup.current, "verb": "system", "at": 1})
+	var sb: TableBoard = setup.board
+	check(sb.expansion == 1 and setup.vertex_owner.size() == 96 and setup.edge_owner.size() == 132 and setup.edge_ship.size() == 132 and setup.pirate_hex == -1 and sb.sea[setup.raider_hex] == 0, "navigatori: scelto il sistema nasce la plancia grande; il Corsaro parte fuori")
+	var far: int = -1
+	var coastal: int = -1
+	var only_main: bool = true
+	for v: int in sb.vertex_pos.size():
+		if sb.vertex_island(v) > 0 and far < 0:
+			far = v
+	for v: int in setup.free_spots():
+		only_main = only_main and sb.vertex_island(v) == 0
+		if coastal < 0:
+			for e: int in sb.vertex_edges[v]:
+				if _nav_void_edge(sb, e):
+					coastal = v
+	var first: int = setup.current
+	check(only_main and far >= 0 and setup.command({"p": first, "verb": "spot", "at": far}) != "", "navigatori: i primi avamposti solo sulla terra principale")
+	check(coastal >= 0 and setup.command({"p": first, "verb": "spot", "at": coastal}) == "", "navigatori: si fonda sulla costa")
+	var ship_side: PackedInt32Array = setup.setup_ship_edges()
+	var land_side: PackedInt32Array = setup.setup_edges()
+	var sides_ok: bool = not ship_side.is_empty() and not land_side.is_empty()
+	for e: int in ship_side:
+		sides_ok = sides_ok and sb.edge_sea(e)
+	for e: int in land_side:
+		sides_ok = sides_ok and sb.edge_land(e)
+	var dry: int = -1
+	for e: int in sb.vertex_edges[coastal]:
+		if not sb.edge_sea(e):
+			dry = e
+	check(sides_ok and (dry < 0 or setup.command({"p": first, "verb": "ship", "at": dry}) != ""), "navigatori: alla fondazione la Navetta vuole un lato sul Vuoto, la rotta un lato di terra")
+	check(setup.command({"p": first, "verb": "ship", "at": ship_side[0]}) == "" and setup.edge_ship[ship_side[0]] == 1 and setup.ships_left[first] == 14 and setup.trails_left[first] == 15 and setup.phase == TableGame.Phase.SPOT, "navigatori: la Navetta al posto della prima rotta")
+	while setup.phase <= TableGame.Phase.TRAIL:
+		setup.command(TableBot.next_command(setup, setup.actor()))
+	check(setup.phase == TableGame.Phase.ROLL and TableGame.replay(4, setup.record).digest() == setup.digest(), "navigatori: fondazioni finite e ricostruite dal registro")
+
+	# Una scena costruita a mano: un avamposto sulla costa, una fila di lati nel Vuoto e una di lati tra due terre.
+	var n: TableGame = null
+	var home: int = -1
+	var lane := PackedInt32Array()
+	var road := PackedInt32Array()
+	for s: int in range(1, 20):
+		n = _nav_ready(s)
+		for v: int in n.board.vertex_pos.size():
+			if n.board.vertex_island(v) != 0:
+				continue
+			lane = _nav_path(n.board, v, 4, true)
+			road = _nav_path(n.board, v, 2, false)
+			if lane.size() == 4 and road.size() == 2:
+				home = v
+				break
+		if home >= 0:
+			break
+	check(home >= 0, "navigatori: si trova una costa con Vuoto davanti e terra dietro")
+	if home < 0:
+		return true
+	var nb: TableBoard = n.board
+	var me: int = n.current
+	var foe: int = (me + 1) % n.players
+	_nav_wipe(n, me)
+	_nav_set_post(n, me, home)
+	var no_sea_trail: bool = true
+	for e: int in n.trail_edges(me):
+		no_sea_trail = no_sea_trail and nb.edge_land(e)
+	check(n.ship_edges(me).has(lane[0]) and not n.ship_edges(me).has(road[0]) and not n.ship_edges(me).has(lane[2]) and no_sea_trail and n.trail_edges(me).has(road[0]), "navigatori: la Navetta parte dall'avamposto su un lato di Vuoto, la rotta su un lato di terra")
+	check(n.command({"p": me, "verb": "build_ship", "at": lane[0]}) != "" and n.edge_owner[lane[0]] == -1, "navigatori: senza risorse niente Navetta")
+	n.hand[me] = PackedInt32Array([3, 3, 0, 3, 0])
+	check(n.command({"p": me, "verb": "build_ship", "at": road[0]}) != "", "navigatori: niente Navetta su un lato tra due terre")
+	check(n.command({"p": me, "verb": "build_ship", "at": lane[2]}) != "", "navigatori: niente Navetta staccata dalla propria rete")
+	if not nb.edge_land(lane[1]):
+		check(n.command({"p": me, "verb": "build_trail", "at": lane[1]}) != "", "navigatori: niente rotta di terra nel Vuoto")
+	check(n.command({"p": me, "verb": "build_ship", "at": lane[0]}) == "" and n.edge_ship[lane[0]] == 1 and n.ships_left[me] == 14 and n.hand[me] == PackedInt32Array([2, 2, 0, 3, 0]) and n.ships_built(me) == 1, "navigatori: la Navetta costa 1 Biomassa e 1 Fibre")
+	check(n.command({"p": me, "verb": "build_trail", "at": lane[0]}) != "" and n.command({"p": me, "verb": "build_ship", "at": lane[0]}) != "", "navigatori: un lato di costa tiene una rotta o una Navetta, mai due pezzi")
+	var guard_hex: int = -1
+	for h: int in nb.edge_hexes[lane[1]]:
+		if nb.sea[h] == 1:
+			guard_hex = h
+	n.pirate_hex = guard_hex
+	check(n.pirate_near(lane[1]) and not n.ship_edges(me).has(lane[1]) and n.command({"p": me, "verb": "build_ship", "at": lane[1]}).begins_with("Il Corsaro"), "navigatori: il Corsaro blocca le Navette sui lati della sua casella")
+	n.pirate_hex = -1
+	check(n.command({"p": me, "verb": "build_ship", "at": lane[1]}) == "" and n.route_len[me] == 2, "navigatori: la Navetta continua un'altra Navetta")
+	# Un avamposto rivale in mezzo spezza la rete: da lì non si prosegue.
+	var mid: int = nb.edge_a[lane[2]] if nb.edge_a[lane[2]] == nb.edge_a[lane[1]] or nb.edge_a[lane[2]] == nb.edge_b[lane[1]] else nb.edge_b[lane[2]]
+	_nav_set_post(n, foe, mid)
+	check(not n.ship_edges(me).has(lane[2]), "navigatori: un avamposto rivale ferma le Navette")
+	n.vertex_owner[mid] = -1
+	n.vertex_level[mid] = 0
+
+	# Spostare una Navetta: solo quella in fondo, non nel turno in cui è arrivata, una per turno, non accanto al Corsaro.
+	check(n.movable_ships(me).is_empty() and n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": lane[2]}) != "", "navigatori: una Navetta appena costruita non si sposta")
+	n.ship_turn[lane[0]] = 0
+	n.ship_turn[lane[1]] = 0
+	check(n.movable_ships(me) == PackedInt32Array([lane[1]]) and not n.ship_free(me, lane[0]) and n.ship_moves(me, lane[0]).is_empty(), "navigatori: si sposta solo la Navetta in fondo alla fila")
+	var spots: PackedInt32Array = n.ship_moves(me, lane[1])
+	check(not spots.is_empty() and not spots.has(lane[1]) and not spots.has(lane[2]) and n.command({"p": me, "verb": "move_ship", "from": lane[0], "at": spots[0]}) != "", "navigatori: la Navetta in mezzo non si sposta")
+	check(n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": lane[3]}) != "" and n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": lane[2]}) != "", "navigatori: si sposta solo dove se ne potrebbe costruire una (tolta lei)")
+	n.pirate_hex = guard_hex
+	check(n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": spots[0]}).begins_with("Il Corsaro") and n.movable_ships(me).is_empty(), "navigatori: il Corsaro tiene ferme le Navette che tocca")
+	n.pirate_hex = -1
+	n.phase = TableGame.Phase.ROLL
+	check(n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": spots[0]}) != "", "navigatori: le Navette si spostano dopo il tiro")
+	n.phase = TableGame.Phase.MAIN
+	var hand_before: PackedInt32Array = n.hand[me].duplicate()
+	check(n.command({"p": me, "verb": "move_ship", "from": lane[1], "at": spots[0]}) == "" and n.edge_owner[lane[1]] == -1 and n.edge_ship[lane[1]] == 0 and n.edge_owner[spots[0]] == me and n.edge_ship[spots[0]] == 1 and n.hand[me] == hand_before and n.ships_left[me] == 13, "navigatori: la Navetta cambia lato senza pagare")
+	check(n.ship_moved and n.command({"p": me, "verb": "move_ship", "from": spots[0], "at": lane[1]}) != "" and n.movable_ships(me).is_empty(), "navigatori: una sola Navetta spostata per turno")
+
+	# La rotta più lunga: rotte di terra e Navette contano insieme, ma si uniscono solo in un proprio avamposto.
+	_nav_wipe(n, me)
+	_nav_set_post(n, me, home)
+	for i: int in 3:
+		_nav_set_ship(n, me, lane[i])
+	for e: int in road:
+		n.edge_owner[e] = me
+	n._update_routes()
+	check(n.route_len[me] == 5 and n.route_holder == me and n.public_points(me) == 3, "navigatori: 2 rotte e 3 Navette unite dall'avamposto fanno una rotta di 5")
+	n.vertex_owner[home] = -1
+	n.vertex_level[home] = 0
+	n._update_routes()
+	check(n.route_len[me] == 3 and n.route_holder == -1, "navigatori: senza avamposto rotte e Navette non si uniscono")
+	_nav_set_post(n, foe, home)
+	n._update_routes()
+	check(n.route_len[me] == 3, "navigatori: un avamposto rivale non unisce")
+
+	# «Due rotte»: i due pezzi gratis possono essere una Navetta e una rotta di terra.
+	_nav_wipe(n, me)
+	_nav_set_post(n, me, home)
+	n.devs[me][TableGame.Dev.TRAILS] = 1
+	check(n.command({"p": me, "verb": "dev", "kind": TableGame.Dev.TRAILS}) == "" and n.free_trails == 2, "navigatori: «Due rotte» dà due pezzi gratis")
+	check(n.command({"p": me, "verb": "build_ship", "at": lane[0]}) == "" and n.command({"p": me, "verb": "build_trail", "at": road[0]}) == "" and n.free_trails == 0 and n.hand_total(me) == 0 and n.ships_left[me] == 12, "navigatori: una Navetta e una rotta senza pagare")
+
+	# Il Corsaro: chi muove sceglie tra Razziatore (terra) e Corsaro (Vuoto); il Corsaro ruba a chi ha una Navetta lì.
+	_nav_wipe(n, me)
+	_nav_set_ship(n, foe, lane[1])
+	n.hand[foe] = PackedInt32Array([0, 0, 3, 0, 0])
+	var other_void: int = -1
+	var some_land: int = -1
+	for h: int in nb.hexes.size():
+		if nb.sea[h] == 1 and h != guard_hex and other_void < 0 and n.pirate_victims(h, me).is_empty():
+			other_void = h
+		if nb.sea[h] == 0 and h != n.raider_hex and some_land < 0:
+			some_land = h
+	check(not n.can_pirate() and n.command({"p": me, "verb": "pirate", "at": guard_hex, "victim": foe}) != "", "navigatori: il Corsaro non si muove senza un 7 o un Guardiano")
+	n.phase = TableGame.Phase.RAIDER
+	var seas: PackedInt32Array = n.pirate_hexes()
+	var lands: PackedInt32Array = n.raider_hexes()
+	var split_ok: bool = n.can_pirate() and not seas.is_empty() and not lands.is_empty()
+	for h: int in seas:
+		split_ok = split_ok and nb.sea[h] == 1
+	for h: int in lands:
+		split_ok = split_ok and nb.sea[h] == 0
+	check(split_ok, "navigatori: il Razziatore sceglie tra le terre, il Corsaro tra le caselle di Vuoto")
+	check(n.command({"p": me, "verb": "pirate", "at": some_land, "victim": -1}) != "" and n.command({"p": me, "verb": "raider", "at": guard_hex, "victim": -1}) != "" and n.phase == TableGame.Phase.RAIDER, "navigatori: il Corsaro non va sulla terra né il Razziatore nel Vuoto")
+	check(n.pirate_victims(guard_hex, me) == PackedInt32Array([foe]) and n.command({"p": me, "verb": "pirate", "at": guard_hex, "victim": -1}) != "", "navigatori: se c'è una Navetta da derubare va scelto il derubato")
+	var raider_was: int = n.raider_hex
+	check(n.command({"p": me, "verb": "pirate", "at": guard_hex, "victim": foe}) == "" and n.pirate_hex == guard_hex and n.hand[me][2] == 1 and n.hand[foe][2] == 2 and n.phase == TableGame.Phase.MAIN and n.raider_hex == raider_was, "navigatori: il Corsaro si sposta e ruba una risorsa; il Razziatore resta dov'è")
+	n.phase = TableGame.Phase.RAIDER
+	check(n.command({"p": me, "verb": "pirate", "at": guard_hex, "victim": foe}) != "", "navigatori: il Corsaro deve cambiare casella")
+	check(n.command({"p": me, "verb": "pirate", "at": other_void, "victim": -1}) == "" and n.pirate_hex == other_void and n.hand_total(me) == 1, "navigatori: dove non ci sono Navette il Corsaro non ruba")
+	# Un 7 risolto con il Corsaro chiude il 7 come il Razziatore (e fa scattare l'evento, se la regola è accesa).
+	n.events_on = true
+	n.phase = TableGame.Phase.RAIDER
+	n.raider_from_seven = true
+	n.closed_harbor = 2
+	n.last_event = {}
+	check(n.command({"p": me, "verb": "pirate", "at": guard_hex, "victim": foe}) == "" and not n.raider_from_seven and n.closed_harbor != 2 and not n.last_event.is_empty() and n.phase == TableGame.Phase.MAIN, "navigatori: il 7 risolto con il Corsaro fa scattare l'evento cosmico")
+	n.events_on = false
+	n.closed_harbor = -1
+	n.banned_hex = -1
+	n.contract.fill(0)
+
+	# I Giacimenti: 1 risorsa a scelta per avamposto, 2 per città; finché non si sceglie non si fa altro.
+	_nav_wipe(n, me)
+	var mine: int = nb.terrain.find(TableBoard.Terrain.GOLD)
+	var third: int = (me + 2) % n.players
+	_nav_set_post(n, me, nb.hex_vertices[mine][0])
+	_nav_set_post(n, foe, nb.hex_vertices[mine][3], 2)
+	var bank_before: int = 0
+	for r: int in 5:
+		bank_before += n.bank[r]
+	n._produce(nb.token[mine])
+	check(n.gold_due[me] == 1 and n.gold_due[foe] == 2 and n.gold_pending() and n.actor() == me and n.hand_total(me) + n.hand_total(foe) == 0 and n.last_gold.size() == 2, "navigatori: il Giacimento deve 1 risorsa all'avamposto e 2 alla città")
+	check(n.gold_production(me) == TableBoard.pips(nb.token[mine]) and n.gold_production(foe) == 2 * TableBoard.pips(nb.token[mine]) and n.production(me) == PackedInt32Array([0, 0, 0, 0, 0]), "navigatori: la resa dei Giacimenti si conta a parte")
+	check(n.command({"p": me, "verb": "end"}) != "" and n.command({"p": me, "verb": "buy_dev"}) != "" and n.command({"p": me, "verb": "bank", "give": 0, "get": 1}) == "Prima si scelgono le risorse dei Giacimenti.", "navigatori: prima si scelgono le risorse dei Giacimenti")
+	check(n.command({"p": third, "verb": "gold", "res": 0}) != "" and n.command({"p": me, "verb": "gold", "res": 5}) != "" and n.command({"p": me, "verb": "gold"}) != "", "navigatori: sceglie solo chi ne deve, e una risorsa vera")
+	var metal_before: int = n.bank[4]
+	n.bank[4] = 0
+	check(n.command({"p": foe, "verb": "gold", "res": 4}) != "", "navigatori: non si sceglie una risorsa che la riserva non ha")
+	n.bank[4] = metal_before
+	check(n.command({"p": foe, "verb": "gold", "res": 4}) == "" and n.actor() == me and n.command({"p": me, "verb": "gold", "res": 0}) == "" and n.actor() == foe and n.gold_pending(), "navigatori: una risorsa per comando, in qualunque ordine tra chi ne deve")
+	check(n.command({"p": foe, "verb": "gold", "res": 1}) == "" and not n.gold_pending() and n.actor() == me and n.hand[me] == PackedInt32Array([1, 0, 0, 0, 0]) and n.hand[foe] == PackedInt32Array([0, 1, 0, 0, 1]) and n.gold_taken[foe] == 2, "navigatori: scelte fatte, 1 all'avamposto e 2 alla città")
+	var bank_after: int = 0
+	for r: int in 5:
+		bank_after += n.bank[r]
+	check(bank_after == bank_before - 3 and n.command({"p": me, "verb": "gold", "res": 0}) != "" and n.command({"p": me, "verb": "end"}) == "", "navigatori: le risorse vengono dalla riserva, poi il turno riprende")
+	n.raider_hex = mine
+	n._produce(nb.token[mine])
+	check(not n.gold_pending(), "navigatori: il Razziatore ferma anche il Giacimento")
+	n.raider_hex = nb.waste
+
+	# I Frammenti: il primo avamposto su ognuno vale 2 punti in più, una volta per giocatore e per Frammento.
+	_nav_wipe(n, me)
+	var isle_a: int = -1
+	var isle_b: int = -1
+	for v: int in nb.vertex_pos.size():
+		var land: int = nb.vertex_island(v)
+		if land > 0 and isle_a < 0:
+			isle_a = v
+		elif land > 0 and isle_a >= 0 and land != nb.vertex_island(isle_a) and isle_b < 0:
+			isle_b = v
+	var land_a: int = nb.vertex_island(isle_a)
+	_nav_set_ship(n, me, nb.vertex_edges[isle_a][0])
+	n.hand[me] = PackedInt32Array([1, 1, 1, 1, 0])
+	check(n.outpost_spots(me).has(isle_a) and n.command({"p": me, "verb": "build_outpost", "at": isle_a}) == "" and n.points(me) == 3 and n.public_points(me) == 3 and n.island_bonus[me] == 2 and n.island_found(me, land_a), "navigatori: il primo avamposto su un Frammento vale 1 + 2 punti")
+	var second: int = -1
+	for v: int in nb.vertex_pos.size():
+		if nb.vertex_island(v) == land_a and n.spot_free(v) and second < 0:
+			second = v
+	_nav_set_ship(n, me, nb.vertex_edges[second][0])
+	n.hand[me] = PackedInt32Array([1, 1, 1, 1, 0])
+	check(n.command({"p": me, "verb": "build_outpost", "at": second}) == "" and n.points(me) == 4 and n.island_bonus[me] == 2, "navigatori: il secondo avamposto sullo stesso Frammento vale solo 1 punto")
+	_nav_set_ship(n, me, nb.vertex_edges[isle_b][0])
+	n.hand[me] = PackedInt32Array([1, 1, 1, 1, 0])
+	check(n.command({"p": me, "verb": "build_outpost", "at": isle_b}) == "" and n.points(me) == 7 and n.island_bonus[me] == 4, "navigatori: un altro Frammento, altri 2 punti")
+	_nav_set_ship(n, foe, nb.vertex_edges[isle_b][1])
+	var foe_spot: int = -1
+	for v: int in n.outpost_spots(foe):
+		if nb.vertex_island(v) == land_a:
+			foe_spot = v
+	var d: Dictionary = n.points_detail(me)
+	check(int(d["islands"]) == 4 and int(d["outposts"]) == 3 and int(d["outposts"]) + int(d["cities"]) + int(d["cards"]) + int(d["longest"]) + int(d["guard"]) + int(d["islands"]) == int(d["total"]) and int(d["total"]) == n.points(me) and int(n.points_detail(foe)["islands"]) == 0 and foe_spot == -1, "navigatori: i punti dei Frammenti stanno nel dettaglio e sommano al totale")
+
+	# Partite intere tra bot: finiscono tutte, il registro le ricostruisce, anche con eventi e meta a 13.
+	var done: int = 0
+	var replays: int = 0
+	var sums: int = 0
+	var ships: int = 0
+	var reached: int = 0
+	var differs: int = 0
+	for s: int in range(1, 13):
+		var m := TableGame.new(s)
+		m.command({"p": s % 4, "verb": "expansion", "id": 1})
+		if s % 2 == 0:
+			m.command({"p": 0, "verb": "events", "on": true})
+		if s % 3 == 0:
+			m.command({"p": 0, "verb": "goal", "points": 13})
+		if TableBot.play_out(m) <= 0:
+			continue
+		done += 1 if m.phase == TableGame.Phase.OVER and m.points(m.winner) >= m.goal else 0
+		var again: TableGame = TableGame.replay(s, m.record)
+		replays += 1 if again.digest() == m.digest() and again.expansion == 1 and again.events_on == (s % 2 == 0) and again.goal == (13 if s % 3 == 0 else 10) and again.board.island == m.board.island else 0
+		var without: Array[Dictionary] = []
+		for cmd: Dictionary in m.record:
+			if str(cmd["verb"]) != "expansion":
+				without.append(cmd)
+		differs += 1 if TableGame.replay(s, without).digest() != m.digest() else 0
+		var good: bool = true
+		var held: int = 0
+		for q: int in m.players:
+			var pd: Dictionary = m.points_detail(q)
+			good = good and int(pd["outposts"]) + int(pd["cities"]) + int(pd["cards"]) + int(pd["longest"]) + int(pd["guard"]) + int(pd["islands"]) == m.points(q)
+			good = good and m.gold_due[q] == 0 and m.ships_left[q] >= 0 and m.trails_left[q] >= 0
+			held += m.hand_total(q)
+			ships += m.ships_built(q)
+			reached += 1 if m.island_bonus[q] > 0 else 0
+		for r: int in 5:
+			held += m.bank[r]
+		var pieces: bool = true
+		for e: int in m.edge_owner.size():
+			pieces = pieces and (m.edge_ship[e] == 0 or (m.edge_owner[e] >= 0 and m.board.edge_sea(e))) and (m.edge_owner[e] == -1 or m.edge_ship[e] == 1 or m.board.edge_land(e))
+		for v: int in m.vertex_owner.size():
+			pieces = pieces and (m.vertex_owner[v] == -1 or m.board.vertex_land(v))
+		sums += 1 if good and held == 95 and pieces else 0
+	check(done == 12, "navigatori: dodici partite tra bot arrivano in fondo (%d)" % done)
+	check(replays == 12, "navigatori: stesso seme e stesso registro, stessa partita, anche con eventi e meta a 13 (%d)" % replays)
+	check(differs == 12, "navigatori: l'espansione entra nell'impronta della partita")
+	check(sums == 12, "navigatori: punti, risorse e pezzi tornano a fine partita (%d)" % sums)
+	check(ships > 0 and reached > 0, "navigatori: i bot lanciano Navette e raggiungono i Frammenti (%d Navette, %d arrivi)" % [ships, reached])
 	return true
 
 
