@@ -16,6 +16,8 @@ const GREEN: Color = Color(0.4, 1.0, 0.72)
 const RED: Color = Color("ff6b6b")
 const BACK: Color = Color("070a14")
 const BOX: Color = Color("141a2e")
+const CYAN: Color = Color("5ad6ff")
+const GLASS: Color = Color(0.06, 0.1, 0.18, 0.82)
 const HELP: Array[String] = [
 	"Vince chi arriva per primo a 10 punti.",
 	"Avamposto 1 punto, città 2 punti.",
@@ -381,7 +383,7 @@ func _after_command() -> void:
 
 
 func _layout() -> void:
-	_text_top = size.y - 196.0
+	_text_top = size.y - 182.0
 	var area := Rect2(8.0, 170.0, size.x - 16.0, _text_top - 176.0)
 	_side = minf(area.size.x / 9.9, area.size.y / 9.3)
 	_origin = area.get_center()
@@ -454,26 +456,76 @@ func _hit(rect: Rect2, action: Callable) -> void:
 
 
 ## Un pulsante disegnato: titolo, eventuale costo in risorse, e il suo rettangolo da toccare.
-func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primary: bool = false, cost: Array[int] = [], lit: bool = false) -> void:
-	var fill: Color = Color("e8c46a") if primary and enabled else (Color("2a3a66") if lit else Color("1c2440"))
-	_box(rect, fill if enabled or lit else Color("121728"), GOLD if lit else Color(0.55, 0.68, 1.0, 0.25))
-	var ink: Color = Color("1a1405") if primary and enabled else (INK if enabled or lit else Color("5a6480"))
+func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primary: bool = false, cost: Array[int] = [], lit: bool = false, icon: StringName = &"") -> void:
+	var live: bool = enabled or lit
+	var gold: bool = primary and enabled
+	var edge: Color = GOLD if gold else (CYAN if lit else Color(0.45, 0.68, 0.95, 0.42 if enabled else 0.16))
+	var fill: Color = Color(0.22, 0.16, 0.04, 0.9) if gold else (Color(0.07, 0.24, 0.34, 0.9) if lit else Color(0.07, 0.11, 0.19, 0.86 if enabled else 0.6))
+	_glass(rect, fill, edge, gold or lit)
+	var ink: Color = GOLD if gold else (INK if live else Color("5a6480"))
 	var has_cost: bool = not cost.is_empty()
-	_say(Vector2(rect.position.x, rect.get_center().y + (-2.0 if has_cost else 5.0)), title, 14, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	var label: String = title.to_upper()
+	if icon != &"":
+		_draw_icon(Vector2(rect.get_center().x, rect.position.y + 14.0), icon, CYAN if lit else ink)
+		_say(Vector2(rect.position.x, rect.position.y + 35.0), label, 11, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	else:
+		_say(Vector2(rect.position.x, rect.get_center().y + (-2.0 if has_cost else 5.0)), label, 15 if rect.size.y > 80.0 else 13, ink, true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 	if has_cost:
 		var parts: Array[Vector2i] = []
 		for r: int in cost.size():
 			if cost[r] > 0:
 				parts.append(Vector2i(r, cost[r]))
-		var step: float = 24.0
+		var step: float = 22.0
 		var x: float = rect.get_center().x - step * (parts.size() - 1) * 0.5
 		for part: Vector2i in parts:
 			var lacking: bool = game.hand[maxi(human, 0)][part.x] < part.y
-			draw_res(Vector2(x - 4.0, rect.end.y - 13.0), part.x, 5.0, RES_COLORS[part.x] if enabled or not lacking else Color(RES_COLORS[part.x], 0.35))
-			_say(Vector2(x + 3.0, rect.end.y - 8.0), str(part.y), 11, RED if lacking else ink)
+			draw_res(Vector2(x - 4.0, rect.end.y - 10.0), part.x, 4.5, RES_COLORS[part.x] if enabled or not lacking else Color(RES_COLORS[part.x], 0.35))
+			_say(Vector2(x + 3.0, rect.end.y - 6.0), str(part.y), 10, RED if lacking else ink)
 			x += step
-	if enabled or lit:
+	if not live and (has_cost or icon != &""):
+		# Un lucchetto: non te lo puoi permettere, o non è il momento.
+		var at: Vector2 = Vector2(rect.end.x - 12.0, rect.position.y + 12.0)
+		draw_arc(at + Vector2(0, -2.0), 3.0, PI, TAU, 8, Color("5a6480"), 1.5, true)
+		draw_rect(Rect2(at + Vector2(-4.0, -2.0), Vector2(8.0, 6.0)), Color("5a6480"))
+	if live:
 		_hit(rect, action)
+
+
+## Un pannello di vetro: fondo scuro traslucido, bordo sottile luminoso e, se serve, le staffe agli angoli.
+func _glass(rect: Rect2, fill: Color, edge: Color, brackets: bool = false, radius: int = 7) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.set_corner_radius_all(radius)
+	style.border_color = edge
+	style.set_border_width_all(1)
+	style.anti_aliasing = true
+	draw_style_box(style, rect)
+	draw_line(rect.position + Vector2(radius, 1.5), Vector2(rect.end.x - radius, rect.position.y + 1.5), Color(1, 1, 1, 0.07), 1.0)
+	if brackets:
+		var k: float = 7.0
+		var out: Rect2 = rect.grow(3.0)
+		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+			var c: Vector2 = out.position + out.size * corner
+			var dx: float = k if corner.x == 0.0 else -k
+			var dy: float = k if corner.y == 0.0 else -k
+			draw_polyline(PackedVector2Array([c + Vector2(dx, 0), c, c + Vector2(0, dy)]), edge, 1.5, true)
+
+
+## Le figurine dei pulsanti: sentiero, avamposto, città, carta.
+func _draw_icon(c: Vector2, kind: StringName, color: Color) -> void:
+	match kind:
+		&"trail":
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-11, 3), c + Vector2(7, -6), c + Vector2(11, -2), c + Vector2(-7, 7)]), color)
+		&"outpost":
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-7, 7), c + Vector2(-7, -1), c + Vector2(0, -7), c + Vector2(7, -1), c + Vector2(7, 7)]), color)
+		&"city":
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-10, 7), c + Vector2(-10, 0), c + Vector2(-2, 0), c + Vector2(-2, -4), c + Vector2(4, -8), c + Vector2(10, -4), c + Vector2(10, 7)]), color)
+		&"card":
+			draw_set_transform(c + Vector2(-3, 0), -0.25)
+			draw_rect(Rect2(-5, -7, 10, 14), Color(color, 0.55))
+			draw_set_transform(c + Vector2(3, 0), 0.2)
+			draw_rect(Rect2(-5, -7, 10, 14), color)
+			draw_set_transform(Vector2.ZERO)
 
 
 ## La forma di ogni risorsa: foglia, filo, chicco, mattone, lingotto.
@@ -518,20 +570,27 @@ func _draw() -> void:
 func _draw_top(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
-	_say(Vector2(12, 30), "Chi comincia?" if g.phase == TableGame.Phase.ORDER else ("Fondazione" if setup else "Turno %d" % g.turn), 20, INK, true)
+	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else ("FONDAZIONE" if setup else "TURNO %d" % g.turn)
+	_say(Vector2(14, 32), title, 22, INK, true)
 	var who: int = g.actor()
-	_say(Vector2(12, 50), "Tocca a te" if who == human else "Gioca %s" % g.names[who], 13, COLORS[who])
-	_button(Rect2(size.x - 76.0, 8.0, 66.0, 34.0), "Menu", true, func() -> void: menu_requested.emit())
-	_button(Rect2(size.x - 118.0, 8.0, 36.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help")
-	# I quattro giocatori: punti, risorse in mano, primati.
+	var mine: bool = who == human
+	var dot: Vector2 = Vector2(24.0 + _bold.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, 24.0)
+	draw_circle(dot, 5.0 + 1.5 * pulse, Color(CYAN, 0.25))
+	draw_circle(dot, 3.0, CYAN if mine else COLORS[who])
+	_say(Vector2(14, 51), "Tocca a te" if mine else "Gioca %s" % g.names[who], 13, CYAN if mine else COLORS[who])
+	_button(Rect2(size.x - 80.0, 10.0, 68.0, 34.0), "Menu", true, func() -> void: menu_requested.emit(), false, [], true)
+	_button(Rect2(size.x - 126.0, 10.0, 36.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help", false, [], true)
+	draw_line(Vector2(0, 58.5), Vector2(size.x, 58.5), Color(CYAN, 0.14), 1.0)
+	# I quattro giocatori: punti, risorse in mano, primati; sotto, la riga del loro colore.
 	var chip_w: float = (size.x - 16.0 - 18.0) / 4.0
 	for p: int in g.players:
-		var rect := Rect2(8.0 + p * (chip_w + 6.0), 60.0, chip_w, 46.0)
+		var rect := Rect2(8.0 + p * (chip_w + 6.0), 64.0, chip_w, 46.0)
 		_chip_pos[p] = rect.get_center()
 		var target: bool = what == &"victim" and g.raider_victims(_raid_hex, human).has(p)
-		_box(rect, BOX, Color(GREEN, 0.5 + 0.5 * pulse) if target else (COLORS[p] if p == who else Color(0, 0, 0, 0)))
-		_say(rect.position + Vector2(8, 17), g.names[p], 13, COLORS[p], true)
-		_say(rect.position + Vector2(0, 22), str(g.points(p) if p == human else g.public_points(p)), 22, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 8.0)
+		var turn: bool = p == who
+		_glass(rect, Color(0.07, 0.2, 0.3, 0.88) if turn else GLASS, Color(GREEN, 0.5 + 0.5 * pulse) if target else (Color(CYAN, 0.95) if turn else Color(0.45, 0.68, 0.95, 0.28)))
+		_say(rect.position + Vector2(8, 18), g.names[p].substr(0, 8).to_upper(), 12, INK, true)
+		_say(rect.position + Vector2(0, 23), str(g.points(p) if p == human else g.public_points(p)), 21, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 8.0)
 		var marks: String = "%d ris." % g.hand_total(p)
 		if g.phase == TableGame.Phase.ORDER:
 			marks = "tiro: %s" % (str(g.start_roll[p]) if g.start_roll[p] > 0 else ("—" if g.contenders.has(p) else "fuori"))
@@ -539,21 +598,25 @@ func _draw_top(what: StringName, pulse: float) -> void:
 			marks += " · S"
 		if g.guard_holder == p:
 			marks += " · G"
-		_say(rect.position + Vector2(8, 38), marks, 10, DIM)
+		_say(rect.position + Vector2(8, 35), marks, 10, DIM)
+		draw_rect(Rect2(rect.get_center().x - 16.0, rect.end.y - 3.0, 32.0, 3.0), COLORS[p])
 		if target:
 			_hit(rect, tap_player.bind(p))
-	# Le risorse della persona.
+	# Le risorse della persona: ogni riquadro ha il bordo del suo colore.
 	var me: int = maxi(human, 0)
-	var cell: float = (size.x - 16.0) / 5.0
+	var cell: float = (size.x - 16.0 + 6.0) / 5.0
 	for r: int in TableBoard.RES_COUNT:
-		var rect2 := Rect2(8.0 + r * cell, 112.0, cell - 4.0, 50.0)
-		_res_pos[r] = rect2.position + Vector2(18.0, 20.0)
+		var rect2 := Rect2(8.0 + r * cell, 116.0, cell - 6.0, 48.0)
+		_res_pos[r] = rect2.position + Vector2(17.0, 21.0)
 		var active: bool = what == &"discard" or what == &"pick"
-		_box(rect2, BOX, Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(0, 0, 0, 0))
-		draw_res(_res_pos[r], r, 8.0, RES_COLORS[r])
 		var count: int = g.hand[me][r] - (_discard[r] if what == &"discard" else 0)
-		_say(rect2.position + Vector2(34, 27), str(count), 20, INK, true)
-		_say(rect2.position + Vector2(0, 44), TableBoard.RES_NAMES[r], 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, rect2.size.x)
+		var tone: Color = RES_COLORS[r]
+		var has: bool = count > 0
+		_glass(rect2, Color(tone.r * 0.16, tone.g * 0.16, tone.b * 0.16 + 0.03, 0.88), Color(GREEN, 0.4 + 0.6 * pulse) if active else Color(tone, 0.75 if has else 0.25))
+		draw_res(_res_pos[r], r, 8.5, tone if has else Color(tone, 0.4))
+		draw_res(_res_pos[r] + Vector2(-2.0, -2.5), r, 3.5, Color(1, 1, 1, 0.35 if has else 0.12))
+		_say(rect2.position + Vector2(33, 28), str(count), 21, INK if has else DIM, true)
+		_say(rect2.position + Vector2(0, 42), TableBoard.RES_NAMES[r], 9, DIM, false, HORIZONTAL_ALIGNMENT_RIGHT, rect2.size.x - 6.0)
 		if active:
 			_hit(rect2, tap_resource.bind(r))
 
@@ -656,7 +719,8 @@ func _draw_board(what: StringName, pulse: float) -> void:
 	# I dadi dell'ultimo tiro: rotolano mezzo secondo, poi si fermano.
 	if g.dice != Vector2i.ZERO:
 		var rolling: bool = _time - _roll_time < 0.5
-		var base := Vector2(14.0, 176.0)
+		var base := Vector2(20.0, 180.0)
+		_glass(Rect2(12.0, 172.0, 90.0, 50.0), GLASS, Color(CYAN, 0.5), true)
 		for i: int in 2:
 			var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
 			var face := Rect2(base + Vector2(i * 40.0, 0.0) + shake, Vector2(34.0, 34.0))
@@ -665,7 +729,8 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			var value: int = (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y)
 			_draw_pips(face, value)
 		if not rolling:
-			_say(base + Vector2(84.0, 25.0), "= %d" % rolled, 22, RED if rolled == 7 else GOLD, true)
+			_glass(Rect2(27.0, 217.0, 60.0, 17.0), Color(0.05, 0.09, 0.16, 0.95), Color(CYAN, 0.5), false, 5)
+			_say(Vector2(27.0, 230.0), "TIRO: %d" % rolled, 10, RED if rolled == 7 else INK, true, HORIZONTAL_ALIGNMENT_CENTER, 60.0)
 
 
 ## I puntini di una faccia del dado.
@@ -753,15 +818,22 @@ func _message(what: StringName) -> String:
 
 
 func _draw_message(what: StringName) -> void:
-	var rect := Rect2(8.0, _text_top, size.x - 16.0, 62.0)
-	_box(rect, BOX, Color(GOLD, 0.6) if what != &"wait" else Color(0, 0, 0, 0))
-	var text: String = _note if _note != "" else _message(what)
-	draw_multiline_string(_font, rect.position + Vector2(10, 19), text, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 20.0, 13, 3, RED if _note != "" else INK)
+	var rect := Rect2(8.0, _text_top, size.x - 16.0, 48.0)
+	var alert: bool = _note != ""
+	var tone: Color = RED if alert else (CYAN if what != &"wait" else Color(0.45, 0.68, 0.95, 0.5))
+	_glass(rect, GLASS, Color(tone, 0.45))
+	draw_rect(Rect2(rect.position + Vector2(0, 5), Vector2(3.0, rect.size.y - 10.0)), tone)
+	var c: Vector2 = rect.position + Vector2(20.0, rect.size.y * 0.5)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -8), c + Vector2(9, 7), c + Vector2(-9, 7)]), tone)
+	_say(c + Vector2(-2.5, 5.0), "!", 11, Color("07101c"), true)
+	var text: String = _note if alert else _message(what)
+	var one_line: bool = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= rect.size.x - 46.0
+	draw_multiline_string(_font, rect.position + Vector2(36, 29 if one_line else 20), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 46.0, 13, 2, RED if alert else INK)
 
 
 func _draw_buttons(what: StringName) -> void:
 	var g: TableGame = game
-	var top: float = _text_top + 70.0
+	var top: float = _text_top + 56.0
 	var w: float = size.x - 16.0
 	if what == &"answer":
 		_draw_offer(top, w)
@@ -786,13 +858,13 @@ func _draw_buttons(what: StringName) -> void:
 	var free: bool = what != &"trail" or g.free_trails == 0
 	var bw: float = (w - 18.0) / 4.0
 	_button(Rect2(8.0, top, bw, 54.0), "Sentiero", not busy and g.trails_left[human] > 0 and (g.free_trails > 0 or g.can_pay(human, TableGame.COST_TRAIL)),
-		arm.bind(&"trail"), false, TableGame.COST_TRAIL, what == &"trail")
+		arm.bind(&"trail"), false, TableGame.COST_TRAIL, what == &"trail", &"trail")
 	_button(Rect2(8.0 + (bw + 6.0), top, bw, 54.0), "Avamposto", not busy and free and g.outposts_left[human] > 0 and g.can_pay(human, TableGame.COST_OUTPOST),
-		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost")
+		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
 	_button(Rect2(8.0 + (bw + 6.0) * 2.0, top, bw, 54.0), "Città", not busy and free and g.cities_left[human] > 0 and g.can_pay(human, TableGame.COST_CITY) and not g.city_spots(human).is_empty(),
-		arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city")
+		arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city", &"city")
 	_button(Rect2(8.0 + (bw + 6.0) * 3.0, top, bw, 54.0), "Carta", not busy and free and not g.deck.is_empty() and g.can_pay(human, TableGame.COST_DEV),
-		func() -> void: send({"p": human, "verb": "buy_dev"}), false, TableGame.COST_DEV)
+		func() -> void: send({"p": human, "verb": "buy_dev"}), false, TableGame.COST_DEV, false, &"card")
 	var cw: float = (w - 12.0) / 3.0
 	_button(Rect2(8.0, top + 60.0, cw, 52.0), "Scambia", not busy and free, func() -> void:
 		_give = [0, 0, 0, 0, 0]
