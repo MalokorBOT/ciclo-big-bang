@@ -4,6 +4,9 @@ extends SceneTree
 ## Dopo i due numeri, in qualunque ordine: "eventi" accende gli eventi cosmici sul 7, "navigatori" l'espansione Navigatori,
 ## "cavalieri" l'espansione Città e Cavalieri (che esclude le altre due), "esploratori" l'espansione Pirati ed
 ## Esploratori (esclude le altre; dopo si può scrivere "missioni0".."missioni3" per accenderne meno di tre).
+## "giocatori5" o "giocatori6" gioca il gioco base in 5 o 6 sulla plancia grande (anche con "eventi"; non con le espansioni).
+
+const NAMES: Array[String] = ["Tu", "Vael", "Orin", "Sita", "Nemi", "Kade"]
 
 
 func _initialize() -> void:
@@ -15,15 +18,27 @@ func _initialize() -> void:
 	var with_knights: bool = false
 	var with_explorers: bool = false
 	var mission_count: int = -1
+	var seats: int = 4
 	for i: int in range(2, args.size()):
+		if args[i].begins_with("giocatori"):
+			seats = clampi(int(args[i].substr(9)), 2, TableGame.MAX_PLAYERS)
 		with_explorers = with_explorers or args[i] == "esploratori"
 		if args[i].begins_with("missioni"):
 			mission_count = int(args[i].substr(8))
 		with_events = with_events or args[i] == "eventi"
 		with_ships = with_ships or args[i] == "navigatori"
 		with_knights = with_knights or args[i] == "cavalieri"
+	if seats >= TableGame.BIG_FROM and (with_ships or with_knights or with_explorers):
+		print("Con 5 o 6 giocatori si gioca solo il gioco base: le espansioni sono per 2-4 giocatori.")
+		quit(1)
+		return
+	var seat_names := PackedStringArray(NAMES.slice(0, seats))
 	var fired: int = 0
-	var wins := PackedInt32Array([0, 0, 0, 0])
+	var wins := PackedInt32Array()
+	wins.resize(seats)
+	var extra_builds: int = 0
+	var extra_passes: int = 0
+	var extra_phases: int = 0
 	var turns: Array[int] = []
 	var stuck: int = 0
 	var replay_bad: int = 0
@@ -58,7 +73,7 @@ func _initialize() -> void:
 	var x_win := PackedInt32Array([0, 0, 0, 0])
 	var started: int = Time.get_ticks_msec()
 	for k: int in games:
-		var g := TableGame.new(first + k)
+		var g := TableGame.new(first + k, seat_names)
 		if with_events:
 			g.command({"p": 0, "verb": "events", "on": true})
 		if with_ships:
@@ -76,7 +91,7 @@ func _initialize() -> void:
 		wins[g.winner] += 1
 		fired += 0 if g.last_event.is_empty() else 1
 		turns.append(g.turn)
-		if TableGame.replay(first + k, g.record).digest() != g.digest():
+		if TableGame.replay(first + k, g.record, seat_names).digest() != g.digest():
 			replay_bad += 1
 		var someone: bool = false
 		for q: int in g.players:
@@ -98,6 +113,16 @@ func _initialize() -> void:
 		for t: int in TableKnights.GOODS:
 			metropolises += 1 if g.metro_holder[t] >= 0 else 0
 		left_pending += 0 if g.pending.is_empty() else 1
+		if g.big():
+			# Si rigioca il registro per contare che cosa succede nella costruzione straordinaria.
+			var extra_log: TableGame = TableGame.new(first + k, seat_names)
+			for cmd: Dictionary in g.record:
+				var was_extra: bool = extra_log.phase == TableGame.Phase.EXTRA
+				if was_extra:
+					extra_passes += 1 if str(cmd["verb"]) == "pass" else 0
+					extra_builds += 1 if str(cmd["verb"]) != "pass" else 0
+				extra_log.command(cmd)
+				extra_phases += 1 if not was_extra and extra_log.phase == TableGame.Phase.EXTRA else 0
 		if with_explorers:
 			x_ships += g.xship_owner.size()
 			var won: Dictionary = g.points_detail(g.winner)
@@ -115,7 +140,7 @@ func _initialize() -> void:
 				x_credits += g.credits_earned[q]
 				x_plasma += g.plasma_delivered[q]
 				x_spice += g.spice_delivered[q]
-			var fight_log: TableGame = TableGame.new(first + k)
+			var fight_log: TableGame = TableGame.new(first + k, seat_names)
 			for cmd: Dictionary in g.record:
 				var verb: String = str(cmd["verb"])
 				x_landed += 1 if verb == "land" else 0
@@ -129,8 +154,11 @@ func _initialize() -> void:
 	turns.sort()
 	print("Partite: %d, bloccate: %d, registro che non torna: %d, tempo %.1f s" % [games, stuck, replay_bad, (Time.get_ticks_msec() - started) / 1000.0])
 	if not turns.is_empty():
-		print("Turni: minimo %d, mediano %d, massimo %d (un giro = 4 turni)" % [turns[0], turns[turns.size() / 2], turns[turns.size() - 1]])
+		print("Turni: minimo %d, mediano %d, massimo %d (un giro = %d turni)" % [turns[0], turns[turns.size() / 2], turns[turns.size() - 1], seats])
 	print("Vittorie per posto: %s" % [wins])
+	if seats >= TableGame.BIG_FROM and not turns.is_empty():
+		var big_games: float = float(turns.size())
+		print("In %d sulla plancia grande: costruzioni straordinarie per partita %.1f (fasi aperte %.1f, passi %.1f)" % [seats, extra_builds / big_games, extra_phases / big_games, extra_passes / big_games])
 	if with_events:
 		print("Eventi cosmici accesi: partite con almeno un evento %d" % fired)
 	if with_ships and not turns.is_empty():

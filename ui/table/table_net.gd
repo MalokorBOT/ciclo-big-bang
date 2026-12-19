@@ -22,7 +22,17 @@ var host: bool = false
 var playing: bool = false
 ## Le regole scelte da chi guida la stanza: points, events, expansion.
 var options: Dictionary = {}
+## Il server è ancora quello vecchio (non conosce regole della stanza né chat): le regole le manda chi guida come
+## primo comando della partita e la chat viaggia insieme ai comandi. Non entrano nel registro della partita.
+var legacy: bool = false
 
+var _wanted: Dictionary = {"points": 0, "events": false, "expansion": 0}
+var _held: Array = []
+var _names := PackedStringArray()
+var _tones: Array = []
+var _seat: int = -1
+## Con il server vecchio: i posti lasciati mentre si aspettavano le regole (li giocherà un bot).
+var _gone: Array[int] = []
 var _ws: WebSocketPeer
 var _outbox: Array[String] = []
 var _was_open: bool = false
@@ -62,11 +72,20 @@ func set_color(index: int) -> void:
 
 
 func set_options(points: int, events: bool, expansion: int = 0) -> void:
+	_wanted = {"points": points, "events": events, "expansion": expansion}
 	_send({"t": "options", "points": points, "events": events, "expansion": expansion})
+	if legacy:
+		options = _wanted.duplicate()
+		room_changed.emit()
 
 
 func start_game() -> void:
 	_send({"t": "start"})
+
+
+## Finita la partita, chi guida riporta tutti nella sala d'attesa (rivincita con gli stessi amici).
+func back_to_room() -> void:
+	_send({"t": "lobby"})
 
 
 func send_cmd(cmd: Dictionary) -> void:
@@ -74,7 +93,10 @@ func send_cmd(cmd: Dictionary) -> void:
 
 
 func send_chat(text: String) -> void:
-	_send({"t": "chat", "text": text})
+	if legacy and playing and _seat >= 0:
+		_send({"t": "cmd", "cmd": {"p": _seat, "verb": "net_chat", "text": text.left(120)}})
+	else:
+		_send({"t": "chat", "text": text})
 
 
 func leave() -> void:
@@ -89,6 +111,11 @@ func leave() -> void:
 	you = -1
 	host = false
 	playing = false
+	legacy = false
+	_held.clear()
+	_gone.clear()
+	_seat = -1
+	_wanted = {"points": 0, "events": false, "expansion": 0}
 
 
 func _open() -> void:
@@ -134,22 +161,72 @@ func _receive(message: Dictionary) -> void:
 			you = int(message.get("you", -1))
 			host = bool(message.get("host", false))
 			playing = bool(message.get("playing", false))
-			options = message.get("options", {})
+			legacy = not message.has("options")
+			options = _wanted.duplicate() if legacy else message.get("options", {})
 			room_changed.emit()
 		"start":
+			# Un secondo «start» per la stessa partita (doppio tocco con il server vecchio) non la ricomincia.
+			if playing and _held.is_empty() and _seat >= 0:
+				return
 			playing = true
+			_gone.clear()
 			host = bool(message.get("host", false))
 			var bots: Array = message.get("bots", [])
 			var tones: Array = message.get("colors", [])
-			started.emit(int(message.get("seed", 1)), PackedStringArray(message.get("names", [])), int(message.get("seat", 0)), bots, tones, message.get("options", {}))
+			_names = PackedStringArray(message.get("names", []))
+			_tones = tones
+			_seat = int(message.get("seat", 0))
+			if message.has("options"):
+				started.emit(int(message.get("seed", 1)), _names, _seat, bots, tones, message.get("options", {}))
+			else:
+				# Server vecchio: la partita comincia quando arrivano le regole di chi guida la stanza.
+				legacy = true
+				_held = [int(message.get("seed", 1)), bots]
+				if host:
+					_send({"t": "cmd", "cmd": {"p": _seat, "verb": "net_rules", "points": int(_wanted["points"]),
+						"events": bool(_wanted["events"]), "expansion": int(_wanted["expansion"])}})
 		"cmd":
 			var cmd: Variant = message.get("cmd")
 			if cmd is Dictionary:
-				command_received.emit(cmd)
+				_command(cmd)
 		"chat":
 			chat_received.emit(str(message.get("name", "")), int(message.get("color", 0)), str(message.get("text", "")))
 		"left":
 			host = bool(message.get("host", false))
-			seat_left.emit(int(message.get("seat", -1)))
+			if not _held.is_empty():
+				# Si aspettano ancora le regole: il posto lasciato lo terrà un bot, e se adesso guidi tu le mandi tu.
+				_gone.append(int(message.get("seat", -1)))
+				if host:
+					_send({"t": "cmd", "cmd": {"p": _seat, "verb": "net_rules", "points": int(_wanted["points"]),
+						"events": bool(_wanted["events"]), "expansion": int(_wanted["expansion"])}})
+			else:
+				seat_left.emit(int(message.get("seat", -1)))
+		"notice":
+			chat_received.emit("Server", 0, str(message.get("text", "")))
 		"error":
 			failed.emit(str(message.get("text", "Errore.")))
+
+
+## I comandi che arrivano dal server: quelli di servizio (regole e chat con il server vecchio) si fermano qui.
+func _command(cmd: Dictionary) -> void:
+	var verb: String = str(cmd.get("verb", ""))
+	if verb == "net_rules":
+		if not _held.is_empty():
+			var asked: int = int(cmd.get("points", 0))
+			var rules: Dictionary = {"points": 0 if asked <= 0 else clampi(asked, 5, 20), "events": bool(cmd.get("events", false)),
+				"expansion": clampi(int(cmd.get("expansion", 0)), 0, 3)}
+			options = rules
+			var held: Array = _held
+			_held = []
+			var bots: Array = (held[1] as Array).duplicate()
+			for gone: int in _gone:
+				if gone >= 0 and gone < bots.size():
+					bots[gone] = true
+			_gone.clear()
+			started.emit(int(held[0]), _names, _seat, bots, _tones, rules)
+	elif verb == "net_chat":
+		var p: int = int(cmd.get("p", -1))
+		if p >= 0 and p < _names.size():
+			chat_received.emit(_names[p], int(_tones[p]) if p < _tones.size() else 0, str(cmd.get("text", "")).left(120))
+	elif _held.is_empty():
+		command_received.emit(cmd)

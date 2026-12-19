@@ -35,7 +35,23 @@ static func next_command(g: TableGame, p: int) -> Dictionary:
 			return _raid(g, p)
 		TableGame.Phase.MAIN:
 			return _main(g, p)
+		TableGame.Phase.EXTRA:
+			return _extra(g, p)
 	return {}
+
+
+## Costruzione straordinaria (5 e 6 giocatori): costruisce la cosa più importante che può pagare, altrimenti passa.
+static func _extra(g: TableGame, p: int) -> Dictionary:
+	for t: Array in _targets(g, p):
+		var cost: Array[int] = t[1]
+		if g.can_pay(p, cost):
+			return _do(g, p, t[0])
+	# Troppe risorse in mano sono un rischio con il 7: meglio una rotta.
+	if g.hand_total(p) > TableGame.HAND_LIMIT and g.can_pay(p, g.trail_cost(p)) and g.trails_left[p] > 0:
+		var edge: int = _best_edge(g, p, g.trail_edges(p))
+		if edge >= 0:
+			return {"p": p, "verb": "build_trail", "at": edge}
+	return {"p": p, "verb": "pass"}
 
 
 ## Vero se il rivale `q` accetta lo scambio proposto da `proposer`: riceve `give` e cede `take`.
@@ -72,6 +88,9 @@ static func play_out(g: TableGame, max_commands: int = 20000) -> int:
 			cmd = {"p": p, "verb": "end"}
 		var why: String = g.command(cmd)
 		if why != "":
+			if g.phase == TableGame.Phase.EXTRA and g.command({"p": p, "verb": "pass"}) == "":
+				count += 1
+				continue
 			if g.phase != TableGame.Phase.MAIN or g.command({"p": p, "verb": "end"}) != "":
 				push_error("Bot bloccato: %s (%s)" % [why, cmd])
 				return -1
@@ -162,7 +181,8 @@ static func _discard(g: TableGame, p: int) -> Array:
 ## Il Razziatore va dove fa più danno a chi è avanti, mai sulle proprie caselle.
 static func _raid(g: TableGame, p: int) -> Dictionary:
 	var best: int = -1
-	var best_score: float = -1.0
+	# Si parte più in basso di ogni punteggio: se tutte le caselle toccano un proprio pezzo se ne sceglie comunque una.
+	var best_score: float = -1.0e9
 	for h: int in g.board.hexes.size():
 		if not g.raider_allowed(h):
 			continue

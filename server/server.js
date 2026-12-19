@@ -4,9 +4,11 @@ const http = require('http');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8787;
+// Posti a tavola: almeno 4 (i vuoti li gioca un bot), fino a 6 persone (solo gioco base).
 const SEATS = 4;
+const MAX_SEATS = 6;
 const COLORS = 6;
-const BOT_NAMES = ['Vael', 'Orin', 'Sita', 'Nemi'];
+const BOT_NAMES = ['Vael', 'Orin', 'Sita', 'Nemi', 'Kaan', 'Mira'];
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const rooms = new Map();
 
@@ -25,6 +27,32 @@ function newCode() {
 function cleanName(name) {
   const text = String(name || '').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 12);
   return text || 'Giocatore';
+}
+
+// Due persone con lo stesso nome nella stessa stanza: la seconda diventa «Nome 2».
+function uniqueName(room, name) {
+  const taken = room ? room.members.map((m) => m.name) : [];
+  if (!taken.includes(name)) return name;
+  for (let n = 2; ; n++) {
+    const other = name.slice(0, 10) + ' ' + n;
+    if (!taken.includes(other)) return other;
+  }
+}
+
+// Un comando della partita porta solo numeri, testi brevi, sì/no e liste di questi: niente oggetti annidati.
+function cleanCmd(cmd) {
+  if (typeof cmd !== 'object' || cmd === null || Array.isArray(cmd)) return null;
+  const out = {};
+  const keys = Object.keys(cmd);
+  if (keys.length > 16) return null;
+  for (const key of keys) {
+    const value = cmd[key];
+    const plain = (v) => typeof v === 'number' ? Number.isFinite(v) : (typeof v === 'boolean' || (typeof v === 'string' && v.length <= 120));
+    if (plain(value)) out[key] = value;
+    else if (Array.isArray(value) && value.length <= 16 && value.every((v) => typeof v === 'number' && Number.isFinite(v))) out[key] = value;
+    else return null;
+  }
+  return typeof out.verb === 'string' ? out : null;
 }
 
 // Chi comanda la stanza: in sala d'attesa il primo entrato, in partita il posto più basso con una persona.
@@ -51,8 +79,11 @@ function startGame(room) {
   room.playing = true;
   room.seats = [];
   const names = [];
-  const colors = room.members.slice(0, SEATS).map((m) => m.color);
-  for (let seat = 0; seat < SEATS; seat++) {
+  const count = Math.min(MAX_SEATS, Math.max(SEATS, room.members.length));
+  const colors = room.members.slice(0, count).map((m) => m.color);
+  // In 5 o 6 si gioca solo il gioco base.
+  const options = count > SEATS ? { ...room.options, expansion: 0 } : room.options;
+  for (let seat = 0; seat < count; seat++) {
     const member = room.members[seat] || null;
     room.seats.push(member);
     names.push(member ? member.name : BOT_NAMES[seat - room.members.length] || 'Bot');
@@ -62,7 +93,7 @@ function startGame(room) {
   const seed = 1 + Math.floor(Math.random() * 2000000000);
   const bots = room.seats.map((member) => !member);
   room.members.forEach((member) => {
-    send(member.ws, { t: 'start', seed, names, colors, seat: member.seat, bots, host: member === hostOf(room), options: room.options });
+    send(member.ws, { t: 'start', seed, names, colors, seat: member.seat, bots, host: member === hostOf(room), options });
   });
 }
 
@@ -90,7 +121,7 @@ function onMessage(member, message) {
     case 'create': {
       if (room) leave(member);
       member.name = cleanName(message.name);
-      const created = { code: newCode(), members: [member], seats: [], playing: false, options: { points: 10, events: false, expansion: 0 } };
+      const created = { code: newCode(), members: [member], seats: [], playing: false, options: { points: 0, events: false, expansion: 0 } };
       rooms.set(created.code, created);
       member.room = created;
       member.seat = -1;
@@ -103,8 +134,8 @@ function onMessage(member, message) {
       const target = rooms.get(String(message.code || '').toUpperCase().trim());
       if (!target) return send(member.ws, { t: 'error', text: 'Stanza non trovata. Controlla il codice.' });
       if (target.playing) return send(member.ws, { t: 'error', text: 'La partita è già cominciata.' });
-      if (target.members.length >= SEATS) return send(member.ws, { t: 'error', text: 'La stanza è piena.' });
-      member.name = cleanName(message.name);
+      if (target.members.length >= MAX_SEATS) return send(member.ws, { t: 'error', text: 'La stanza è piena.' });
+      member.name = uniqueName(target, cleanName(message.name));
       member.room = target;
       member.seat = -1;
       member.color = freeColor(target, target.members.map((m) => m.color));
@@ -126,22 +157,35 @@ function onMessage(member, message) {
       if (!room || room.playing || hostOf(room) !== member) return;
       const points = Number(message.points);
       const expansion = Number(message.expansion);
-      room.options = { points: Number.isInteger(points) && points >= 5 && points <= 20 ? points : 10, events: message.events === true,
-        expansion: Number.isInteger(expansion) && expansion >= 0 && expansion <= 3 ? expansion : 0 };
+      const chosen = Number.isInteger(expansion) && expansion >= 0 && expansion <= 3 ? expansion : 0;
+      // Con Città e Cavalieri e con Pirati ed Esploratori gli eventi cosmici sul 7 non ci sono.
+      room.options = { points: Number.isInteger(points) && (points === 0 || (points >= 5 && points <= 20)) ? points : 0,
+        events: message.events === true && chosen < 2, expansion: chosen };
       tellRoom(room);
       break;
     }
     case 'start':
-      if (room && hostOf(room) === member) startGame(room);
+      // Un doppio tocco su «Inizia» non deve far partire due partite.
+      if (room && !room.playing && hostOf(room) === member) startGame(room);
+      break;
+    case 'lobby':
+      // Finita la partita, chi guida riporta tutti nella sala d'attesa per la rivincita.
+      if (room && room.playing && hostOf(room) === member) {
+        room.playing = false;
+        room.seats = [];
+        room.members.forEach((m) => { m.seat = -1; });
+        tellRoom(room);
+      }
       break;
     case 'cmd': {
-      if (!room || !room.playing || typeof message.cmd !== 'object' || message.cmd === null) return;
-      const seat = Number(message.cmd.p);
-      if (!Number.isInteger(seat) || seat < 0 || seat >= SEATS) return;
+      const cmd = cleanCmd(message.cmd);
+      if (!room || !room.playing || !cmd) return;
+      const seat = Number(cmd.p);
+      if (!Number.isInteger(seat) || seat < 0 || seat >= room.seats.length) return;
       // Ognuno comanda il suo posto; i posti dei bot li comanda solo chi guida la stanza.
       const owner = room.seats[seat];
       if (owner ? owner !== member : hostOf(room) !== member) return;
-      room.members.forEach((m) => send(m.ws, { t: 'cmd', cmd: message.cmd }));
+      room.members.forEach((m) => send(m.ws, { t: 'cmd', cmd }));
       break;
     }
     case 'chat': {
@@ -164,18 +208,36 @@ const server = http.createServer((request, response) => {
 const sockets = new WebSocketServer({ server, maxPayload: 4096 });
 
 sockets.on('connection', (ws) => {
-  const member = { ws, name: 'Giocatore', room: null, seat: -1, color: 0, count: 0, since: Date.now() };
+  const member = { ws, name: 'Giocatore', room: null, seat: -1, color: 0, count: 0, since: Date.now(), alive: true };
+  ws.on('pong', () => { member.alive = true; });
   ws.on('message', (data) => {
+    member.alive = true;
     // Un limite semplice: al massimo 60 messaggi al secondo per collegamento.
     const now = Date.now();
     if (now - member.since > 1000) { member.since = now; member.count = 0; }
-    if (++member.count > 60) return;
+    if (++member.count > 60) {
+      if (member.count === 61) send(ws, { t: 'notice', text: 'Troppi messaggi in un secondo: l\'ultima mossa non è arrivata.' });
+      return;
+    }
     let message;
     try { message = JSON.parse(data.toString()); } catch (error) { return; }
     if (message && typeof message === 'object') onMessage(member, message);
   });
   ws.on('close', () => leave(member));
   ws.on('error', () => leave(member));
+});
+
+// Un telefono che si spegne senza chiudere il collegamento: dopo 30 secondi senza risposta si lascia la stanza.
+setInterval(() => {
+  sockets.clients.forEach((ws) => {
+    if (ws.isDead) return ws.terminate();
+    ws.isDead = true;
+    ws.ping();
+  });
+}, 30000);
+sockets.on('connection', (ws) => {
+  ws.on('pong', () => { ws.isDead = false; });
+  ws.on('message', () => { ws.isDead = false; });
 });
 
 server.listen(PORT, () => console.log('Stanze in ascolto sulla porta ' + PORT));

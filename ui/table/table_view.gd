@@ -38,8 +38,12 @@ var human: int = 0
 var bot_delay: float = 0.5
 ## Lo stile delle caselle: 1 = pianeti dipinti (predefinito), 0 = terreni sul pianeta. Si sceglie nelle opzioni.
 static var tile_style: int = 1
+## Quanti giocatori nella partita da soli (4, 5 o 6: oltre 4 solo il gioco base). Si sceglie in «Configurazione partita».
+static var match_seats: int = 4
+const SOLO_NAMES: Array[String] = ["Tu", "Vael", "Orin", "Sita", "Kaan", "Mira"]
 ## Le regole della prossima partita da soli, scelte nel menu: punti per vincere ed eventi cosmici sul 7.
-static var match_points: int = 10
+## La meta scelta dal menu: 0 è la classica della variante.
+static var match_points: int = 0
 static var match_events: bool = false
 ## L'espansione della prossima partita da soli: 0 gioco base, 1 Navigatori, 2 Città e Cavalieri, 3 Pirati ed Esploratori.
 static var match_expansion: int = 0
@@ -92,6 +96,8 @@ const ART_CITY: Texture2D = preload("res://assets/table/city.png")
 const ART_RAIDER: Texture2D = preload("res://assets/table/raider.png")
 ## Il colore di ogni posto.
 var colors: Array[Color] = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
+var _last_names := PackedStringArray(["Tu", "Vael", "Orin", "Sita"])
+var _last_rules: Dictionary = {}
 ## Partita in rete: i comandi passano dal server e si applicano quando tornano, uguali per tutti.
 ## `bot_seats` dice quali posti gioca un bot; li muove solo chi guida la stanza (`net.host`).
 var net: TableNet
@@ -102,7 +108,14 @@ var net_pending: int = 0
 ## Quando è partito l'ultimo comando ancora senza risposta: dopo dieci secondi si smette di aspettarlo.
 var _pending_since: float = 0.0
 var _offer_left: Array[int] = []
-var _offer_hand := PackedInt32Array()
+var _offer_hand: Array = []
+## Vero mentre la mia proposta gira il tavolo in rete.
+var _offer_open: bool = false
+## Dopo «Due rotte» in rete: dopo la prima Navetta gratis si resta nel modo Navetta.
+var _keep_ship: bool = false
+## Esploratori: la casella da scegliere quando la Navetta ne tocca più d'una.
+var _xhex_verb: String = ""
+var _xhex_opts := PackedInt32Array()
 
 var _font: Font
 var _bold: Font
@@ -110,11 +123,24 @@ var _time: float = 0.0
 var _wait: float = 0.0
 var _side: float = 30.0
 var _origin := Vector2.ZERO
+## Lente sulla plancia: ingrandimento (1 = tutta la plancia), spostamento, e il riquadro che la plancia occupa.
+const ZOOM_MAX: float = 2.6
+var _zoom: float = 1.0
+var _pan := Vector2.ZERO
+var _area := Rect2()
+var _fit_board: TableBoard
+var _fit_box := Rect2(-5, -5, 10, 10)
+## Il tocco in corso: dove è cominciato, se è diventato un trascinamento, le dita sullo schermo.
+var _press_at := Vector2(-1, -1)
+var _dragged: bool = false
+var _fingers: Dictionary[int, Vector2] = {}
+var _pinch_from: float = 0.0
+var _pinch_zoom: float = 1.0
 var _mode: StringName = &""
 var _note: String = ""
 var _hits: Array[Dictionary] = []
 var _res_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
-var _chip_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _chip_pos: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var _fly: Array[Dictionary] = []
 var _seen_roll: int = 0
 var _roll_time: float = -10.0
@@ -221,6 +247,12 @@ func _ready() -> void:
 	_chat_edit.visible = false
 	_chat_edit.theme = UiTheme.make()
 	_chat_edit.text_submitted.connect(func(_text: String) -> void: _chat_send(_chat_edit.text))
+	if OS.has_feature("web"):
+		_chat_edit.focus_entered.connect(func() -> void:
+			var answer: Variant = JavaScriptBridge.eval("prompt('Messaggio', '')")
+			if answer is String:
+				_chat_send(str(answer).left(120))
+			_chat_edit.release_focus.call_deferred())
 	add_child(_chat_edit)
 
 
@@ -242,8 +274,15 @@ func _chat_send(text: String) -> void:
 	_chat_edit.text = ""
 
 
+## Vero mentre il menu sta sopra il tavolo: la musica del tavolo tace (suona quella del menu).
+var menu_open: bool = false:
+	set(value):
+		menu_open = value
+		_sync_music()
+
+
 func _sync_music() -> void:
-	var want: bool = is_visible_in_tree() and game != null
+	var want: bool = is_visible_in_tree() and game != null and not menu_open
 	if want and not _music.playing:
 		_music.play()
 	elif not want and _music.playing:
@@ -271,6 +310,8 @@ func go_offline(why: String) -> void:
 	online = false
 	net_pending = 0
 	_offer_left.clear()
+	_offer_open = false
+	_keep_ship = false
 	_note = why + " Continui contro i bot."
 
 
@@ -291,22 +332,45 @@ func receive(cmd: Dictionary) -> void:
 		net_pending = maxi(net_pending - 1, 0)
 		_pending_since = _time
 	var why: String = game.command(clean)
+	var verb: String = str(clean.get("verb", ""))
 	if why != "":
 		if p == human:
 			_note = why
-		elif _is_bot(p) and net.host and game.phase == TableGame.Phase.MAIN and game.offer.is_empty():
-			_net_send({"p": p, "verb": "end"})
+			_keep_ship = false
+			if verb == "offer" and _offer_open:
+				_offer_open = false
+				_offer_left.clear()
+				_trade_note = why
+		elif _is_bot(p) and net.host and game.offer.is_empty() and not _bot_rescue(p).is_empty():
+			_net_send(_bot_rescue(p))
 	elif p == human:
 		_note = ""
-		_mode = &""
+		_mode = &"ship" if _keep_ship and verb == "build_ship" and game.free_trails > 0 else &""
+		_keep_ship = false
 	_after_command()
 	# La mia proposta gira il tavolo: dopo un no passa al prossimo.
-	if not _offer_left.is_empty() and game.offer.is_empty() and str(clean.get("verb", "")) == "answer":
-		if game.hand[human] != _offer_hand:
+	if _offer_open and game.offer.is_empty() and verb == "answer":
+		if _held_all() != _offer_hand:
+			_offer_open = false
 			_offer_left.clear()
 			_panel = &""
+		elif _offer_left.is_empty():
+			_offer_open = false
+			_trade_note = "Nessuno accetta. Prova a offrire di più o a chiedere altro."
 		else:
 			_offer_next()
+
+
+## Il comando di riserva quando la mossa di un bot è stata rifiutata: così la partita non si ferma.
+func _bot_rescue(p: int) -> Dictionary:
+	match game.phase:
+		TableGame.Phase.MAIN:
+			return {"p": p, "verb": "end"}
+		TableGame.Phase.EXTRA:
+			return {"p": p, "verb": "pass"}
+		TableGame.Phase.ROLL:
+			return {"p": p, "verb": "roll"}
+	return {}
 
 
 func _is_bot(p: int) -> bool:
@@ -338,6 +402,10 @@ func _ints(value: Variant) -> Variant:
 
 func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0, rules: Dictionary = {}) -> void:
 	game = TableGame.new(game_seed, names)
+	# Per «Stesso seme» e «Rivincita»: gli stessi nomi e le stesse regole della partita appena giocata.
+	_last_names = names
+	_last_rules = {"points": int(rules.get("points", match_points)), "events": bool(rules.get("events", match_events)),
+		"expansion": int(rules.get("expansion", match_expansion))}
 	var wanted: int = clampi(int(rules.get("expansion", match_expansion)), 0, 3)
 	if wanted > 0:
 		game.command({"p": 0, "verb": "expansion", "id": wanted})
@@ -349,20 +417,27 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 	_card = {}
 	_attack_seen = 0
 	_attack_time = -10.0
-	# Con Città e Cavalieri la meta classica è 13: il 10 del gioco base si lascia salire da solo.
-	var target: int = clampi(int(rules.get("points", match_points)), 5, 20)
-	if not (wanted >= 2 and target == 10):
-		game.command({"p": 0, "verb": "goal", "points": target})
+	# Meta 0 = la classica della variante (10, 13 con Città e Cavalieri, 17 con Pirati ed Esploratori).
+	var target: int = int(rules.get("points", match_points))
+	if target > 0:
+		game.command({"p": 0, "verb": "goal", "points": clampi(target, 5, 20)})
 	_ship_sel = -1
 	_sail_queue.clear()
 	_ship_at.clear()
+	_zoom = 1.0
+	_pan = Vector2.ZERO
+	_fingers.clear()
+	_press_at = Vector2(-1, -1)
+	_dragged = false
 	_reveal_seen = 0
 	_fight_seen = str(game.last_fight)
 	_fight_time = -10.0
 	if bool(rules.get("events", match_events)) and wanted < 2:
 		game.command({"p": 0, "verb": "events", "on": true})
 	human = seat
-	colors = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
+	colors.clear()
+	for p: int in names.size():
+		colors.append(PALETTE[p % PALETTE.size()])
 	_born_edge.clear()
 	_born_vertex.clear()
 	_bang_time = _time
@@ -408,7 +483,7 @@ func _sync_board() -> void:
 	var cells := PackedInt32Array()
 	cells.resize(25)
 	cells.fill(-1)
-	if not early and game.expansion == 0:
+	if not early and game.expansion == 0 and not game.board.big:
 		for h: int in game.board.hexes.size():
 			cells[_cell(h)] = game.board.terrain[h]
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
@@ -534,6 +609,8 @@ func _spots(what: StringName) -> PackedInt32Array:
 		&"p_sack", &"p_metropolis", &"p_relocate":
 			return TableKnights.pending_spots(g)
 		&"knight":
+			if TableKnights.knight_count(g, human, 1) >= TableKnights.KNIGHTS_PER_RANK:
+				return PackedInt32Array()
 			return TableKnights.knight_spots(g, human)
 		&"promote":
 			return TableKnights.promotable(g, human)
@@ -720,13 +797,14 @@ func _their_cards(i: int) -> int:
 func tap_edge(e: int) -> void:
 	match need():
 		&"first_trail":
-			send({"p": human, "verb": "ship" if _ship_first and game.expansion > 0 else "trail", "at": e})
+			send({"p": human, "verb": "ship" if _ship_wanted() else "trail", "at": e})
 		&"trail":
 			send({"p": human, "verb": "build_trail", "at": e})
 		&"ship":
 			var keep: bool = game.free_trails > 1
+			_keep_ship = keep and online
 			send({"p": human, "verb": "build_ship", "at": e})
-			if keep and _note == "":
+			if keep and _note == "" and not online:
 				_mode = &"ship"
 		&"card":
 			if _card_need() == &"edge" and _card_opts.has(e):
@@ -745,14 +823,30 @@ func tap_edge(e: int) -> void:
 				_move_from = -1
 
 
+## Vero quando in fondazione si è scelta la Navetta e c'è davvero un lato sul Vuoto per farla partire.
+func _ship_wanted() -> bool:
+	return _ship_first and game.expansion > 0 and not game.setup_ship_edges().is_empty()
+
+
 func tap_hex(h: int) -> void:
+	if need() == &"xhex":
+		if _xhex_opts.has(h):
+			_mode = &""
+			ship_do(_xhex_verb, h)
+		return
+	if need() == &"raider" and game.expansion == TableExplorers.ID and game.board.sea[h] == 0:
+		_note = "Il Corsaro sta nel Vuoto: tocca una casella di Vuoto."
+		return
 	if need() == &"card":
 		if _card_need() == &"hex" and _card_opts.has(h):
 			_card_give(h)
 		return
 	if need() == &"raider" and game.expansion > 0 and game.board.sea[h] == 1:
 		# Nel Vuoto va il Corsaro.
-		if not game.can_pirate() or not game.pirate_allowed(h):
+		if not game.can_pirate():
+			_note = "Ora il Corsaro non può muoversi: tocca una casella di terra per il Razziatore."
+			return
+		if not game.pirate_allowed(h):
 			_note = "Il Corsaro deve cambiare casella."
 			return
 		var prey: PackedInt32Array = game.pirate_victims(h, human)
@@ -766,6 +860,8 @@ func tap_hex(h: int) -> void:
 	if need() != &"raider" or not game.raider_allowed(h):
 		if need() == &"raider" and h == game.banned_hex:
 			_note = "Stasi gravitazionale: il Razziatore non può tornare su quella casella."
+		elif need() == &"raider":
+			_note = "Il Razziatore deve cambiare casella: tocca una casella con il bordo verde." if h == game.raider_hex else "Lì il Razziatore non può andare: tocca una casella con il bordo verde."
 		return
 	var victims: PackedInt32Array = game.raider_victims(h, human)
 	if victims.size() <= 1:
@@ -797,7 +893,7 @@ func _victims() -> PackedInt32Array:
 func _open_edges(what: StringName) -> PackedInt32Array:
 	match what:
 		&"first_trail":
-			return game.setup_ship_edges() if _ship_first and game.expansion > 0 else game.setup_edges()
+			return game.setup_ship_edges() if _ship_wanted() else game.setup_edges()
 		&"trail":
 			return game.trail_edges(human)
 		&"ship":
@@ -917,6 +1013,16 @@ func _sail_next() -> void:
 
 
 ## Un comando della Navetta scelta.
+## Con una sola casella possibile si agisce subito; con più caselle si tocca quella voluta.
+func _ship_hex(verb: String, opts: PackedInt32Array) -> void:
+	if opts.size() == 1:
+		ship_do(verb, opts[0])
+		return
+	_xhex_verb = verb
+	_xhex_opts = opts
+	_mode = &"xhex"
+
+
 func ship_do(verb: String, hex: int = -1) -> void:
 	if _ship_sel < 0:
 		return
@@ -1077,9 +1183,9 @@ func _draw_explorer_dock(what: StringName, top: float, w: float) -> void:
 		_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Chiudi", true, func() -> void:
 			_ship_sel = -1
 			_sail_queue.clear())
-		_button(Rect2(8.0, top + 60.0, bw, 52.0), "Al Covo", not unload.is_empty(), func() -> void: ship_do("unload_crew", unload[0]), false, [], not unload.is_empty())
-		_button(Rect2(8.0 + (bw + 6.0), top + 60.0, bw, 52.0), "Commercia", not trade.is_empty(), func() -> void: ship_do("trade_crew", trade[0]), false, [], not trade.is_empty())
-		_button(Rect2(8.0 + 2.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Carica", not load.is_empty(), func() -> void: ship_do("load", load[0]), false, [], not load.is_empty())
+		_button(Rect2(8.0, top + 60.0, bw, 52.0), "Al Covo", not unload.is_empty(), func() -> void: _ship_hex("unload_crew", unload), false, [], not unload.is_empty())
+		_button(Rect2(8.0 + (bw + 6.0), top + 60.0, bw, 52.0), "Commercia", not trade.is_empty(), func() -> void: _ship_hex("trade_crew", trade), false, [], not trade.is_empty())
+		_button(Rect2(8.0 + 2.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Carica", not load.is_empty(), func() -> void: _ship_hex("load", load), false, [], not load.is_empty())
 		_button(Rect2(8.0 + 3.0 * (bw + 6.0), top + 60.0, bw, 52.0), "Consegna", bool(info["deliver"]), ship_do.bind("deliver"), bool(info["deliver"]))
 		return
 	var route_cost: Array[int] = g.trail_cost(human)
@@ -1169,10 +1275,16 @@ func play_dev(kind: int) -> void:
 # ---------------- Tempo ----------------
 
 func _process(delta: float) -> void:
-	if not visible or game == null:
+	# In rete la partita va avanti anche dietro il menu o l'Universo condiviso: chi guida muove i bot.
+	if game == null or (not visible and not online):
 		return
 	_time += delta
 	_layout()
+	# Una scelta da fare sulla plancia (Metropoli, Sentinella scacciata) chiude il pannello che la coprirebbe.
+	if _panel != &"" and human >= 0:
+		var asked: StringName = need()
+		if asked == &"p_metropolis" or asked == &"p_relocate" or asked == &"p_sack":
+			_panel = &""
 	_sync_board()
 	if bot_delay >= 0.2 and (_time - _bang_time < BANG_SECS or _time - _build_time < BUILD_SECS):
 		# Durante il Big Bang e il montaggio della mappa nessuno muove; i colpi del montaggio hanno il loro suono.
@@ -1188,7 +1300,7 @@ func _process(delta: float) -> void:
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
-	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 and game.expansion == 0 else -1)
+	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 and game.expansion == 0 and not game.board.big else -1)
 	if online and net_pending > 0 and _time - _pending_since > 10.0:
 		# Un comando perso per strada non deve fermare la partita.
 		net_pending = 0
@@ -1220,8 +1332,10 @@ func _process(delta: float) -> void:
 			_wait = 0.0
 			var p: int = game.actor()
 			var why: String = game.command(TableBot.next_command(game, p))
-			if why != "" and game.phase == TableGame.Phase.MAIN:
-				game.command({"p": p, "verb": "end"})
+			if why != "":
+				var rescue: Dictionary = _bot_rescue(p)
+				if not rescue.is_empty():
+					game.command(rescue)
 			_after_command()
 	else:
 		_wait = 0.0
@@ -1288,11 +1402,40 @@ func _after_command() -> void:
 func _layout() -> void:
 	_text_top = size.y - 182.0
 	_dice_top = _text_top - 52.0
-	var area := Rect2(8.0, 148.0, size.x - 16.0, _dice_top - 150.0)
-	var wide: bool = game != null and game.expansion > 0
-	var across: float = 13.9 if game != null and game.expansion == TableExplorers.ID else (12.6 if wide else 9.9)
-	_side = minf(area.size.x / across, area.size.y / (11.6 if wide else 9.3))
-	_origin = area.get_center()
+	_area = Rect2(8.0, 148.0, size.x - 16.0, _dice_top - 150.0)
+	if game != null and game.board != _fit_board:
+		_fit_board = game.board
+		_fit_box = _board_box(game.board)
+	# La plancia riempie il riquadro (larghezza o altezza, quella che finisce prima), centrata sulle sue caselle.
+	var fit: float = minf(_area.size.x / _fit_box.size.x, _area.size.y / _fit_box.size.y)
+	_side = fit * _zoom
+	# La plancia si sposta sempre col dito: ingrandita fino ai bordi, intera di un terzo del riquadro.
+	var reach: Vector2 = ((_fit_box.size * _side - _area.size) * 0.5).max(_area.size * 0.3)
+	_pan = _pan.clamp(-reach, reach)
+	_origin = _area.get_center() - _fit_box.get_center() * _side + _pan
+
+
+## Il rettangolo (in unità di plancia) che contiene caselle, approdi e gettoni, con un po' di margine.
+func _board_box(b: TableBoard) -> Rect2:
+	if b == null or b.vertex_pos.is_empty():
+		return Rect2(-5, -5, 10, 10)
+	var box := Rect2(b.vertex_pos[0], Vector2.ZERO)
+	for v: Vector2 in b.vertex_pos:
+		box = box.expand(v)
+	return box.grow(0.95)
+
+
+## Ingrandisce la plancia tenendo fermo il punto toccato.
+func _zoom_at(at: Vector2, wanted: float) -> void:
+	var before: float = _zoom
+	_zoom = clampf(wanted, 1.0, ZOOM_MAX)
+	if is_equal_approx(before, _zoom):
+		return
+	var unit: Vector2 = (at - _origin) / _side
+	_layout()
+	_pan += at - _point(unit)
+	_layout()
+	queue_redraw()
 
 
 func _point(unit: Vector2) -> Vector2:
@@ -1302,13 +1445,79 @@ func _point(unit: Vector2) -> Vector2:
 # ---------------- Tocchi ----------------
 
 func _gui_input(event: InputEvent) -> void:
+	if game == null:
+		return
+	# Due dita: si allarga o si stringe la plancia. Un dito che trascina sposta la plancia ingrandita.
+	var touch := event as InputEventScreenTouch
+	if touch != null:
+		if touch.pressed:
+			_fingers[touch.index] = touch.position
+		else:
+			_fingers.erase(touch.index)
+		if _fingers.size() == 2:
+			var two: Array = _fingers.values()
+			_pinch_from = maxf((two[0] as Vector2).distance_to(two[1] as Vector2), 1.0)
+			_pinch_zoom = _zoom
+			_dragged = true
+		return
+	var finger := event as InputEventScreenDrag
+	if finger != null:
+		_fingers[finger.index] = finger.position
+		if _fingers.size() >= 2 and _pinch_from > 0.0:
+			var both: Array = _fingers.values()
+			var a: Vector2 = both[0]
+			var c: Vector2 = both[1]
+			_zoom_at((a + c) * 0.5, _pinch_zoom * a.distance_to(c) / _pinch_from)
+			_dragged = true
+		return
+	var gesture := event as InputEventMagnifyGesture
+	if gesture != null:
+		_zoom_at(gesture.position, _zoom * gesture.factor)
+		accept_event()
+		return
+	var motion := event as InputEventMouseMotion
+	if motion != null:
+		if _press_at.x >= 0.0 and (motion.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			if not _dragged and motion.position.distance_to(_press_at) > 12.0 and _area.has_point(_press_at):
+				_dragged = true
+			if _dragged and _fingers.size() < 2:
+				_pan += motion.relative
+				_layout()
+				queue_redraw()
+		return
 	var click := event as InputEventMouseButton
-	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or game == null:
+	if click == null:
+		return
+	if click.button_index == MOUSE_BUTTON_WHEEL_UP or click.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		if click.pressed:
+			_zoom_at(click.position, _zoom * (1.12 if click.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12))
+		accept_event()
+		return
+	if click.button_index != MOUSE_BUTTON_LEFT:
 		return
 	accept_event()
+	if click.pressed:
+		# Il tocco vale quando il dito si alza senza aver trascinato la plancia.
+		_press_at = click.position
+		_dragged = _fingers.size() >= 2
+		return
+	var start: Vector2 = _press_at
+	_press_at = Vector2(-1, -1)
+	if _dragged or start.x < 0.0:
+		_dragged = false
+		return
+	_tap_at(start)
+
+
+## Un tocco: prima i pulsanti, poi la plancia.
+func _tap_at(at: Vector2) -> void:
+	var click := InputEventMouseButton.new()
+	click.position = at
 	if _time - _build_time < BUILD_SECS:
 		# Un tocco salta il montaggio.
 		_build_time = -10.0
+		return
+	if _time - _bang_time < BANG_SECS:
 		return
 	for k: int in range(_hits.size() - 1, -1, -1):
 		var rect: Rect2 = _hits[k]["rect"]
@@ -1316,6 +1525,9 @@ func _gui_input(event: InputEvent) -> void:
 			var action: Callable = _hits[k]["action"]
 			action.call()
 			return
+	if not _area.has_point(click.position):
+		# Con la lente la plancia passa sotto i riquadri: lì un tocco non sceglie niente di nascosto.
+		return
 	var b: TableBoard = game.board
 	var best_v: int = -1
 	var best_e: int = -1
@@ -1352,9 +1564,17 @@ func _gui_input(event: InputEvent) -> void:
 		&"first_trail", &"trail", &"ship", &"move", &"xship":
 			if best_e >= 0:
 				tap_edge(best_e)
-		&"raider":
+		&"raider", &"xhex":
 			var hex: Vector2i = HexGrid.from_point(click.position - _origin, _side)
 			var h: int = b.hexes.find(hex)
+			if h < 0:
+				# Un tocco sul bordo o appena fuori: vale la casella più vicina.
+				var near: float = _side * 1.1
+				for k: int in b.hexes.size():
+					var d: float = click.position.distance_to(_point(b.hex_center(k)))
+					if d < near:
+						near = d
+						h = k
 			if h >= 0:
 				tap_hex(h)
 
@@ -1523,9 +1743,23 @@ func _draw() -> void:
 		return
 	var pulse: float = 0.5 + 0.5 * sin(_time * 5.0)
 	var what: StringName = need()
-	_draw_top(what, pulse)
 	_draw_board(what, pulse)
 	_draw_flights()
+	_draw_top(what, pulse)
+	if game.phase > TableGame.Phase.SYSTEM and _panel == &"" and what != &"over":
+		# La lente: ingrandisce la plancia (si può anche allargare con due dita e spostare trascinando).
+		var lens := Rect2(size.x - 56.0, _dice_top + 4.0, 44.0, 38.0)
+		_glass(lens, Color(0.03, 0.045, 0.07, 1.0), Color(LAMP, 0.45 if _zoom > 1.001 else 0.2), false, 8)
+		draw_arc(lens.get_center() + Vector2(-3, -3), 9.0, 0.0, TAU, 24, LAMP, 2.0, true)
+		draw_line(lens.get_center() + Vector2(3.5, 3.5), lens.get_center() + Vector2(10, 10), LAMP, 3.0, true)
+		_say(lens.position + Vector2(0, 23), "−" if _zoom > 1.001 else "+", 13, LAMP, true, HORIZONTAL_ALIGNMENT_CENTER, lens.size.x - 6.0)
+		_hit(lens, func() -> void:
+			if _zoom > 1.001:
+				_zoom = 1.0
+				_pan = Vector2.ZERO
+				_layout()
+			else:
+				_zoom_at(_area.get_center(), 1.8))
 	_draw_message(what)
 	_draw_buttons(what)
 	if _panel == &"trade":
@@ -1597,17 +1831,20 @@ func _draw_top(what: StringName, pulse: float) -> void:
 	for k: int in 3:
 		draw_rect(Rect2(menu.position + Vector2(10, 10 + k * 6), Vector2(16, 2)), INK)
 	# I giocatori: spia, nome, punti; quello di turno ha il bordo acceso.
-	var chip_w: float = (size.x - 16.0 - 18.0) / 4.0
+	var seats: int = maxi(g.players, 4)
+	var gap: float = 6.0 if seats <= 4 else 3.0
+	var chip_w: float = (size.x - 16.0 - gap * (seats - 1)) / seats
+	var crowded: bool = seats > 4
 	for p: int in g.players:
-		var rect := Rect2(8.0 + p * (chip_w + 6.0), 48.0, chip_w, 44.0)
+		var rect := Rect2(8.0 + p * (chip_w + gap), 48.0, chip_w, 44.0)
 		_chip_pos[p] = rect.get_center()
 		var target: bool = (what == &"victim" and _victims().has(p)) or (what == &"card" and _card_need() == &"player" and _card_opts.has(p))
 		var turn: bool = p == who
 		_glass(rect, Color(0.14, 0.09, 0.02, 1.0) if turn else Color(0.04, 0.06, 0.09, 1.0), Color(GREEN, 0.5 + 0.5 * pulse) if target else (Color(LAMP, 0.95) if turn else Color(1, 1, 1, 0.07)), false, 8)
 		draw_circle(rect.position + Vector2(11, 13), 4.5, Color(0, 0, 0, 0.7))
 		draw_circle(rect.position + Vector2(11, 13), 3.2, colors[p])
-		_say(rect.position + Vector2(20, 17), g.names[p].substr(0, 7).to_upper(), 11, colors[p], true)
-		_say(rect.position + Vector2(0, 22), "%02d" % (g.points(p) if p == human else g.public_points(p)), 19, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 7.0)
+		_say(rect.position + Vector2(18, 17), g.names[p].substr(0, 4 if crowded else 7).to_upper(), 10 if crowded else 11, colors[p], true)
+		_say(rect.position + Vector2(0, 22 if not crowded else 34), "%02d" % (g.points(p) if p == human else g.public_points(p)), 15 if crowded else 19, INK, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 5.0)
 		var marks: String = "%d ris." % g.hand_total(p)
 		if g.phase == TableGame.Phase.ORDER:
 			marks = "tiro: %s" % (str(g.start_roll[p]) if g.start_roll[p] > 0 else ("—" if g.contenders.has(p) else "fuori"))
@@ -1617,7 +1854,7 @@ func _draw_top(what: StringName, pulse: float) -> void:
 			marks += " · R"
 		if g.guard_holder == p:
 			marks += " · G"
-		_say(rect.position + Vector2(8, 35), marks, 10, DIM)
+		_say(rect.position + Vector2(6 if crowded else 8, 35), marks.get_slice(" · ", 0) if crowded else marks, 9 if crowded else 10, DIM)
 		if target:
 			_hit(rect, tap_player.bind(p))
 	# Le risorse della persona: un contenitore per tipo.
@@ -2054,9 +2291,13 @@ func _draw_flights() -> void:
 
 func _message(what: StringName) -> String:
 	var g: TableGame = game
+	if g.phase == TableGame.Phase.EXTRA and what == &"" and g.actor() == human:
+		return "Costruzione straordinaria: finito il turno di %s puoi costruire o comprare una carta (niente scambi). Poi «Passa»." % g.names[g.current]
 	match what:
+		&"xhex":
+			return "La Navetta tocca più caselle: tocca quella con il bordo verde dove vuoi farlo."
 		&"wait":
-			return g.events[g.events.size() - 1] if not g.events.is_empty() else ""
+			return _you(g.events[g.events.size() - 1]) if not g.events.is_empty() else ""
 		&"port":
 			return "Tocca un tuo avamposto sul Vuoto: diventa Spazioporto, vale 2 punti e da lì partono le Navette." if not TableExplorers.spaceport_spots(g, human).is_empty() else "Nessun tuo avamposto tocca il Vuoto."
 		&"xship":
@@ -2066,7 +2307,7 @@ func _message(what: StringName) -> String:
 				return "Ora lo Spazioporto: tocca un cerchio verde sulla costa. Vale 2 punti e da lì partono le Navette."
 			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
 		&"first_trail":
-			if g.expansion > 0 and _ship_first:
+			if _ship_wanted():
 				return "Una Navetta al posto della rotta: tocca un lato verde che dà sul Vuoto."
 			return "Ora una rotta: tocca un lato verde accanto all'avamposto."
 		&"p_sack":
@@ -2211,7 +2452,13 @@ func _draw_message(what: StringName) -> void:
 	_say(c + Vector2(-2.5, 6.0), "!", 11, Color("07101c"), true)
 	var text: String = _note if alert else _message(what)
 	var one_line: bool = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= rect.size.x - 46.0
-	draw_multiline_string(_font, rect.position + Vector2(38, 29 if one_line else 20), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 2, RED if alert else INK)
+	var three: bool = _font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13).y > _font.get_height(13) * 2.2
+	if one_line:
+		draw_multiline_string(_font, rect.position + Vector2(38, 29), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 1, RED if alert else INK)
+	elif three:
+		draw_multiline_string(_font, rect.position + Vector2(38, 15), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 11, 3, RED if alert else INK)
+	else:
+		draw_multiline_string(_font, rect.position + Vector2(38, 20), text, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 48.0, 13, 2, RED if alert else INK)
 
 
 func _draw_buttons(what: StringName) -> void:
@@ -2223,12 +2470,38 @@ func _draw_buttons(what: StringName) -> void:
 	if what == &"answer":
 		_draw_offer(top, w)
 		return
+	if what == &"xhex":
+		for h: int in _xhex_opts:
+			var ring: PackedVector2Array = HexGrid.corners(_point(g.board.hex_center(h)), _side * 0.9)
+			ring.append(ring[0])
+			draw_polyline(ring, Color(GREEN, 0.6 + 0.4 * sin(_time * 5.0)), 3.0)
+		_button(Rect2(8.0, top + 30.0, w, 54.0), "Annulla", true, func() -> void: _mode = &"")
+		return
+	if what == &"discard":
+		var chosen: int = 0
+		for n: int in _discard:
+			chosen += n
+		_say(Vector2(22.0, top + 22.0), "Scarti scelti: %d di %d. Tocca le risorse in basso." % [chosen, g.discard_need[human]], 13, INK)
+		_button(Rect2(8.0, top + 40.0, w, 54.0), "Ricomincia la scelta", chosen > 0, func() -> void: _discard.fill(0))
+		return
+	if what == &"victim":
+		_say(Vector2(22.0, top + 22.0), "Tocca in alto il rivale da derubare (bordo verde).", 13, INK)
+		_button(Rect2(8.0, top + 40.0, w, 54.0), "Cambia casella", true, func() -> void:
+			_raid_hex = -1
+			_raid_pirate = false)
+		return
+	if what == &"pick":
+		_say(Vector2(22.0, top + 22.0), "Tocca le risorse in basso." if _pick_kind == TableGame.Dev.MONOPOLY else "Tocca due risorse in basso (anche la stessa due volte).", 13, INK)
+		_button(Rect2(8.0, top + 40.0, w, 54.0), "Annulla la carta", true, func() -> void:
+			_mode = &""
+			_picks.clear())
+		return
 	if what == &"start_roll":
 		# Prima del primo tiro chi guida la partita decide se giocare con gli eventi cosmici sul 7.
 		var fresh_game: bool = true
 		for n: int in g.start_roll:
 			fresh_game = fresh_game and n == 0
-		var chooser: bool = fresh_game and not online
+		var chooser: bool = fresh_game and not online and g.expansion < 2
 		_button(Rect2(8.0, top, w, 112.0 if not chooser else 66.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
 		if chooser:
 			_button(Rect2(8.0, top + 72.0, w, 40.0), "Eventi cosmici sul 7: %s" % ("SÌ" if g.events_on else "NO"), true, func() -> void: send({"p": human, "verb": "events", "on": not g.events_on}), false, [], g.events_on)
@@ -2263,15 +2536,18 @@ func _draw_buttons(what: StringName) -> void:
 	if g.expansion == 2 and g.phase == TableGame.Phase.MAIN and g.actor() == human and not String(what).begins_with("p_") and what != &"wait":
 		_draw_knight_dock(what, top, w)
 		return
+	if g.phase == TableGame.Phase.EXTRA and g.actor() == human and what != &"wait":
+		_draw_extra_dock(what, top, w)
+		return
 	var xp: bool = g.expansion == TableExplorers.ID
 	if xp and g.phase == TableGame.Phase.MAIN and g.actor() == human and what != &"wait":
 		_draw_explorer_dock(what, top, w)
 		return
-	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold" or String(what).begins_with("p_") or (xp and (what == &"discard" or what == &"raider" or what == &"victim")):
+	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system" or what == &"gold" or String(what).begins_with("p_") or ((xp or g.expansion == 2) and what == &"raider"):
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
-			_say(Vector2(22.0, top + 20.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17), false, HORIZONTAL_ALIGNMENT_LEFT, w - 28.0)
+			_say(Vector2(22.0, top + 20.0 + i * 20.0), _you(g.events[g.events.size() - 2 - i]), 12, Color(DIM, 1.0 - i * 0.17), false, HORIZONTAL_ALIGNMENT_LEFT, w - 28.0)
 		return
 	var busy: bool = what == &"discard" or what == &"raider" or what == &"victim" or what == &"pick"
 	var free: bool = g.free_trails == 0
@@ -2311,6 +2587,24 @@ func _draw_buttons(what: StringName) -> void:
 		x += cw + 6.0
 	_button(Rect2(x, top + 60.0, cw, 52.0), "Fine turno", not busy and free, func() -> void: send({"p": human, "verb": "end"}), true)
 
+## La costruzione straordinaria (5-6 giocatori): alla fine del turno di un altro si può costruire o comprare una carta.
+func _draw_extra_dock(what: StringName, top: float, w: float) -> void:
+	var g: TableGame = game
+	var can: PackedStringArray = g.extra_options(human)
+	var bw: float = (w - 18.0) / 4.0
+	var x: float = 8.0
+	_button(Rect2(x, top, bw, 54.0), "Rotta", can.has("build_trail"), arm.bind(&"trail"), false, g.trail_cost(human), what == &"trail", &"trail")
+	x += bw + 6.0
+	_button(Rect2(x, top, bw, 54.0), "Avamposto", can.has("build_outpost"), arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
+	x += bw + 6.0
+	_button(Rect2(x, top, bw, 54.0), "Città", can.has("build_city"), arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city", &"city")
+	x += bw + 6.0
+	_button(Rect2(x, top, bw, 54.0), "Carta", can.has("buy_dev"), func() -> void: send({"p": human, "verb": "buy_dev"}), false, TableGame.COST_DEV, false, &"card")
+	_button(Rect2(8.0, top + 60.0, w, 52.0), "Passa", true, func() -> void:
+		_mode = &""
+		send({"p": human, "verb": "pass"}), true)
+
+
 ## Il dock di Città e Cavalieri: costruzioni sopra; scambi, Sviluppi, carte, Sentinelle e fine turno sotto.
 func _draw_knight_dock(what: StringName, top: float, w: float) -> void:
 	var g: TableGame = game
@@ -2323,7 +2617,7 @@ func _draw_knight_dock(what: StringName, top: float, w: float) -> void:
 		arm.bind(&"outpost"), false, TableGame.COST_OUTPOST, what == &"outpost", &"outpost")
 	_button(Rect2(8.0 + 2.0 * (bw + 6.0), top, bw, 54.0), "Città", free and g.cities_left[human] > 0 and g.can_pay(human, TableGame.COST_CITY) and not g.city_spots(human).is_empty(),
 		arm.bind(&"city"), false, TableGame.COST_CITY, what == &"city", &"city")
-	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Sentin.", free and g.can_pay(human, TableKnights.COST_KNIGHT) and not TableKnights.knight_spots(g, human).is_empty(),
+	_button(Rect2(8.0 + 3.0 * (bw + 6.0), top, bw, 54.0), "Sentin.", free and g.can_pay(human, TableKnights.COST_KNIGHT) and TableKnights.knight_count(g, human, 1) < TableKnights.KNIGHTS_PER_RANK and not TableKnights.knight_spots(g, human).is_empty(),
 		arm.bind(&"knight"), false, TableKnights.COST_KNIGHT, what == &"knight", &"knight")
 	_button(Rect2(8.0 + 4.0 * (bw + 6.0), top, bw, 54.0), "Mura", free and g.can_pay(human, TableKnights.COST_WALL) and not TableKnights.wall_spots(g, human).is_empty(),
 		arm.bind(&"wall"), false, TableKnights.COST_WALL, what == &"wall", &"wall")
@@ -2425,7 +2719,7 @@ func _draw_troops() -> void:
 	var chase: bool = false
 	for v: int in TableKnights.acting_knights(g, human):
 		chase = chase or TableKnights.can_chase(g, human, v)
-	_button(Rect2(rect.position.x + 12.0, rect.position.y + 84.0, bw, 74.0), "Promuovi", not TableKnights.promotable(g, human).is_empty(), go.bind(&"promote"), false, TableKnights.COST_KNIGHT, false, &"knight")
+	_button(Rect2(rect.position.x + 12.0, rect.position.y + 84.0, bw, 74.0), "Promuovi", g.can_pay(human, TableKnights.COST_KNIGHT) and not TableKnights.promotable(g, human).is_empty(), go.bind(&"promote"), false, TableKnights.COST_KNIGHT, false, &"knight")
 	_button(Rect2(rect.position.x + 18.0 + bw, rect.position.y + 84.0, bw, 74.0), "Attiva", g.can_pay(human, TableKnights.COST_ACTIVATE) and not TableKnights.inactive_knights(g, human).is_empty(), go.bind(&"activate"), false, TableKnights.COST_ACTIVATE, false, &"knight")
 	_button(Rect2(rect.position.x + 12.0, rect.position.y + 164.0, bw, 74.0), "Sposta o scaccia", not TableKnights.acting_knights(g, human).is_empty(), go.bind(&"kmove"), false, [], false, &"knight")
 	_button(Rect2(rect.position.x + 18.0 + bw, rect.position.y + 164.0, bw, 74.0), "Caccia il Razziatore", chase, go.bind(&"chase"), false, [], false, &"knight")
@@ -2502,11 +2796,13 @@ func _draw_trade() -> void:
 				_say(box.position + Vector2(30, 25), str(n), 20, INK if n > 0 else DIM, true)
 			var giving: bool = str(row[0]) == "Dai"
 			var limit: int = own if giving else 4
-			_say(box.position + Vector2(0, 48), "hai %d" % own if giving else "%d:1" % rate, 9 if cav else 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+			_say(box.position + Vector2(0, 48), "hai %d" % own, 9 if cav else 10, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+			if giving:
+				_say(box.position + Vector2(0, 11), "%d:1" % rate, 8 if cav else 9, LAMP, true, HORIZONTAL_ALIGNMENT_RIGHT, box.size.x - 4.0)
 			_hit(box, func() -> void:
 				list[r] = 0 if int(list[r]) >= limit else int(list[r]) + 1
 				_trade_note = "")
-	_say(Vector2(rect.position.x + 14.0, rect.position.y + 232.0), "Sotto «Vuoi»: quante uguali chiede la riserva per darne una.", 11, DIM)
+	_say(Vector2(rect.position.x + 14.0, rect.position.y + 232.0), "In alto a destra in «Dai»: quante uguali chiede la riserva per una.", 11, DIM)
 	var note: String = _trade_note if _trade_note != "" else _bank_hint()
 	_say(Vector2(rect.position.x + 14.0, rect.position.y + 254.0), note, 12, INK)
 	var bw: float = (rect.size.x - 30.0) / 2.0
@@ -2581,7 +2877,8 @@ func _trade_rivals() -> void:
 		_offer_left.clear()
 		for step: int in range(1, game.players):
 			_offer_left.append((human + step) % game.players)
-		_offer_hand = game.hand[human].duplicate()
+		_offer_hand = _held_all()
+		_offer_open = true
 		_trade_note = "Proposta inviata: aspetto le risposte."
 		_offer_next()
 		return
@@ -2620,11 +2917,16 @@ func _draw_offer(top: float, w: float) -> void:
 		if game.expansion == 2:
 			list.append_array(Array(game.offer.get("give_goods" if i == 0 else "get_goods", [0, 0, 0])))
 		var dx: float = 52.0
+		var kinds: int = 0
+		for n: Variant in list:
+			if int(n) > 0:
+				kinds += 1
+		var step: float = minf(30.0, (w * 0.5 - 62.0) / maxf(1.0, kinds))
 		for r: int in list.size():
 			if int(list[r]) > 0:
 				draw_res(Vector2(x + dx, top + 15.0), r, 7.0, Color.WHITE)
-				_say(Vector2(x + dx + 11.0, top + 21.0), str(int(list[r])), 13, INK, true)
-				dx += 30.0
+				_say(Vector2(x + dx + 9.0, top + 21.0), str(int(list[r])), 12 if step < 30.0 else 13, INK, true)
+				dx += step
 	var bw: float = (w - 6.0) / 2.0
 	_button(Rect2(8.0, top + 40.0, bw, 72.0), "Rifiuta", true, func() -> void: send({"p": human, "verb": "answer", "yes": false}))
 	_button(Rect2(14.0 + bw, top + 40.0, bw, 72.0), "Accetta", true, func() -> void: send({"p": human, "verb": "answer", "yes": true}), true)
@@ -2729,11 +3031,17 @@ func _draw_chat() -> void:
 func _draw_help() -> void:
 	var rect: Rect2 = _open_panel(560.0 if game.expansion == 1 else (640.0 if game.expansion >= 2 else 420.0), "Come si vince")
 	var y: float = rect.position.y + 72.0
-	var lines: Array[String] = HELP + HELP_SEA if game.expansion == 1 else (HELP + HELP_KNIGHTS if game.expansion == 2 else HELP)
+	var lines: Array[String] = (HELP + HELP_SEA).duplicate() if game.expansion == 1 else HELP.duplicate()
+	if game.expansion == 2:
+		# Con Città e Cavalieri non ci sono Guardiani né Scoperte, e le Mura alzano il limite del 7.
+		lines = [HELP[0], "Avamposto 1 punto, città 2 punti, Metropoli 2 punti in più.", HELP[2], HELP[5],
+			"Con il 7 non produce nessuno: chi ha più di 7 carte (più 2 per ogni Mura) ne scarta metà e il Razziatore blocca una casella."]
+		lines.append_array(HELP_KNIGHTS)
+	lines[0] = "Vince chi arriva per primo a %d punti, nel suo turno." % game.goal
 	if game.expansion == TableExplorers.ID:
 		lines = ["Vince chi arriva per primo a %d punti: 1 per avamposto, 2 per Spazioporto, più i punti missione e gli Encomi. Niente città né carte." % game.goal]
 		lines.append_array(TableExplorers.HELP)
-	var small: bool = game.expansion == TableExplorers.ID
+	var small: bool = game.expansion >= 2
 	for line: String in lines:
 		draw_circle(Vector2(rect.position.x + 20.0, y - 4.0), 2.5, LAMP)
 		var fs: int = 11 if small else 13
@@ -2812,12 +3120,17 @@ func _draw_over() -> void:
 		if g.roll_counts[n] > 0:
 			_say(Vector2(x, chart.end.y - 19.0 - tall), str(g.roll_counts[n]), 8, INK, false, HORIZONTAL_ALIGNMENT_CENTER, bar_w)
 	var bw: float = (rect.size.x - 36.0) / 3.0
-	if online:
+	if online and net != null and net.host and not net.legacy:
+		# Chi guida riporta tutti nella sala d'attesa: rivincita con gli stessi amici.
+		var half: float = (rect.size.x - 30.0) * 0.5
+		_button(Rect2(rect.position.x + 12.0, rect.end.y - 60.0, half, 48.0), "Menu", true, func() -> void: menu_requested.emit())
+		_button(Rect2(rect.position.x + 18.0 + half, rect.end.y - 60.0, half, 48.0), "Alla stanza", true, func() -> void: net.back_to_room(), true)
+	elif online:
 		_button(Rect2(rect.position.x + 12.0, rect.end.y - 60.0, rect.size.x - 24.0, 48.0), "Menu", true, func() -> void: menu_requested.emit(), true)
 	else:
 		_button(Rect2(rect.position.x + 12.0, rect.end.y - 60.0, bw, 48.0), "Menu", true, func() -> void: menu_requested.emit())
-		_button(Rect2(rect.position.x + 18.0 + bw, rect.end.y - 60.0, bw, 48.0), "Stesso seme", true, func() -> void: start(g.seed_used))
-		_button(Rect2(rect.position.x + 24.0 + bw * 2.0, rect.end.y - 60.0, bw, 48.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)
+		_button(Rect2(rect.position.x + 18.0 + bw, rect.end.y - 60.0, bw, 48.0), "Stesso seme", true, func() -> void: start(g.seed_used, _last_names, maxi(human, 0), _last_rules))
+		_button(Rect2(rect.position.x + 24.0 + bw * 2.0, rect.end.y - 60.0, bw, 48.0), "Rivincita", true, func() -> void: start(g.seed_used + 1, _last_names, maxi(human, 0), _last_rules), true)
 
 
 ## Il Big Bang a inizio partita: un lampo al centro, la materia che vola via, poi resta il pianeta ancora vuoto.
@@ -2849,3 +3162,33 @@ func _draw_bang(u: float) -> void:
 		var show: float = minf(1.0, (0.75 - u) * 5.0)
 		_say(Vector2(0, size.y - 150.0), "BIG BANG", 26, Color(GOLD, show), true, HORIZONTAL_ALIGNMENT_CENTER, size.x)
 		_say(Vector2(0, size.y - 128.0), "nasce un universo", 12, Color(INK, show), false, HORIZONTAL_ALIGNMENT_CENTER, size.x)
+
+
+## I verbi alla seconda persona quando chi agisce è «Tu» («Tu fondi», non «Tu fonda»).
+const YOU_VERBS: Dictionary[String, String] = {
+	"affronta": "affronti", "alza": "alzi", "apre": "apri", "arriva": "arrivi", "arruola": "arruoli", "attiva": "attivi",
+	"caccia": "cacci", "cambia": "cambi", "carica": "carichi", "commercia": "commerci", "compra": "compri",
+	"consegna": "consegni", "dà": "dai", "fa": "fai", "fonda": "fondi", "gioca": "giochi", "ha": "hai",
+	"imbarca": "imbarchi", "lancia": "lanci", "paga": "paghi", "passa": "passi", "perde": "perdi", "pesca": "peschi",
+	"porta": "porti", "prende": "prendi", "promuove": "promuovi", "propone": "proponi", "raggiunge": "raggiungi",
+	"rifiuta": "rifiuti", "rivela": "riveli", "sbarca": "sbarchi", "scaccia": "scacci", "scambia": "scambi",
+	"scarta": "scarti", "sceglie": "scegli", "scopre": "scopri", "sposta": "sposti", "stende": "stendi", "tira": "tiri",
+	"vince": "vinci", "agita": "agiti", "riceve": "ricevi", "costruisce": "costruisci", "è": "sei", "accetta": "accetti", "ruba": "rubi",
+	"muove": "muovi", "manda": "mandi", "mette": "metti", "combatte": "combatti", "sale": "sali", "va": "vai",
+}
+
+
+func _you(line: String) -> String:
+	if not line.begins_with("Tu "):
+		return line
+	var rest: String = line.substr(3)
+	var cut: int = rest.find(" ")
+	var verb: String = rest if cut < 0 else rest.substr(0, cut)
+	var tail: String = "" if cut < 0 else rest.substr(cut)
+	var clean: String = verb.rstrip(".,:;!")
+	if YOU_VERBS.has(clean):
+		return "Tu " + YOU_VERBS[clean] + verb.substr(clean.length()) + tail
+	if clean == "si" and tail.begins_with(" "):
+		# «Tu si agita» → «Tu ti agiti».
+		return "Tu ti" + _you("Tu" + tail).substr(2)
+	return line

@@ -45,6 +45,7 @@ const TESTS: Array[String] = [
 	"test_table_board",
 	"test_table_rules",
 	"test_table_bots",
+	"test_table_sei",
 	"test_table_events",
 	"test_table_goal",
 	"test_table_navigatori",
@@ -1396,6 +1397,217 @@ func test_table_bots() -> bool:
 	check(done == 8, "tavolo: otto partite tra bot arrivano in fondo")
 	check(over_goal == 8, "tavolo: chi vince ha almeno 10 punti")
 	check(replays == 8, "tavolo: stesso seme e stesso registro, stessa partita")
+	return true
+
+
+const SIX_NAMES: Array[String] = ["Tu", "Vael", "Orin", "Sita", "Nemi", "Kade"]
+
+
+func _names(count: int) -> PackedStringArray:
+	return PackedStringArray(SIX_NAMES.slice(0, count))
+
+
+## Una partita con `count` giocatori portata dai bot fino al primo turno, dopo il tiro (fase MAIN), a mani vuote.
+func _big_game(game_seed: int, count: int) -> TableGame:
+	var g := TableGame.new(game_seed, _names(count))
+	var guard: int = 0
+	while g.phase != TableGame.Phase.MAIN and guard < 500:
+		g.command(TableBot.next_command(g, g.actor()))
+		guard += 1
+	_empty_hands(g)
+	return g
+
+
+## Controlli comuni a ogni plancia grande: misure, numeri, approdi, costa. Vero se è tutto a posto.
+func _big_board_ok(b: TableBoard, mix: Array, drop: Array, specific: int) -> bool:
+	var ok: bool = b.big and b.hexes.size() == 30 and b.vertex_pos.size() == 80 and b.edge_a.size() == 109 and b.coast.size() == 38
+	var rows: Dictionary[int, int] = {}
+	var lands: Array[int] = [0, 0, 0, 0, 0, 0]
+	var numbers: Array[int] = []
+	numbers.resize(13)
+	numbers.fill(0)
+	for h: int in b.hexes.size():
+		rows[b.hexes[h].y] = int(rows.get(b.hexes[h].y, 0)) + 1
+		lands[b.terrain[h]] += 1
+		numbers[b.token[h]] += 1
+		ok = ok and (b.token[h] == 0) == (b.terrain[h] == TableBoard.Terrain.WASTE)
+		if b.token[h] == 6 or b.token[h] == 8:
+			for n: int in b.hex_neighbors[h]:
+				ok = ok and b.token[n] != 6 and b.token[n] != 8
+	for r: int in range(-3, 4):
+		ok = ok and int(rows.get(r, 0)) == 6 - absi(r)
+	ok = ok and Array(lands) == Array(mix) and b.terrain[b.waste] == TableBoard.Terrain.WASTE
+	var wanted: Array[int] = []
+	wanted.resize(13)
+	wanted.fill(0)
+	for n: int in TableBoard.BIG_TOKENS:
+		wanted[n] += 1
+	for n: Variant in drop:
+		wanted[int(n)] -= 1
+	wanted[0] = int(mix[5])
+	ok = ok and numbers == wanted and numbers[7] == 0
+	# Approdi: undici, mai due sullo stesso angolo, tanti generici quanti ne restano tolti quelli di risorsa.
+	var generic: int = 0
+	var corners: Dictionary[int, bool] = {}
+	for i: int in b.harbor_edge.size():
+		generic += 1 if b.harbor_kind[i] == TableBoard.ANY else 0
+		for v: int in [b.edge_a[b.harbor_edge[i]], b.edge_b[b.harbor_edge[i]]]:
+			ok = ok and not corners.has(v) and b.vertex_harbor[v] == b.harbor_kind[i]
+			corners[v] = true
+		ok = ok and b.coast.has(b.harbor_edge[i])
+	ok = ok and b.harbor_edge.size() == 11 and generic == 11 - specific
+	# La costa è un giro: ogni lato tocca il seguente.
+	for i: int in b.coast.size():
+		var e: int = b.coast[i]
+		var f: int = b.coast[(i + 1) % b.coast.size()]
+		ok = ok and (b.edge_a[e] == b.edge_a[f] or b.edge_a[e] == b.edge_b[f] or b.edge_b[e] == b.edge_a[f] or b.edge_b[e] == b.edge_b[f])
+	return ok
+
+
+## Il gioco base con 5 e 6 giocatori: plancia grande, riserva e mazzo più ricchi, costruzione straordinaria.
+func test_table_sei() -> bool:
+	# La plancia grande.
+	var boards: int = 0
+	for s: int in range(1, 25):
+		boards += 1 if _big_board_ok(TableBoard.make_big(s), TableBoard.BIG_TERRAIN_MIX, [], 6) else 0
+	check(boards == 24, "sei: plancia grande di 30 caselle (3-4-5-6-5-4-3), 6-6-6-5-5 terreni e 2 Desolazioni, 28 numeri, 11 approdi, 6 e 8 mai vicini (%d su 24)" % boards)
+	var b: TableBoard = TableBoard.make_big(7)
+	var twin: TableBoard = TableBoard.make_big(7)
+	check(twin.terrain == b.terrain and twin.token == b.token and twin.harbor_kind == b.harbor_kind and twin.harbor_edge == b.harbor_edge, "sei: stesso seme, stessa plancia grande")
+	check(TableBoard.make_big(8).terrain != b.terrain or TableBoard.make_big(8).token != b.token, "sei: seme diverso, plancia grande diversa")
+	var box: Rect2 = b.bounds()
+	check(absf(box.size.x - 6.0 * HexGrid.SQRT3) < 0.01 and absf(box.size.y - 11.0) < 0.01 and b.centre().distance_to(Vector2(-0.5 * HexGrid.SQRT3, 0.0)) < 0.01, "sei: la plancia grande misura 6 caselle per 7 righe ed è centrata mezza casella a sinistra")
+	var small: TableBoard = TableBoard.make(7)
+	check(not small.big and small.hexes.size() == 19 and small.centre() == Vector2.ZERO and small.harbor_edge.size() == 9, "sei: la plancia classica resta com'è")
+	# I quattro biomi sulla plancia grande.
+	var biomes: int = 0
+	var seen_biomes: Dictionary[int, bool] = {}
+	for s: int in range(1, 9):
+		for offer: Dictionary in TableSystem.offers(s, true):
+			var mix: Array = offer["mix"]
+			var total: int = 0
+			for n: Variant in mix:
+				total += int(n)
+			var specific: int = 0
+			for k: Variant in offer["harbors"]:
+				specific += 1 if int(k) != TableBoard.ANY else 0
+			var made: TableBoard = TableBoard.make(s, mix, offer["harbors"], offer["drop"], 0, 3, true)
+			var good: bool = total == 30 and (offer["harbors"] as Array).size() == 11 and (offer["drop"] as Array).size() == int(mix[5]) - 2 and _big_board_ok(made, mix, offer["drop"], specific)
+			biomes += 1 if good else 0
+			seen_biomes[int(offer["biome"])] = true
+	check(biomes == 24 and seen_biomes.size() == 4, "sei: i quattro biomi danno plance grandi giuste (30 caselle, 11 approdi, numeri tolti quante le Desolazioni in più) (%d su 24)" % biomes)
+	var classic_offers: Array[Dictionary] = TableSystem.offers(5)
+	var big_offers: Array[Dictionary] = TableSystem.offers(5, true)
+	var same_names: bool = true
+	for i: int in 3:
+		same_names = same_names and classic_offers[i]["name"] == big_offers[i]["name"] and classic_offers[i]["biome"] == big_offers[i]["biome"] and (classic_offers[i]["harbors"] as Array).size() == 9
+	check(same_names, "sei: stessi sistemi proposti, cambiano solo caselle e approdi")
+	# La partita: riserva, mazzo, plancia secondo il numero dei giocatori.
+	var four := TableGame.new(3)
+	check(not four.big() and four.board.hexes.size() == 19 and four.deck.size() == 25 and four.bank[0] == 19, "sei: in quattro niente cambia (19 caselle, 25 carte, 19 per risorsa)")
+	for count: int in [5, 6]:
+		var g := TableGame.new(3, _names(count))
+		check(g.big() and g.players == count and g.board.big and g.board.hexes.size() == 30 and g.deck.size() == 34 and g.bank[4] == 24 and g.vertex_owner.size() == 80 and g.edge_owner.size() == 109, "sei: in %d plancia grande, 34 carte, 24 per risorsa" % count)
+		var guards: int = 0
+		for c: int in g.deck:
+			guards += 1 if c == TableGame.Dev.GUARD else 0
+		check(guards == 20, "sei: in %d venti Guardiani nel mazzo" % count)
+		for id: int in [1, 2, 3]:
+			var why: String = g.command({"p": 0, "verb": "expansion", "id": id})
+			check(why.contains("5 o 6 giocatori") and g.expansion == 0 and g.record.is_empty(), "sei: in %d l'espansione %s è rifiutata" % [count, TableGame.EXPANSION_NAMES[id]])
+		check(g.command({"p": 0, "verb": "expansion", "id": 0}) == "" and g.command({"p": 1, "verb": "events", "on": true}) == "" and g.events_on, "sei: in %d gioco base ed eventi cosmici si possono scegliere" % count)
+		var rolls: int = 0
+		while g.phase == TableGame.Phase.ORDER and rolls < 400:
+			g.command({"p": g.current, "verb": "start_roll"})
+			rolls += 1
+		check(g.phase == TableGame.Phase.SYSTEM and rolls >= count and g.order.size() == 2 * count and g.order[count] == g.order[count - 1] and g.order[2 * count - 1] == g.order[0], "sei: in %d tirano tutti e la fondazione è a serpente" % count)
+		while g.phase <= TableGame.Phase.TRAIL:
+			g.command(TableBot.next_command(g, g.actor()))
+		var placed: int = 0
+		var trails: int = 0
+		for q: int in count:
+			placed += TableGame.OUTPOSTS - g.outposts_left[q]
+			trails += TableGame.TRAILS - g.trails_left[q]
+		check(g.board.big and g.board.hexes.size() == 30 and placed == 2 * count and trails == 2 * count and g.phase == TableGame.Phase.ROLL and g.turn == 1 and g.current == g.order[0], "sei: in %d due avamposti e due rotte a testa sulla plancia del sistema scelto" % count)
+	# Partite intere tra bot: finiscono, il registro le rifà uguali, le carte non si creano né si perdono.
+	for count: int in [5, 6]:
+		var done: int = 0
+		var replays: int = 0
+		var kept: int = 0
+		var extra_builds: int = 0
+		var passes: int = 0
+		for s: int in range(1, 5):
+			var g := TableGame.new(s, _names(count))
+			if s % 2 == 0:
+				g.command({"p": 0, "verb": "events", "on": true})
+			if TableBot.play_out(g) <= 0:
+				continue
+			done += 1 if g.winner >= 0 and g.points(g.winner) >= g.goal and g.current == g.winner else 0
+			var again: TableGame = TableGame.replay(s, g.record, _names(count))
+			replays += 1 if again.digest() == g.digest() and again.winner == g.winner and again.turn == g.turn else 0
+			var right: bool = true
+			for r: int in TableBoard.RES_COUNT:
+				var total: int = g.bank[r]
+				for q: int in count:
+					total += g.hand[q][r]
+				right = right and total == TableGame.BIG_BANK_EACH and g.bank[r] >= 0
+			kept += 1 if right else 0
+			# Si rigioca il registro per contare che cosa è stato fatto nella costruzione straordinaria.
+			var story: TableGame = TableGame.new(s, _names(count))
+			for cmd: Dictionary in g.record:
+				if story.phase == TableGame.Phase.EXTRA:
+					passes += 1 if str(cmd["verb"]) == "pass" else 0
+					extra_builds += 1 if str(cmd["verb"]) != "pass" else 0
+				story.command(cmd)
+		check(done == 4, "sei: quattro partite tra %d bot arrivano in fondo e vince chi è di turno (%d)" % [count, done])
+		check(replays == 4, "sei: in %d stesso seme e stesso registro, stessa partita (%d)" % [count, replays])
+		check(kept == 4, "sei: in %d le 24 carte di ogni risorsa restano 24" % count)
+		check(extra_builds > 0, "sei: in %d i bot costruiscono nella costruzione straordinaria (%d volte, %d passi)" % [count, extra_builds, passes])
+	# La costruzione straordinaria, passo per passo.
+	var g: TableGame = _big_game(11, 6)
+	var first: int = g.current
+	var a: int = (first + 2) % 6
+	var c: int = (first + 4) % 6
+	g.hand[a] = PackedInt32Array([1, 1, 1, 1, 1])
+	g.hand[c] = PackedInt32Array([2, 0, 0, 2, 0])
+	var turn_before: int = g.turn
+	check(g.command({"p": a, "verb": "build_trail", "at": g.trail_edges(a)[0]}) != "" and g.command({"p": first, "verb": "pass"}) != "", "straordinaria: nel turno di un altro non si costruisce, e chi è di turno non passa")
+	check(g.command({"p": first, "verb": "end"}) == "" and g.phase == TableGame.Phase.EXTRA and g.actor() == a and g.extra_builder == a and g.current == first and g.turn == turn_before, "straordinaria: finito il turno tocca al primo che può costruire (chi non può è saltato)")
+	check(g.extra_options(a) == PackedStringArray(["build_trail", "buy_dev"]) and g.extra_options((first + 1) % 6).is_empty(), "straordinaria: extra_options dice che cosa si può fare")
+	check(g.command({"p": c, "verb": "build_trail", "at": g.trail_edges(c)[0]}) != "" and g.command({"p": (first + 1) % 6, "verb": "pass"}) != "" and g.command({"p": first, "verb": "roll"}) != "", "straordinaria: uno alla volta, in ordine di posto")
+	var refused: bool = true
+	for cmd: Dictionary in [{"verb": "bank", "give": 0, "get": 1}, {"verb": "offer", "with": c, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 1, 0]}, {"verb": "dev", "kind": TableGame.Dev.GUARD}, {"verb": "roll"}, {"verb": "end"}, {"verb": "raider", "at": 0}]:
+		cmd["p"] = a
+		refused = refused and g.command(cmd) != ""
+	check(refused and g.phase == TableGame.Phase.EXTRA and g.actor() == a, "straordinaria: niente scambi, carte giocate, dadi o fine turno")
+	var deck_before: int = g.deck.size()
+	check(g.command({"p": a, "verb": "build_trail", "at": g.trail_edges(a)[0]}) == "" and g.trails_left[a] == TableGame.TRAILS - 3 and g.actor() == a, "straordinaria: si stende una rotta e si resta di mano finché si può fare altro")
+	check(g.command({"p": a, "verb": "buy_dev"}) == "" and g.deck.size() == deck_before - 1 and g.dev_total(a) == 1 and g.fresh[a] == PackedInt32Array([0, 0, 0, 0, 0]), "straordinaria: la carta comprata si può giocare dal proprio prossimo turno")
+	check(g.phase == TableGame.Phase.EXTRA and g.actor() == c, "straordinaria: finite le possibilità si passa da soli al prossimo che può")
+	check(g.command({"p": c, "verb": "build_trail", "at": g.trail_edges(c)[0]}) == "" and g.actor() == c and g.command({"p": c, "verb": "pass"}) == "", "straordinaria: chi può ancora costruire passa con il verbo pass")
+	check(g.phase == TableGame.Phase.ROLL and g.current == (first + 1) % 6 and g.turn == turn_before + 1 and g.extra_builder == -1 and g.actor() == g.current, "straordinaria: interpellati tutti comincia il turno del giocatore seguente")
+	check(g.command({"p": g.current, "verb": "pass"}) != "", "straordinaria: fuori dalla fase non si passa")
+	var verbs: Array[String] = []
+	for i: int in range(g.record.size() - 5, g.record.size()):
+		verbs.append(str(g.record[i]["verb"]))
+	check(verbs == ["end", "build_trail", "buy_dev", "build_trail", "pass"], "straordinaria: nel registro solo i comandi accettati")
+	# Nessuno può costruire: il turno passa subito, come in quattro.
+	var guard: int = 0
+	while g.phase != TableGame.Phase.MAIN and guard < 200:
+		g.command(TableBot.next_command(g, g.actor()))
+		guard += 1
+	_empty_hands(g)
+	var mover: int = g.current
+	check(g.command({"p": mover, "verb": "end"}) == "" and g.phase == TableGame.Phase.ROLL and g.current == (mover + 1) % 6, "straordinaria: se nessuno può costruire il turno passa subito")
+	# Si vince solo nel proprio turno: chi arriva alla meta durante la fase vince quando tocca a lui.
+	var w: TableGame = _big_game(12, 5)
+	var ender: int = w.current
+	var next: int = (ender + 1) % 5
+	w.devs[next][TableGame.Dev.FINDING] += 1
+	w.goal = w.points(next)
+	w.hand[next] = PackedInt32Array([1, 0, 0, 1, 0])
+	check(w.points(ender) < w.goal and w.command({"p": ender, "verb": "end"}) == "" and w.phase == TableGame.Phase.EXTRA and w.actor() == next and w.winner == -1, "straordinaria: durante la fase nessuno vince")
+	check(w.command({"p": next, "verb": "pass"}) == "" and w.phase == TableGame.Phase.OVER and w.winner == next, "straordinaria: chi ha i punti vince appena comincia il suo turno")
 	return true
 
 

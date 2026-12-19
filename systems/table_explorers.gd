@@ -730,7 +730,8 @@ static func _unship(g: TableGame, s: int, kind: int) -> void:
 static func _new_ship(g: TableGame, p: int, e: int) -> void:
 	g.xship_owner.append(p)
 	g.xship_edge.append(e)
-	g.xship_moves.append(speed(g, p))
+	# Una Navetta nuova parte con i passi normali: le Vele solari valgono dal turno dopo.
+	g.xship_moves.append(SPEED)
 	g.xship_cargo.append(PackedInt32Array())
 
 

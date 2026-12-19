@@ -219,6 +219,16 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   in rete), il dock diventa quello della Navetta (`_draw_explorer_dock`, `ship_do`); pannelli `credits` e
   `missions`; `_draw_sector`, `_draw_ships`. `tests/tap_test.gd` prova questi tocchi senza schermo;
   `tests/table_shot.tscn -- cartella seme 1 3` la gioca; `tests/net_test.gd -- server=... esploratori` in rete.
+- Partita da 5-6 giocatori (solo gioco base, `TableGame.big()`, `TableBoard.make_big`: 30 caselle, 11 approdi; dopo
+  ogni turno la costruzione straordinaria `Phase.EXTRA`, verbo `pass`, dock `_draw_extra_dock`). Da soli si sceglie in
+  «Configurazione partita» (`TableView.match_seats`, `partita/giocatori`); online il server dà fino a 6 posti.
+  Meta: `match_points` 0 = classica della variante (10, 10, 13, 17; `MainMenu.CLASSIC`).
+  Plancia: si sposta sempre col dito, si ingrandisce con due dita, rotella o lente (`_zoom`, `_pan`, `_area`); i tocchi
+  valgono quando il dito si alza senza trascinare (`_tap_at`).
+  Rete: con il server vecchio (senza `options`) `TableNet.legacy` manda regole e chat come comandi (`net_rules`,
+  `net_chat`). Il server nuovo: nomi doppi, comandi puliti, `lobby` (rivincita «Alla stanza»), `notice`, ping.
+  Prove: `tests/monkey_test.gd -- <espansione> <semi> [giocatori] [ricca]` (tocchi a caso, blocchi, replay);
+  `tests/net_test.gd -- server=... tocchi` gioca in rete dai tocchi (Razziatore, vittima, scambi, chat).
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
 
 ## GodotPrompter

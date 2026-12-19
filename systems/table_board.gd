@@ -23,6 +23,13 @@ const GOLD_CELLS: int = 2
 ## Numeri aggiunti, in quest'ordine, quando le caselle che producono sono più dei 18 numeri classici.
 const EXTRA_TOKENS: Array[int] = [4, 10, 5, 9, 3, 11, 6, 8, 2, 12]
 const HARBORS: int = 9
+## Plancia grande per 5 e 6 giocatori (solo gioco base): 30 caselle in righe da 3, 4, 5, 6, 5, 4, 3, due Desolazioni,
+## 28 numeri (2 e 12 due volte, gli altri tre volte), 11 approdi (5 generici e 6 di risorsa).
+const BIG_CELLS: int = 30
+const BIG_TERRAIN_MIX: Array[int] = [6, 6, 6, 5, 5, 2]
+const BIG_TOKENS: Array[int] = [2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 12, 12]
+const BIG_HARBORS: int = 11
+const BIG_KINDS: Array[int] = [ANY, ANY, ANY, ANY, ANY, 0, 1, 2, 3, 4, 0]
 ## Espansione Pirati ed Esploratori: la terra di casa cresce attorno a questa casella (centro-ovest) e ha da 9 a 11
 ## caselle; i suoi numeri, quelli dei settori scoperti (si pescano dal fondo) e quelli dei Banchi di plasma.
 const HOME_CENTRE := Vector2i(-1, 0)
@@ -65,6 +72,9 @@ var hex_edges: Array[PackedInt32Array] = []
 var hex_neighbors: Array[PackedInt32Array] = []
 ## 0 = plancia classica, 1 = Navigatori, 3 = Pirati ed Esploratori.
 var expansion: int = 0
+## Vero se è la plancia grande da 30 caselle per 5 e 6 giocatori. Non è centrata sull'origine: chi disegna usa
+## bounds() e centre().
+var big: bool = false
 ## 1 = la casella è Vuoto (spazio aperto: niente terreno, niente numero). Nella plancia classica sono tutte 0.
 var sea := PackedByteArray()
 ## -1 = Vuoto, 0 = terra principale, 1.. = Frammento (isola piccola). Nella plancia classica sono tutte 0.
@@ -95,12 +105,18 @@ var plasma_tokens := PackedInt32Array()
 ## li dà il sistema solare scelto (`TableSystem`); senza, è la plancia classica.
 ## `expansion_id` = 1 dà la plancia dei Navigatori (37 caselle con Vuoto, Frammenti e Giacimenti); 3 quella di
 ## Pirati ed Esploratori (37 caselle: terra di casa, Vuoto e Settori inesplorati), con `missions` missioni accese (0..3).
-static func make(board_seed: int, mix: Array = TERRAIN_MIX, kinds: Array = [ANY, ANY, ANY, ANY, 0, 1, 2, 3, 4], drop: Array = [], expansion_id: int = 0, missions: int = 3) -> TableBoard:
+## `large` = vero dà la plancia grande per 5 e 6 giocatori (solo gioco base: con un'espansione non vale); allora
+## `mix` somma a 30 e `kinds` sono undici (vedi make_big).
+static func make(board_seed: int, mix: Array = TERRAIN_MIX, kinds: Array = [ANY, ANY, ANY, ANY, 0, 1, 2, 3, 4], drop: Array = [], expansion_id: int = 0, missions: int = 3, large: bool = false) -> TableBoard:
 	var b := TableBoard.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = board_seed
 	b.expansion = expansion_id
-	b.hexes = HexGrid.disk(SEA_RINGS if expansion_id == 1 or expansion_id == 3 else RINGS)
+	b.big = large and expansion_id == 0
+	if b.big:
+		b.hexes = big_hexes()
+	else:
+		b.hexes = HexGrid.disk(SEA_RINGS if expansion_id == 1 or expansion_id == 3 else RINGS)
 	b._build_graph()
 	b.sea.resize(b.hexes.size())
 	b.island.resize(b.hexes.size())
@@ -112,6 +128,20 @@ static func make(board_seed: int, mix: Array = TERRAIN_MIX, kinds: Array = [ANY,
 	else:
 		b._deal(rng, mix, kinds.duplicate(), drop)
 	return b
+
+
+## La plancia grande per 5 e 6 giocatori, con i valori classici se il sistema solare non ne dà altri.
+static func make_big(board_seed: int, mix: Array = BIG_TERRAIN_MIX, kinds: Array = BIG_KINDS, drop: Array = []) -> TableBoard:
+	return make(board_seed, mix, kinds, drop, 0, 3, true)
+
+
+## Le 30 caselle della plancia grande: i tre anelli meno l'ultima casella a destra di ogni riga (3, 4, 5, 6, 5, 4, 3).
+static func big_hexes() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for hex: Vector2i in HexGrid.disk(SEA_RINGS):
+		if hex.x != mini(SEA_RINGS, SEA_RINGS - hex.y):
+			out.append(hex)
+	return out
 
 
 ## Quante combinazioni di due dadi danno quel numero (5 per il 6 e l'8, 1 per il 2 e il 12).
@@ -137,6 +167,19 @@ func edge_mid(edge: int) -> Vector2:
 
 func hex_center(hex: int) -> Vector2:
 	return HexGrid.to_point(hexes[hex], 1.0)
+
+
+## Il rettangolo che contiene tutti gli angoli della plancia, con il lato dell'esagono lungo 1 (serve a impaginare).
+func bounds() -> Rect2:
+	var box := Rect2(vertex_pos[0], Vector2.ZERO)
+	for p: Vector2 in vertex_pos:
+		box = box.expand(p)
+	return box
+
+
+## Il centro della plancia: l'origine per le plance classiche, spostato a sinistra per quella grande.
+func centre() -> Vector2:
+	return bounds().get_center() if big else Vector2.ZERO
 
 
 ## Vero se il lato tocca almeno una casella di terra: lì può passare una rotta.
@@ -246,9 +289,10 @@ func _build_graph() -> void:
 		hex_neighbors.append(near)
 	# La costa: i lati che toccano una sola casella, messi in giro per angolo.
 	var ring_edges: Array[Vector2] = []
+	var middle: Vector2 = centre()
 	for e: int in edge_a.size():
 		if uses[e] == 1:
-			ring_edges.append(Vector2(edge_mid(e).angle(), e))
+			ring_edges.append(Vector2((edge_mid(e) - middle).angle(), e))
 	ring_edges.sort_custom(func(a: Vector2, c: Vector2) -> bool: return a.x < c.x)
 	for item: Vector2 in ring_edges:
 		coast.append(int(item.y))
@@ -267,7 +311,7 @@ func _deal(rng: RandomNumberGenerator, mix: Array, kinds: Array, drop: Array) ->
 		if terrain[h] == Terrain.WASTE and waste < 0:
 			waste = h
 	# I numeri: si rimescola finché 6 e 8 (i più frequenti) non sono vicini tra loro.
-	var numbers: Array = TOKENS.duplicate()
+	var numbers: Array = BIG_TOKENS.duplicate() if big else TOKENS.duplicate()
 	for gone: Variant in drop:
 		numbers.erase(int(gone))
 	for attempt: int in 200:
@@ -280,12 +324,16 @@ func _deal(rng: RandomNumberGenerator, mix: Array, kinds: Array, drop: Array) ->
 				k += 1
 		if not _hot_neighbors():
 			break
-	# Gli approdi: nove sulla costa, a distanza regolare.
+	# Sulla plancia grande i numeri forti sono sei: se il caso non basta, si sistemano a mano.
+	if big:
+		_cool_down()
+	# Gli approdi: nove sulla costa (undici sulla plancia grande), a distanza regolare.
 	shuffle(kinds, rng)
 	vertex_harbor.resize(vertex_pos.size())
 	vertex_harbor.fill(-1)
-	for i: int in HARBORS:
-		var e: int = coast[(i * coast.size()) / HARBORS]
+	var harbor_count: int = BIG_HARBORS if big else HARBORS
+	for i: int in harbor_count:
+		var e: int = coast[(i * coast.size()) / harbor_count]
 		harbor_edge.append(e)
 		harbor_kind.append(int(kinds[i]))
 		vertex_harbor[edge_a[e]] = int(kinds[i])

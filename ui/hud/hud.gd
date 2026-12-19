@@ -347,6 +347,16 @@ func _build_table() -> void:
 	_net.seat_left.connect(_table.seat_left)
 	_net.chat_received.connect(_table.receive_chat)
 	_net.failed.connect(_table.go_offline)
+	# Chi crea o raggiunge un'altra stanza lascia la partita online in corso: qui si continua contro i bot.
+	_net.room_changed.connect(func() -> void:
+		if _table.online and not _net.playing:
+			var finished: bool = _table.game != null and _table.game.phase == TableGame.Phase.OVER
+			_table.go_offline("Hai lasciato la partita online.")
+			if finished and _net.code != "":
+				# Chi guida ha riportato tutti nella sala d'attesa: si torna lì per la rivincita.
+				_table.visible = false
+				open_intro()
+				_intro.show_room())
 	_net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array, rules: Dictionary) -> void:
 		if Cosmos.is_universal():
 			Sim.set_mode(SimClock.Mode.LOCAL)
@@ -878,7 +888,13 @@ func _build_intro() -> void:
 	_intro.net = _net
 	add_child(_intro)
 	_intro.play_requested.connect(_start_match)
-	_intro.resume_requested.connect(close_intro)
+	_intro.resume_requested.connect(func() -> void:
+		# Si torna al tavolo anche dopo aver guardato l'Universo condiviso.
+		if _table.game != null:
+			if Cosmos.is_universal():
+				Sim.set_mode(SimClock.Mode.LOCAL)
+			_table.visible = true
+		close_intro())
 	_intro.watch_requested.connect(func() -> void:
 		_table.visible = false
 		if not Cosmos.is_universal():
@@ -895,7 +911,7 @@ func _start_match() -> void:
 		Sim.set_mode(SimClock.Mode.LOCAL)
 	# La partita è il gioco da tavolo sul pianeta; l'universo dietro resta fermo.
 	_net.leave()
-	_table.start(randi())
+	_table.start(randi(), PackedStringArray(TableView.SOLO_NAMES.slice(0, TableView.match_seats)))
 	_table.visible = true
 	close_intro()
 
@@ -904,7 +920,9 @@ func open_intro() -> void:
 	if _intro.visible and Sim.clock.speed == 0.0:
 		return
 	_speed_before_intro = maxf(Sim.clock.speed, 1.0)
-	_intro.table_running = _table.visible and _table.game != null and _table.game.phase != TableGame.Phase.OVER
+	_intro.table_running = _table.game != null and _table.game.phase != TableGame.Phase.OVER
+	_intro.online_running = _intro.table_running and _table.online
+	_table.menu_open = true
 	_intro.show_home()
 	_intro.visible = true
 	if not Cosmos.is_universal():
@@ -933,6 +951,7 @@ func close_intro() -> void:
 	if not _intro.visible:
 		return
 	_intro.visible = false
+	_table.menu_open = false
 	if not Cosmos.is_universal():
 		Sim.set_speed(_speed_before_intro)
 	started.emit()

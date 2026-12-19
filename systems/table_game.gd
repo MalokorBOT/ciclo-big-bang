@@ -5,7 +5,8 @@ extends RefCounted
 ## Ogni azione passa da command(): stesso seme + stesso registro = stessa partita (è lo schema per giocare in rete).
 ## Solo matematica: niente nodi, niente grafica.
 
-enum Phase { ORDER, SYSTEM, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
+## EXTRA (costruzione straordinaria, solo con 5 e 6 giocatori) sta in fondo: i numeri delle altre fasi non cambiano.
+enum Phase { ORDER, SYSTEM, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER, EXTRA }
 enum Dev { GUARD, FINDING, TRAILS, PLENTY, MONOPOLY }
 
 const DEV_NAMES: Array[String] = ["Guardiano", "Scoperta", "Due rotte", "Abbondanza", "Monopolio"]
@@ -17,6 +18,12 @@ const DEV_TEXT: Array[String] = [
 	"Scegli una risorsa: tutti i rivali ti danno quelle che hanno.",
 ]
 const DEV_MIX: Array[int] = [14, 5, 2, 2, 2]
+## Con 5 e 6 giocatori (plancia grande): 34 carte di gioco e 24 carte per risorsa nella riserva.
+const BIG_DEV_MIX: Array[int] = [20, 5, 3, 3, 3]
+const BIG_BANK_EACH: int = 24
+## Da quanti giocatori in su si usa la plancia grande e c'è la costruzione straordinaria; e quanti al massimo.
+const BIG_FROM: int = 5
+const MAX_PLAYERS: int = 6
 ## Gli eventi cosmici sul 7 (regola a scelta): uno per bioma, nell'ordine di TableSystem.Biome.
 const EVENT_NAMES: Array[String] = ["Tempesta di spore", "Brillamento coronale", "Eco dei Razziatori", "Stasi gravitazionale"]
 const EVENT_TEXT: Array[String] = [
@@ -226,6 +233,13 @@ var lairs_conquered: int = 0
 var plasma_delivered := PackedInt32Array()
 var spice_delivered := PackedInt32Array()
 
+## ---- 5 e 6 giocatori: costruzione straordinaria (fase EXTRA) ----
+## Finito il turno di un giocatore gli altri, in ordine di posto, possono costruire o comprare una carta.
+## extra_builder = chi può farlo adesso (-1 fuori dalla fase); extra_left = quanti devono ancora essere interpellati.
+## `current` resta chi ha appena finito il turno finché la fase non si chiude.
+var extra_builder: int = -1
+var extra_left: int = 0
+
 var _rng := RandomNumberGenerator.new()
 var _raider_back: Phase = Phase.MAIN
 var _opening_rolled: bool = false
@@ -235,12 +249,13 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	seed_used = game_seed
 	names = player_names
 	players = names.size()
-	board = TableBoard.make(game_seed)
-	offers = TableSystem.offers(game_seed)
+	# Con 5 e 6 giocatori si gioca sulla plancia grande, con più carte nella riserva e nel mazzo.
+	board = TableBoard.make_big(game_seed) if big() else TableBoard.make(game_seed)
+	offers = TableSystem.offers(game_seed, big())
 	_rng.seed = game_seed * 7919 + 13
 	raider_hex = board.waste
 	bank.resize(TableBoard.RES_COUNT)
-	bank.fill(BANK_EACH)
+	bank.fill(bank_each())
 	roll_counts.resize(13)
 	contract.resize(players)
 	vertex_owner.resize(board.vertex_pos.size())
@@ -296,8 +311,9 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 		discard_need.append(0)
 		route_len.append(0)
 	var cards: Array = []
-	for kind: int in DEV_MIX.size():
-		for i: int in DEV_MIX[kind]:
+	var dev_mix: Array[int] = BIG_DEV_MIX if big() else DEV_MIX
+	for kind: int in dev_mix.size():
+		for i: int in dev_mix[kind]:
 			cards.append(kind)
 	TableBoard.shuffle(cards, _rng)
 	for c: int in cards:
@@ -322,7 +338,7 @@ func command(cmd: Dictionary) -> String:
 	var why: String = _apply(cmd)
 	if why == "":
 		record.append(cmd.duplicate(true))
-		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and pending.is_empty() and points(current) >= goal:
+		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and phase != Phase.EXTRA and pending.is_empty() and points(current) >= goal:
 			winner = current
 			phase = Phase.OVER
 			_say("%s arriva a %d punti e vince." % [names[winner], points(winner)])
@@ -343,6 +359,8 @@ func actor() -> int:
 		for p: int in players:
 			if discard_need[p] > 0:
 				return p
+	if phase == Phase.EXTRA:
+		return extra_builder
 	return current
 
 
@@ -355,10 +373,39 @@ func digest() -> String:
 		state.append_array(TableKnights.digest_state(self))
 	elif expansion == TableExplorers.ID:
 		state.append_array(TableExplorers.digest_state(self))
+	# La costruzione straordinaria c'è solo con 5 e 6 giocatori: le impronte delle altre partite non cambiano.
+	if big():
+		state.append_array([extra_builder, extra_left])
 	return str(state).md5_text()
 
 
 # ---------------- Domande ----------------
+
+## Vero con 5 e 6 giocatori: plancia grande, riserva e mazzo più ricchi, costruzione straordinaria a fine turno.
+func big() -> bool:
+	return players >= BIG_FROM
+
+
+## Quante carte di ogni risorsa ha la riserva a inizio partita (19, oppure 24 con 5 e 6 giocatori).
+func bank_each() -> int:
+	return BIG_BANK_EACH if big() else BANK_EACH
+
+
+## Che cosa può fare adesso il giocatore nella costruzione straordinaria: i verbi tra "build_trail",
+## "build_outpost", "build_city", "buy_dev" per cui ha risorse, pezzi e un posto (vuoto = può solo passare, e in
+## quel caso il gioco lo salta da solo). Vale la stessa domanda anche nel proprio turno.
+func extra_options(p: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	if trails_left[p] > 0 and can_pay(p, trail_cost(p)) and not trail_edges(p).is_empty():
+		out.append("build_trail")
+	if outposts_left[p] > 0 and can_pay(p, COST_OUTPOST) and not outpost_spots(p).is_empty():
+		out.append("build_outpost")
+	if cities_left[p] > 0 and can_pay(p, COST_CITY) and not city_spots(p).is_empty():
+		out.append("build_city")
+	if not deck.is_empty() and can_pay(p, COST_DEV):
+		out.append("buy_dev")
+	return out
+
 
 func hand_total(p: int) -> int:
 	var total: int = 0
@@ -745,6 +792,8 @@ func _apply(cmd: Dictionary) -> String:
 		return _set_goal(int(cmd.get("points", GOAL)))
 	if not offer.is_empty():
 		return "C'è una proposta di scambio in attesa di risposta."
+	if phase == Phase.EXTRA:
+		return _extra(p, verb, at)
 	if p != current:
 		return "Non è il tuo turno."
 	match verb:
@@ -804,6 +853,8 @@ func _set_expansion(id: int) -> String:
 		return "L'espansione si decide prima del primo tiro."
 	if id < 0 or id >= EXPANSION_NAMES.size():
 		return "Questa espansione non c'è ancora."
+	if id != 0 and big():
+		return "Con 5 o 6 giocatori si gioca solo il gioco base: le espansioni sono per 2-4 giocatori."
 	# Pirati ed Esploratori: tre missioni e 17 punti, se nessuno ha già scelto altro; spegnendola si torna a 10.
 	if id != TableExplorers.ID and expansion == TableExplorers.ID:
 		if goal == TableExplorers.GOALS[missions]:
@@ -883,7 +934,7 @@ func _choose_system(p: int, index: int) -> String:
 		return "Sistema non valido."
 	system = index
 	var chosen: Dictionary = offers[index]
-	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"], expansion, missions)
+	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"], expansion, missions, big())
 	raider_hex = board.waste
 	if expansion != 0:
 		# La plancia dell'espansione ha più angoli e lati: le tabelle dei pezzi si rifanno sulla sua misura.
@@ -1285,7 +1336,7 @@ func _event_stasis(p: int, left: int) -> String:
 
 
 func _build_trail(p: int, e: int) -> String:
-	if phase != Phase.MAIN and not (phase == Phase.ROLL and free_trails > 0):
+	if phase != Phase.MAIN and phase != Phase.EXTRA and not (phase == Phase.ROLL and free_trails > 0):
 		return "Prima tira i dadi."
 	if trails_left[p] <= 0:
 		return "Hai finito le rotte."
@@ -1397,7 +1448,7 @@ func _ship_reaches(p: int, v: int, skip: int, without: int) -> bool:
 
 
 func _build_outpost(p: int, v: int) -> String:
-	if phase != Phase.MAIN:
+	if phase != Phase.MAIN and phase != Phase.EXTRA:
 		return "Prima tira i dadi."
 	if outposts_left[p] <= 0:
 		return "Hai finito gli avamposti: trasformane uno in città."
@@ -1421,7 +1472,7 @@ func _build_outpost(p: int, v: int) -> String:
 
 
 func _build_city(p: int, v: int) -> String:
-	if phase != Phase.MAIN:
+	if phase != Phase.MAIN and phase != Phase.EXTRA:
 		return "Prima tira i dadi."
 	if cities_left[p] <= 0:
 		return "Hai finito le città."
@@ -1437,7 +1488,7 @@ func _build_city(p: int, v: int) -> String:
 
 
 func _buy_dev(p: int) -> String:
-	if phase != Phase.MAIN:
+	if phase != Phase.MAIN and phase != Phase.EXTRA:
 		return "Prima tira i dadi."
 	if deck.is_empty():
 		return "Le carte sono finite."
@@ -1445,7 +1496,11 @@ func _buy_dev(p: int) -> String:
 		return "Ti mancano risorse."
 	var kind: int = deck[deck.size() - 1]
 	deck.remove_at(deck.size() - 1)
-	fresh[p][kind] += 1
+	# Una carta comprata nella costruzione straordinaria non è del proprio turno: si può giocare dal prossimo.
+	if phase == Phase.EXTRA:
+		devs[p][kind] += 1
+	else:
+		fresh[p][kind] += 1
 	_say("%s compra una carta." % names[p])
 	return ""
 
@@ -1576,10 +1631,58 @@ func _end(p: int) -> String:
 	free_trails = 0
 	convoy = PackedInt32Array()
 	offers_this_turn = 0
+	if big():
+		# 5 e 6 giocatori: prima del prossimo turno gli altri possono costruire, uno alla volta in ordine di posto.
+		phase = Phase.EXTRA
+		extra_builder = current
+		extra_left = players - 1
+		_extra_next()
+		return ""
 	current = (current + 1) % players
 	phase = Phase.ROLL
 	turn += 1
 	return ""
+
+
+## La costruzione straordinaria: chi è interpellato costruisce o compra carte quante volte vuole, poi passa.
+## Niente scambi, niente carte giocate. Chi non può fare niente viene saltato; quando ha finito le possibilità
+## si passa da soli al prossimo.
+func _extra(p: int, verb: String, at: int) -> String:
+	if p != extra_builder:
+		return "Costruzione straordinaria: adesso tocca a %s." % names[extra_builder]
+	var why: String = ""
+	match verb:
+		"pass":
+			_say("%s passa." % names[p])
+			_extra_next()
+			return ""
+		"build_trail":
+			why = _build_trail(p, at)
+		"build_outpost":
+			why = _build_outpost(p, at)
+		"build_city":
+			why = _build_city(p, at)
+		"buy_dev":
+			why = _buy_dev(p)
+		_:
+			return "Nella costruzione straordinaria si può solo costruire, comprare una carta o passare."
+	if why == "" and extra_options(p).is_empty():
+		_extra_next()
+	return why
+
+
+## Passa al prossimo che può costruire; finiti tutti, comincia il turno del giocatore seguente.
+func _extra_next() -> void:
+	while extra_left > 0:
+		extra_builder = (extra_builder + 1) % players
+		extra_left -= 1
+		if not extra_options(extra_builder).is_empty():
+			_say("Costruzione straordinaria: tocca a %s." % names[extra_builder])
+			return
+	extra_builder = -1
+	current = (current + 1) % players
+	phase = Phase.ROLL
+	turn += 1
 
 
 # ---------------- Aiuti ----------------

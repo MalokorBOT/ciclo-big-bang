@@ -187,6 +187,10 @@ static func card_ratio(g: TableGame, p: int, i: int) -> int:
 		return g.ratio(p, i)
 	if g.improve[p][1] >= POWER_LEVEL or (p == g.current and g.convoy.has(i)):
 		return 2
+	# Le merci usano anche gli approdi generici 3:1 (non quelli di una risorsa).
+	for v: int in g.vertex_owner.size():
+		if g.vertex_owner[v] == p and g.board.vertex_harbor[v] == TableBoard.ANY:
+			return 3
 	return 4
 
 
@@ -1514,6 +1518,9 @@ static func _card(g: TableGame, p: int, cmd: Dictionary, run: bool) -> String:
 ## lui di cui ha ancora una pedina (0 = nessuna).
 static func _defect_rank(g: TableGame, p: int, rank: int) -> int:
 	for r: int in range(rank, 0, -1):
+		# Una Sentinella d'élite (grado 3) solo con la Fortezza, come per la promozione.
+		if r == 3 and g.improve[p][2] < POWER_LEVEL:
+			continue
 		if knight_count(g, p, r) < KNIGHTS_PER_RANK:
 			return r
 	return 0
