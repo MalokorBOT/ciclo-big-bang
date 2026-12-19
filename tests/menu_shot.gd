@@ -22,7 +22,7 @@ func _process(_delta: float) -> void:
 	_frame += 1
 	match _frame:
 		40: _save("1_menu")
-		41: _menu.background.bang(Vector2(120, 330))
+		41: _menu.background.bang(Vector2(195, 330), 3)
 		55: _save("2_big_bang")
 		150: _save("3_galassia_nuova")
 		151: _menu.call("_show", &"new")
@@ -34,6 +34,7 @@ func _process(_delta: float) -> void:
 		169: _menu.call("_show", &"friends")
 		174: _save("7_con_gli_amici")
 		175: _menu.net.create_room("Prova")
+		200: _menu.net.set_color(2)
 		215: _save("8_stanza")
 		220: get_tree().quit()
 

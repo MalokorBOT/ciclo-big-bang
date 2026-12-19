@@ -13,6 +13,11 @@ const PALETTES: Array[Array] = [
 ]
 
 var universes: int = 0
+## Che forma ha preso l'ultimo universo.
+var shape_name: String = "galassia"
+
+const SHAPES: Array[String] = ["galassia", "cuore", "faccina", "pisello", "pizza", "gatto", "fantasma"]
+var _shape: int = 0
 
 var _pos: PackedVector2Array = []
 var _vel: PackedVector2Array = []
@@ -36,6 +41,63 @@ func _ready() -> void:
 	_color.resize(COUNT)
 	_side.resize(COUNT)
 	_make_galaxy()
+
+
+## È dentro la forma? Il punto è tra -1 e 1, con la y che cresce verso il basso.
+func _inside(shape: int, p: Vector2) -> bool:
+	match shape:
+		1:
+			var q := Vector2(p.x * 1.25, -p.y * 1.25 + 0.15)
+			var a: float = q.x * q.x + q.y * q.y - 1.0
+			return a * a * a - q.x * q.x * q.y * q.y * q.y <= 0.0
+		2:
+			var r: float = p.length()
+			var eyes: bool = (p - Vector2(-0.32, -0.25)).length() < 0.12 or (p - Vector2(0.32, -0.25)).length() < 0.12
+			var smile: bool = absf(r - 0.55) < 0.06 and p.y > 0.12
+			return (r < 0.95 and r > 0.83) or eyes or smile
+		3:
+			var shaft: bool = absf(p.x) < 0.2 and p.y > -0.6 and p.y < 0.45
+			var tip: bool = (p - Vector2(0, -0.66)).length() < 0.26
+			var balls: bool = (p - Vector2(-0.27, 0.58)).length() < 0.3 or (p - Vector2(0.27, 0.58)).length() < 0.3
+			return shaft or tip or balls
+		4:
+			var crust: bool = p.y < -0.62 and p.y > -0.85 and absf(p.x) < 0.72
+			var slice: bool = p.y >= -0.62 and p.y < 0.9 and absf(p.x) < (0.9 - p.y) * 0.44
+			var holes: bool = (p - Vector2(-0.2, -0.3)).length() < 0.11 or (p - Vector2(0.22, -0.1)).length() < 0.11 or (p - Vector2(0.0, 0.3)).length() < 0.1
+			return crust or (slice and not holes)
+		5:
+			var head: bool = (p - Vector2(0, 0.15)).length() < 0.68
+			var ears: bool = p.y < -0.2 and p.y > -0.9 and (absf(absf(p.x) - 0.45) < (p.y + 0.9) * 0.35)
+			var face: bool = (p - Vector2(-0.26, 0.05)).length() < 0.1 or (p - Vector2(0.26, 0.05)).length() < 0.1 or (absf(p.x) < 0.07 and absf(p.y - 0.33) < 0.05)
+			return (head or ears) and not face
+		6:
+			var dome: bool = (p - Vector2(0, -0.2)).length() < 0.6
+			var sheet: bool = absf(p.x) < 0.6 and p.y >= -0.2 and p.y < 0.7 + 0.1 * sin(p.x * 16.0)
+			var holes2: bool = (p - Vector2(-0.22, -0.25)).length() < 0.11 or (p - Vector2(0.22, -0.25)).length() < 0.11 or (p - Vector2(0, 0.05)).length() < 0.09
+			return (dome or sheet) and not holes2
+	return true
+
+
+## Una forma buffa al posto della galassia: i cubetti la riempiono.
+func _make_shape(shape: int) -> void:
+	var palette: Array = PALETTES[_rng.randi_range(0, PALETTES.size() - 1)]
+	var core: Color = palette[0]
+	var rim: Color = palette[1]
+	_glow = core.lerp(rim, 0.5)
+	for i: int in COUNT:
+		if i % 8 == 0:
+			_home[i] = Vector2(_rng.randf_range(-2.2, 2.2), _rng.randf_range(-2.6, 2.6))
+			_color[i] = Color(0.75, 0.82, 1.0, _rng.randf_range(0.25, 0.6))
+			_side[i] = _rng.randf_range(1.5, 2.5)
+			continue
+		var p := Vector2.ZERO
+		for attempt: int in 200:
+			p = Vector2(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
+			if _inside(shape, p):
+				break
+		_home[i] = p * 0.9
+		_color[i] = Color(core.lerp(rim, _rng.randf()), _rng.randf_range(0.8, 1.0))
+		_side[i] = _rng.randf_range(4.0, 6.5)
 
 
 ## Una galassia nuova: quanti bracci, quanto si avvolgono, che colori.
@@ -64,14 +126,26 @@ func _make_galaxy() -> void:
 func _target(i: int, scale_px: float) -> Vector2:
 	if i % 8 == 0:
 		return size * 0.5 + _home[i] * scale_px * 0.5
+	if _shape > 0:
+		# Le forme stanno dritte e dondolano appena.
+		return _center + _home[i].rotated(sin(_spin * 9.0) * 0.06) * scale_px
 	var h: Vector2 = _home[i].rotated(_spin)
 	return _center + Vector2(h.x, h.y * SQUASH) * scale_px
 
 
 ## Big Bang nel punto toccato.
-func bang(at: Vector2) -> void:
+func bang(at: Vector2, forced: int = -1) -> void:
 	_center = at
-	_make_galaxy()
+	# Ogni tocco una forma diversa dalla precedente; ogni tanto torna la galassia.
+	var next: int = _rng.randi_range(0, SHAPES.size() - 2)
+	_shape = next if next < _shape else next + 1
+	if forced >= 0:
+		_shape = forced
+	shape_name = SHAPES[_shape]
+	if _shape == 0:
+		_make_galaxy()
+	else:
+		_make_shape(_shape)
 	for i: int in COUNT:
 		_pos[i] = at
 		_vel[i] = Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(150.0, 950.0)
@@ -100,9 +174,11 @@ func _process(delta: float) -> void:
 	_spin += step * 0.07
 	_center = _center.lerp(size * Vector2(0.5, 0.42), step * 0.5)
 	_flash = maxf(_flash - step * 1.4, 0.0)
-	var drag: float = exp(-2.6 * step)
+	# Le forme si ricompongono più in fretta della galassia, così si riconoscono subito.
+	var pull: float = 16.0 if _shape > 0 else 5.0
+	var drag: float = exp(-(5.0 if _shape > 0 else 2.6) * step)
 	for i: int in COUNT:
-		var v: Vector2 = (_vel[i] + (_target(i, scale_px) - _pos[i]) * 5.0 * step) * drag
+		var v: Vector2 = (_vel[i] + (_target(i, scale_px) - _pos[i]) * pull * step) * drag
 		_vel[i] = v
 		_pos[i] += v * step
 	queue_redraw()

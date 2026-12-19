@@ -11,7 +11,7 @@ signal reset_requested
 const OPTIONS_PATH: String = "user://opzioni.cfg"
 const HOW_TO: Array[String] = [
 	"Si gioca sulla superficie di un pianeta, divisa in caselle. Ogni casella ha un numero e dà una risorsa.",
-	"All'inizio fondi due avamposti sugli angoli delle caselle, ognuno con un sentiero.",
+	"Ognuno tira i dadi: chi fa di più sceglie il sistema solare, che decide quali risorse abbondano. Poi fondi due avamposti, ognuno con un sentiero.",
 	"A ogni turno tiri i dadi: le caselle con quel numero danno risorse a chi ha fondato sui loro angoli.",
 	"Con le risorse stendi sentieri, fondi avamposti, li fai diventare città e compri carte. Puoi scambiare con i rivali e con la riserva.",
 	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo a 10 punti.",
@@ -29,6 +29,7 @@ var _room_code: Label
 var _room_list: Label
 var _room_start: Button
 var _room_wait: Label
+var _swatches: Array[Button] = []
 
 var _pages: Dictionary[StringName, Control] = {}
 var _hint: Label
@@ -59,11 +60,11 @@ func _ready() -> void:
 	col.add_theme_constant_override("separation", 6)
 	pad.add_child(col)
 
-	var title: Label = _text(col, "Il Ciclo\ndel Big Bang", 40)
+	var title: Label = _text(col, "BIG KATAN\nBANG", 44)
 	title.theme_type_variation = UiTheme.TITLE
 	title.add_theme_color_override("font_color", UiTheme.GOLD)
 	title.add_theme_constant_override("line_spacing", -6)
-	_text(col, "Ogni universo nasce, vive e muore. Tu ci coltivi la vita.", 15, UiTheme.INK)
+	_text(col, "Dadi, pianeti e amici. Vince chi arriva a 10 punti.", 15, UiTheme.INK)
 	_spacer(col)
 
 	var holder := CenterContainer.new()
@@ -78,7 +79,7 @@ func _ready() -> void:
 
 	_hint = _text(col, "Tocca lo spazio: nasce un universo.", 13, UiTheme.DIM)
 	background.universe_born.connect(func(count: int) -> void:
-		_hint.text = "Universi creati: %d. Nessuno uguale a un altro." % count)
+		_hint.text = "Universi creati: %d. Ultimo: %s." % [count, background.shape_name])
 	visibility_changed.connect(show_home)
 	_load_options()
 	show_home()
@@ -157,6 +158,18 @@ func _build_room(holder: Control) -> void:
 	_room_code.theme_type_variation = UiTheme.TITLE
 	_text(page, "Dillo agli amici: lo scrivono in «Entra nella stanza».", 13, UiTheme.DIM)
 	_room_list = _text(page, "", 17)
+	_text(page, "Il tuo colore", 13, UiTheme.DIM)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	page.add_child(row)
+	for k: int in TableView.PALETTE.size():
+		var swatch := Button.new()
+		swatch.custom_minimum_size = Vector2(40, 40)
+		swatch.tooltip_text = TableView.PALETTE_NAMES[k]
+		swatch.pressed.connect(func() -> void: net.set_color(k))
+		row.add_child(swatch)
+		_swatches.append(swatch)
 	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true)
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
 	_text(page, "I posti vuoti li giocano i bot.", 13, UiTheme.DIM)
@@ -170,9 +183,26 @@ func _on_room_changed() -> void:
 	_room_code.text = net.code
 	var lines := PackedStringArray()
 	for k: int in net.players.size():
-		lines.append("%d. %s%s" % [k + 1, net.players[k], "  (tu)" if k == net.you else ""])
+		var tone: int = int(net.colors[k]) if k < net.colors.size() else 0
+		lines.append("%s · %s%s" % [net.players[k], TableView.PALETTE_NAMES[tone], "  (tu)" if k == net.you else ""])
 	_room_list.text = "\n".join(lines)
 	_room_start.visible = net.host
+	# Le tessere dei colori: la tua ha il bordo bianco, quelle prese dagli altri sono spente e bloccate.
+	for k: int in _swatches.size():
+		var owner_at: int = net.colors.find(float(k))
+		if owner_at < 0:
+			owner_at = net.colors.find(k)
+		var mine: bool = owner_at == net.you
+		var taken: bool = owner_at >= 0 and not mine
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(TableView.PALETTE[k], 0.25 if taken else 1.0)
+		style.set_corner_radius_all(20)
+		style.set_border_width_all(3 if mine else 0)
+		style.border_color = Color.WHITE
+		for state: String in ["normal", "hover", "pressed", "disabled", "focus"]:
+			_swatches[k].add_theme_stylebox_override(state, style)
+		_swatches[k].disabled = taken
+		_swatches[k].text = "✕" if taken else ""
 	_room_wait.visible = not net.host
 	if not net.playing and visible:
 		_show(&"room")

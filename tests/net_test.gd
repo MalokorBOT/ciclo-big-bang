@@ -10,6 +10,7 @@ var _frames: int = 0
 var _joined: bool = false
 var _begun: bool = false
 var _errors: int = 0
+var _asked: int = 0
 
 
 func _initialize() -> void:
@@ -26,9 +27,9 @@ func _initialize() -> void:
 		net.failed.connect(func(text: String) -> void:
 			_errors += 1
 			print("ERRORE rete %d: %s" % [i, text]))
-		net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
-			print("Giocatore %d: posto %d, nomi %s, bot %s" % [i, seat, names, bots])
-			view.start_online(game_seed, names, seat, bots))
+		net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array) -> void:
+			print("Giocatore %d: posto %d, nomi %s, bot %s, colori %s" % [i, seat, names, bots, tones])
+			view.start_online(game_seed, names, seat, bots, tones))
 		_nets.append(net)
 		_views.append(view)
 	_nets[0].create_room("Anna")
@@ -42,8 +43,17 @@ func _step() -> void:
 		print("Stanza ", _nets[0].code)
 		_nets[1].join_room(_nets[0].code.to_lower(), "Bruno")
 	if _joined and not _begun and _nets[0].players.size() == 2 and _nets[1].you == 1:
-		_begun = true
-		_nets[0].start_game()
+		if _asked == 0:
+			# Bruno chiede prima il colore di Anna (rifiutato), poi lo Smeraldo.
+			_asked = _frames
+			_nets[1].set_color(0)
+			_nets[1].set_color(4)
+		elif _frames - _asked > 30:
+			_begun = true
+			if _nets[0].colors != [0.0, 4.0]:
+				_errors += 1
+				print("ERRORE colori: ", _nets[0].colors)
+			_nets[0].start_game()
 	var done: int = 0
 	for view: TableView in _views:
 		if view.game == null or not view.online:

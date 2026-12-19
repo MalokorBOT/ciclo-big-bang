@@ -48,6 +48,8 @@ func _process(_delta: float) -> void:
 		return
 	_wait = 0
 	match what:
+		&"system":
+			if _once("0_sistema"): return
 		&"spot":
 			if _once("1_fondazione"): return
 		&"first_trail":

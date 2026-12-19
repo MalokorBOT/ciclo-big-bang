@@ -149,6 +149,14 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   se cade il collegamento si continua contro i bot). Sala d'attesa nel menu (pagine `friends` e `room`).
   `tests/net_test.gd -- server=ws://localhost:8787` (con `node server/server.js` avviato) gioca una partita tra due
   giocatori collegati e confronta le due copie.
+  Sistema solare: dopo il tiro iniziale chi ha vinto sceglie tra tre sistemi (`TableGame.Phase.SYSTEM`, verbo
+  `system`); `systems/table_system.gd` (`TableSystem`) li ricava dal seme: quattro biomi (Nebulosa Viva, Cintura di
+  Fornace, Anello dei Relitti, Vuoto Criogenico) che decidono caselle per risorsa, approdi e numeri tolti; costi e
+  regole non cambiano. La plancia nasce alla scelta (`TableBoard.make(seed, mix, approdi, numeri tolti)`).
+  Colori: sei in `TableView.PALETTE`, scelti in sala d'attesa (il server blocca i doppioni).
+  Documento di riferimento del proprietario: "Catan Spaziale Mobile" (biomi, eventi sul 7, pedine, HUD in vetro,
+  scale cosmiche per le espansioni). Il nome a schermo è "BIG KATAN BANG" (gioco tra amici, non in vendita).
+  Le caselle della mappa restano come sono (deciso dal proprietario): non ridisegnarle senza chiederlo.
   Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,
   espansioni una alla volta secondo il tipo di pianeta.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

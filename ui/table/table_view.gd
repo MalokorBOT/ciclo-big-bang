@@ -6,7 +6,9 @@ extends Control
 
 signal menu_requested
 
-const COLORS: Array[Color] = [Color("ffd98a"), Color("ff7b6b"), Color("6bc5ff"), Color("c58bff")]
+## I sei colori tra cui scegliere in sala d'attesa: Ambra, Cremisi, Ciano, Viola, Smeraldo, Titanio.
+const PALETTE: Array[Color] = [Color("ffd98a"), Color("ff7b6b"), Color("6bc5ff"), Color("c58bff"), Color("5fe0a0"), Color("c9d2e0")]
+const PALETTE_NAMES: Array[String] = ["Ambra", "Cremisi", "Ciano", "Viola", "Smeraldo", "Titanio"]
 const RES_COLORS: Array[Color] = [Color("5fd08a"), Color("e9e2b8"), Color("ffc94d"), Color("e08a5c"), Color("a9bde0")]
 const TERRAIN_COLORS: Array[Color] = [Color("1c5236"), Color("5d6a33"), Color("7d611c"), Color("6f3a27"), Color("46516b"), Color("26262e")]
 const INK: Color = Color("e9edf7")
@@ -33,6 +35,8 @@ var game: TableGame
 ## Il posto della persona (-1 = giocano solo i bot, per le prove).
 var human: int = 0
 var bot_delay: float = 0.5
+## Il colore di ogni posto.
+var colors: Array[Color] = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
 ## Partita in rete: i comandi passano dal server e si applicano quando tornano, uguali per tutti.
 ## `bot_seats` dice quali posti gioca un bot; li muove solo chi guida la stanza (`net.host`).
 var net: TableNet
@@ -72,6 +76,11 @@ var _pops: Array[Dictionary] = []
 var _seen_levels := PackedInt32Array()
 var _seen_edges := PackedInt32Array()
 var _seen_raider: int = -1
+var _shown_board: TableBoard
+var _shown_early: bool = false
+## Quando è nato ogni sentiero e ogni costruzione (per farli comparire con un movimento).
+var _born_edge: Dictionary[int, float] = {}
+var _born_vertex: Dictionary[int, float] = {}
 
 
 func _ready() -> void:
@@ -96,8 +105,10 @@ func _ready() -> void:
 
 
 ## Partita in rete: stesso seme e stessi nomi per tutti, ognuno al suo posto.
-func start_online(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
+func start_online(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array = []) -> void:
 	start(game_seed, names, seat)
+	for p: int in mini(tones.size(), colors.size()):
+		colors[p] = PALETTE[clampi(int(tones[p]), 0, PALETTE.size() - 1)]
 	online = true
 	bot_seats = bots.duplicate()
 
@@ -175,6 +186,9 @@ func _ints(value: Variant) -> Variant:
 func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0) -> void:
 	game = TableGame.new(game_seed, names)
 	human = seat
+	colors = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
+	_born_edge.clear()
+	_born_vertex.clear()
 	online = false
 	net_pending = 0
 	_offer_left.clear()
@@ -192,12 +206,28 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 	_seen_levels = game.vertex_level.duplicate()
 	_seen_edges = game.edge_owner.duplicate()
 	_seen_raider = game.raider_hex
+	_shown_board = null
+	_sync_board()
+
+
+## Finché il sistema non è scelto il pianeta è vuoto; poi compaiono le sue caselle e lo spazio prende il colore del bioma.
+func _sync_board() -> void:
+	var early: bool = game.phase <= TableGame.Phase.SYSTEM
+	if game.board == _shown_board and early == _shown_early:
+		return
+	_shown_board = game.board
+	_shown_early = early
 	var cells := PackedInt32Array()
 	cells.resize(25)
 	cells.fill(-1)
-	for h: int in game.board.hexes.size():
-		cells[_cell(h)] = game.board.terrain[h]
-	(_ground.material as ShaderMaterial).set_shader_parameter(&"grid", cells)
+	if not early:
+		for h: int in game.board.hexes.size():
+			cells[_cell(h)] = game.board.terrain[h]
+	var ground: ShaderMaterial = _ground.material as ShaderMaterial
+	ground.set_shader_parameter(&"grid", cells)
+	var glow: Color = TableSystem.GLOWS[int(game.offers[game.system]["biome"])] if game.system >= 0 else Color(0.25, 0.55, 1.0)
+	ground.set_shader_parameter(&"glow", Vector3(glow.r, glow.g, glow.b))
+	_seen_raider = game.raider_hex
 
 
 func _cell(hex: int) -> int:
@@ -216,6 +246,8 @@ func need() -> StringName:
 	match game.phase:
 		TableGame.Phase.ORDER:
 			return &"start_roll"
+		TableGame.Phase.SYSTEM:
+			return &"system"
 		TableGame.Phase.SPOT:
 			return &"spot"
 		TableGame.Phase.TRAIL:
@@ -324,6 +356,7 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_layout()
+	_sync_board()
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
@@ -364,10 +397,12 @@ func _after_command() -> void:
 	var b: TableBoard = game.board
 	for v: int in b.vertex_pos.size():
 		if game.vertex_level[v] != _seen_levels[v]:
-			_pops.append({"at": b.vertex_pos[v], "t0": _time, "color": COLORS[game.vertex_owner[v]], "big": game.vertex_level[v] == 2})
+			_pops.append({"at": b.vertex_pos[v], "t0": _time, "color": colors[game.vertex_owner[v]], "big": game.vertex_level[v] == 2})
+			_born_vertex[v] = _time
 	for e: int in b.edge_a.size():
 		if game.edge_owner[e] != _seen_edges[e]:
-			_pops.append({"at": b.edge_mid(e), "t0": _time, "color": COLORS[game.edge_owner[e]], "big": false})
+			_pops.append({"at": b.edge_mid(e), "t0": _time, "color": colors[game.edge_owner[e]], "big": false})
+			_born_edge[e] = _time
 	if game.raider_hex != _seen_raider:
 		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
 	_seen_levels = game.vertex_level.duplicate()
@@ -570,14 +605,14 @@ func _draw() -> void:
 func _draw_top(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
-	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else ("FONDAZIONE" if setup else "TURNO %d" % g.turn)
+	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else "SISTEMA SOLARE" if g.phase == TableGame.Phase.SYSTEM else ("FONDAZIONE" if setup else "TURNO %d" % g.turn)
 	_say(Vector2(14, 32), title, 22, INK, true)
 	var who: int = g.actor()
 	var mine: bool = who == human
 	var dot: Vector2 = Vector2(24.0 + _bold.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, 24.0)
 	draw_circle(dot, 5.0 + 1.5 * pulse, Color(CYAN, 0.25))
-	draw_circle(dot, 3.0, CYAN if mine else COLORS[who])
-	_say(Vector2(14, 51), "Tocca a te" if mine else "Gioca %s" % g.names[who], 13, CYAN if mine else COLORS[who])
+	draw_circle(dot, 3.0, CYAN if mine else colors[who])
+	_say(Vector2(14, 51), "Tocca a te" if mine else "Gioca %s" % g.names[who], 13, CYAN if mine else colors[who])
 	_button(Rect2(size.x - 80.0, 10.0, 68.0, 34.0), "Menu", true, func() -> void: menu_requested.emit(), false, [], true)
 	_button(Rect2(size.x - 126.0, 10.0, 36.0, 34.0), "?", true, func() -> void: _panel = &"" if _panel == &"help" else &"help", false, [], true)
 	draw_line(Vector2(0, 58.5), Vector2(size.x, 58.5), Color(CYAN, 0.14), 1.0)
@@ -599,7 +634,7 @@ func _draw_top(what: StringName, pulse: float) -> void:
 		if g.guard_holder == p:
 			marks += " · G"
 		_say(rect.position + Vector2(8, 35), marks, 10, DIM)
-		draw_rect(Rect2(rect.get_center().x - 16.0, rect.end.y - 3.0, 32.0, 3.0), COLORS[p])
+		draw_rect(Rect2(rect.get_center().x - 16.0, rect.end.y - 3.0, 32.0, 3.0), colors[p])
 		if target:
 			_hit(rect, tap_player.bind(p))
 	# Le risorse della persona: ogni riquadro ha il bordo del suo colore.
@@ -626,6 +661,11 @@ func _draw_board(what: StringName, pulse: float) -> void:
 	var b: TableBoard = g.board
 	var rolled: int = g.dice.x + g.dice.y
 	var fresh_roll: bool = _time - _roll_time < 1.6
+	if g.phase <= TableGame.Phase.SYSTEM:
+		_draw_dice()
+		if g.phase == TableGame.Phase.SYSTEM:
+			_draw_systems(what, pulse)
+		return
 	# Gli approdi (mare e terreni li disegna lo shader sotto).
 	for i: int in b.harbor_edge.size():
 		var e: int = b.harbor_edge[i]
@@ -665,6 +705,8 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			var star := PackedVector2Array()
 			for i: int in 10:
 				star.append(center + Vector2(_side * 0.45, -_side * 0.05) + Vector2.from_angle(TAU * i / 10.0 + _time * 0.5) * _side * (0.24 if i % 2 == 0 else 0.11))
+			var beat: float = fposmod(_time * 0.7, 1.0)
+			draw_arc(center, _side * (0.5 + 0.4 * beat), 0.0, TAU, 28, Color(1.0, 0.2, 0.25, 0.7 * (1.0 - beat)), 2.5, true)
 			draw_colored_polygon(star, Color("b3202a"))
 			draw_circle(center + Vector2(_side * 0.45, -_side * 0.05), _side * 0.07, Color("12060a"))
 	# I sentieri.
@@ -672,8 +714,17 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var a: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
 		var c: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
 		if g.edge_owner[e] >= 0:
-			draw_line(a.lerp(c, 0.16), c.lerp(a, 0.16), Color(0, 0, 0, 0.8), 8.0, true)
-			draw_line(a.lerp(c, 0.16), c.lerp(a, 0.16), COLORS[g.edge_owner[e]], 5.0, true)
+			# Appena costruito si accende da un capo all'altro in un quarto di secondo.
+			var grown: float = clampf((_time - float(_born_edge.get(e, -9.0))) / 0.28, 0.0, 1.0)
+			var from: Vector2 = a.lerp(c, 0.16)
+			var to: Vector2 = from.lerp(c.lerp(a, 0.16), grown)
+			var tone: Color = colors[g.edge_owner[e]]
+			draw_line(from, to, Color(tone, 0.28), 11.0, true)
+			draw_line(from, to, Color(0, 0, 0, 0.8), 7.0, true)
+			draw_line(from, to, tone, 4.5, true)
+			draw_line(from, to, Color(1, 1, 1, 0.55), 1.2, true)
+			if grown < 1.0:
+				draw_circle(to, 5.0, Color(1, 1, 1, 0.9))
 	if what == &"first_trail" or what == &"trail":
 		var open: PackedInt32Array = g.setup_edges() if what == &"first_trail" else g.trail_edges(human)
 		for e: int in open:
@@ -693,9 +744,16 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		else:
 			shape = PackedVector2Array([p + Vector2(-k * 1.4, k * 0.9), p + Vector2(-k * 1.4, -k * 0.2), p + Vector2(-k * 0.2, -k * 0.2),
 				p + Vector2(-k * 0.2, -k * 1.0), p + Vector2(k * 0.6, -k * 1.6), p + Vector2(k * 1.4, -k * 1.0), p + Vector2(k * 1.4, k * 0.9)])
-		draw_colored_polygon(shape, COLORS[o])
+		# Appena costruito scende dall'alto con un piccolo rimbalzo.
+		var landed: float = clampf((_time - float(_born_vertex.get(v, -9.0))) / 0.4, 0.0, 1.0)
+		var drop: float = -_side * 1.3 * (1.0 - landed) * (1.0 - landed) - _side * 0.12 * sin(landed * PI) * (1.0 if landed > 0.6 else 0.0)
+		draw_circle(p + Vector2(0, k * 0.9), k * (0.6 + 0.5 * landed), Color(0, 0, 0, 0.35 * landed))
+		draw_set_transform(Vector2(0, drop))
+		draw_colored_polygon(shape, colors[o])
+		draw_line(p + Vector2(-k * 0.5, -k * 0.15), p + Vector2(0, -k * 0.75), Color(1, 1, 1, 0.5), 1.5, true)
 		shape.append(shape[0])
 		draw_polyline(shape, Color(0, 0, 0, 0.9), 2.0, true)
+		draw_set_transform(Vector2.ZERO)
 	var spots := PackedInt32Array()
 	match what:
 		&"spot":
@@ -716,6 +774,12 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		for k: int in 8:
 			var dir := Vector2.from_angle(TAU * k / 8.0 + float(pop["t0"]))
 			draw_circle(where + dir * reach * (0.3 + 0.9 * t), 2.2 * (1.0 - t), Color(1, 1, 1, 1.0 - t))
+	_draw_dice()
+
+
+func _draw_dice() -> void:
+	var g: TableGame = game
+	var rolled: int = g.dice.x + g.dice.y
 	# I dadi dell'ultimo tiro: rotolano mezzo secondo, poi si fermano.
 	if g.dice != Vector2i.ZERO:
 		var rolling: bool = _time - _roll_time < 0.5
@@ -732,6 +796,36 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			_glass(Rect2(27.0, 217.0, 60.0, 17.0), Color(0.05, 0.09, 0.16, 0.95), Color(CYAN, 0.5), false, 5)
 			_say(Vector2(27.0, 230.0), "TIRO: %d" % rolled, 10, RED if rolled == 7 else INK, true, HORIZONTAL_ALIGNMENT_CENTER, 60.0)
 
+
+## Le tre proposte di sistema solare: chi ha vinto il tiro ne tocca una.
+func _draw_systems(what: StringName, pulse: float) -> void:
+	var g: TableGame = game
+	var mine: bool = what == &"system"
+	var top: float = 244.0
+	var gap: float = 8.0
+	var h: float = minf((_text_top - 8.0 - top - gap * 2.0) / 3.0, 132.0)
+	for k: int in g.offers.size():
+		var offer: Dictionary = g.offers[k]
+		var biome: int = int(offer["biome"])
+		var glow: Color = TableSystem.GLOWS[biome]
+		var rect := Rect2(12.0, top + k * (h + gap), size.x - 24.0, h)
+		_glass(rect, Color(glow.r * 0.1, glow.g * 0.1, glow.b * 0.1 + 0.03, 0.9), Color(GREEN, 0.5 + 0.5 * pulse) if mine else Color(glow, 0.6), mine)
+		draw_circle(rect.position + Vector2(20, 22), 9.0, Color(glow, 0.3))
+		draw_circle(rect.position + Vector2(20, 22), 5.0, glow)
+		_say(rect.position + Vector2(38, 28), str(offer["name"]), 18, INK, true)
+		_say(rect.position + Vector2(0, 27), TableSystem.BIOME_NAMES[biome].to_upper(), 10, glow, true, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 12.0)
+		draw_multiline_string(_font, rect.position + Vector2(14, 48), TableSystem.BIOME_NOTES[biome], HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 28.0, 12, 2, DIM)
+		# Quante caselle dà ogni risorsa, e quali hanno il loro approdo 2 a 1.
+		var mix: Array = offer["mix"]
+		var step: float = (rect.size.x - 28.0) / 5.0
+		for r: int in TableBoard.RES_COUNT:
+			var at: Vector2 = Vector2(rect.position.x + 24.0 + r * step, rect.end.y - 20.0)
+			draw_res(at, r, 7.0, RES_COLORS[r])
+			_say(at + Vector2(12, 6), "×%d" % int(mix[r]), 15, INK, true)
+			if (offer["harbors"] as Array).count(r) > 1:
+				_say(at + Vector2(36, 5), "2 approdi", 8, DIM)
+		if mine:
+			_hit(rect, func() -> void: send({"p": human, "verb": "system", "at": k}))
 
 ## I puntini di una faccia del dado.
 func _draw_pips(face: Rect2, value: int) -> void:
@@ -779,6 +873,8 @@ func _message(what: StringName) -> String:
 			return "Ora un sentiero: tocca un lato verde accanto all'avamposto."
 		&"answer":
 			return "%s ti propone uno scambio. Accetti?" % g.names[int(g.offer["from"])]
+		&"system":
+			return "Hai vinto il tiro: scegli il sistema solare dove si gioca. Decide risorse e approdi."
 		&"start_roll":
 			return "Ognuno tira i dadi: chi fa il numero più alto comincia. Tocca «Tira i dadi»."
 		&"roll":
@@ -848,7 +944,7 @@ func _draw_buttons(what: StringName) -> void:
 		if has_card:
 			_button(Rect2(8.0 + w * 0.64, top, w * 0.36, 112.0), "Le tue carte", true, func() -> void: _panel = &"cards")
 		return
-	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over":
+	if what == &"wait" or what == &"spot" or what == &"first_trail" or what == &"over" or what == &"system":
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
@@ -999,7 +1095,7 @@ func _draw_offer(top: float, w: float) -> void:
 	var sides: Array = [["Ti dà", game.offer["give"]], ["Vuole", game.offer["get"]]]
 	for i: int in 2:
 		var x: float = 14.0 + i * w * 0.5
-		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, COLORS[from] if i == 0 else DIM, true)
+		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, colors[from] if i == 0 else DIM, true)
 		var list: Array = sides[i][1]
 		var dx: float = 62.0
 		for r: int in TableBoard.RES_COUNT:
@@ -1045,11 +1141,11 @@ func _draw_over() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
 	var rect := Rect2(24.0, size.y * 0.5 - 170.0, size.x - 48.0, 340.0)
 	_box(rect, Color("10162a"), GOLD, 14)
-	_say(rect.position + Vector2(0, 44), "Hai vinto!" if g.winner == human else "Ha vinto %s" % g.names[g.winner], 26, COLORS[g.winner], true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+	_say(rect.position + Vector2(0, 44), "Hai vinto!" if g.winner == human else "Ha vinto %s" % g.names[g.winner], 26, colors[g.winner], true, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 	_say(rect.position + Vector2(0, 68), "in %d turni" % g.turn, 12, DIM, false, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
 	for p: int in g.players:
 		var y: float = rect.position.y + 106.0 + p * 34.0
-		_say(Vector2(rect.position.x + 28.0, y), g.names[p], 17, COLORS[p], true)
+		_say(Vector2(rect.position.x + 28.0, y), g.names[p], 17, colors[p], true)
 		_say(Vector2(rect.position.x, y), "%d punti" % g.points(p), 17, INK, false, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 28.0)
 	var bw: float = (rect.size.x - 42.0) / 2.0
 	_button(Rect2(rect.position.x + 14.0, rect.end.y - 68.0, bw, 52.0), "Menu", true, func() -> void: menu_requested.emit())

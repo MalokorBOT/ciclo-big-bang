@@ -5,6 +5,7 @@ const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8787;
 const SEATS = 4;
+const COLORS = 6;
 const BOT_NAMES = ['Vael', 'Orin', 'Sita', 'Nemi'];
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const rooms = new Map();
@@ -32,10 +33,16 @@ function hostOf(room) {
   return room.seats.find((member) => member) || null;
 }
 
+// Il primo colore che nessuno nella stanza ha già.
+function freeColor(room, taken) {
+  for (let c = 0; c < COLORS; c++) if (!taken.includes(c)) return c;
+  return 0;
+}
+
 function tellRoom(room) {
   const host = hostOf(room);
   room.members.forEach((member, index) => {
-    send(member.ws, { t: 'room', code: room.code, players: room.members.map((m) => m.name), you: index,
+    send(member.ws, { t: 'room', code: room.code, players: room.members.map((m) => m.name), colors: room.members.map((m) => m.color), you: index,
       host: member === host, playing: room.playing });
   });
 }
@@ -44,16 +51,18 @@ function startGame(room) {
   room.playing = true;
   room.seats = [];
   const names = [];
+  const colors = room.members.slice(0, SEATS).map((m) => m.color);
   for (let seat = 0; seat < SEATS; seat++) {
     const member = room.members[seat] || null;
     room.seats.push(member);
     names.push(member ? member.name : BOT_NAMES[seat - room.members.length] || 'Bot');
     if (member) member.seat = seat;
+    else colors.push(freeColor(room, colors));
   }
   const seed = 1 + Math.floor(Math.random() * 2000000000);
   const bots = room.seats.map((member) => !member);
   room.members.forEach((member) => {
-    send(member.ws, { t: 'start', seed, names, seat: member.seat, bots, host: member === hostOf(room) });
+    send(member.ws, { t: 'start', seed, names, colors, seat: member.seat, bots, host: member === hostOf(room) });
   });
 }
 
@@ -85,6 +94,7 @@ function onMessage(member, message) {
       rooms.set(created.code, created);
       member.room = created;
       member.seat = -1;
+      member.color = 0;
       tellRoom(created);
       break;
     }
@@ -97,8 +107,18 @@ function onMessage(member, message) {
       member.name = cleanName(message.name);
       member.room = target;
       member.seat = -1;
+      member.color = freeColor(target, target.members.map((m) => m.color));
       target.members.push(member);
       tellRoom(target);
+      break;
+    }
+    case 'color': {
+      // Un colore già preso da un altro resta suo.
+      const wanted = Number(message.color);
+      if (!room || room.playing || !Number.isInteger(wanted) || wanted < 0 || wanted >= COLORS) return;
+      if (room.members.some((m) => m !== member && m.color === wanted)) return;
+      member.color = wanted;
+      tellRoom(room);
       break;
     }
     case 'start':
@@ -127,7 +147,7 @@ const server = http.createServer((request, response) => {
 const sockets = new WebSocketServer({ server, maxPayload: 4096 });
 
 sockets.on('connection', (ws) => {
-  const member = { ws, name: 'Giocatore', room: null, seat: -1, count: 0, since: Date.now() };
+  const member = { ws, name: 'Giocatore', room: null, seat: -1, color: 0, count: 0, since: Date.now() };
   ws.on('message', (data) => {
     // Un limite semplice: al massimo 60 messaggi al secondo per collegamento.
     const now = Date.now();

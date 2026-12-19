@@ -37,13 +37,15 @@ var harbor_kind := PackedInt32Array()
 var vertex_harbor := PackedInt32Array()
 
 
-static func make(board_seed: int) -> TableBoard:
+## `mix` = caselle per terreno, `kinds` = i nove approdi, `drop` = numeri da togliere (uno per ogni Desolazione in più):
+## li dà il sistema solare scelto (`TableSystem`); senza, è la plancia classica.
+static func make(board_seed: int, mix: Array = TERRAIN_MIX, kinds: Array = [ANY, ANY, ANY, ANY, 0, 1, 2, 3, 4], drop: Array = []) -> TableBoard:
 	var b := TableBoard.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = board_seed
 	b.hexes = HexGrid.disk(RINGS)
 	b._build_graph()
-	b._deal(rng)
+	b._deal(rng, mix, kinds.duplicate(), drop)
 	return b
 
 
@@ -116,31 +118,33 @@ func _build_graph() -> void:
 		coast.append(int(item.y))
 
 
-func _deal(rng: RandomNumberGenerator) -> void:
+func _deal(rng: RandomNumberGenerator, mix: Array, kinds: Array, drop: Array) -> void:
 	var lands: Array = []
-	for t: int in TERRAIN_MIX.size():
-		for i: int in TERRAIN_MIX[t]:
+	for t: int in mix.size():
+		for i: int in int(mix[t]):
 			lands.append(t)
 	shuffle(lands, rng)
 	terrain.resize(hexes.size())
 	token.resize(hexes.size())
 	for h: int in hexes.size():
 		terrain[h] = lands[h]
-		if terrain[h] == Terrain.WASTE:
+		if terrain[h] == Terrain.WASTE and waste < 0:
 			waste = h
 	# I numeri: si rimescola finché 6 e 8 (i più frequenti) non sono vicini tra loro.
 	var numbers: Array = TOKENS.duplicate()
+	for gone: Variant in drop:
+		numbers.erase(int(gone))
 	for attempt: int in 200:
 		shuffle(numbers, rng)
 		var k: int = 0
 		for h: int in hexes.size():
-			token[h] = 0 if h == waste else int(numbers[k])
-			if h != waste:
+			var empty: bool = terrain[h] == Terrain.WASTE
+			token[h] = 0 if empty else int(numbers[k])
+			if not empty:
 				k += 1
 		if not _hot_neighbors():
 			break
 	# Gli approdi: nove sulla costa, a distanza regolare.
-	var kinds: Array = [ANY, ANY, ANY, ANY, 0, 1, 2, 3, 4]
 	shuffle(kinds, rng)
 	vertex_harbor.resize(vertex_pos.size())
 	vertex_harbor.fill(-1)

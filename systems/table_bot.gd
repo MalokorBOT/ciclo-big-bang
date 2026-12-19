@@ -12,6 +12,8 @@ static func next_command(g: TableGame, p: int) -> Dictionary:
 	match g.phase:
 		TableGame.Phase.ORDER:
 			return {"p": p, "verb": "start_roll"}
+		TableGame.Phase.SYSTEM:
+			return {"p": p, "verb": "system", "at": (g.seed_used + p) % g.offers.size()}
 		TableGame.Phase.SPOT:
 			return {"p": p, "verb": "spot", "at": _best_vertex(g, p, g.free_spots())}
 		TableGame.Phase.TRAIL:

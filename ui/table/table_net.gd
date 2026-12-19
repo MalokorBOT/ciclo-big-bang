@@ -4,7 +4,7 @@ extends Node
 ## Non conosce le regole: crea o raggiunge una stanza, e scambia i comandi della partita nell'ordine deciso dal server.
 
 signal room_changed
-signal started(game_seed: int, names: PackedStringArray, seat: int, bots: Array)
+signal started(game_seed: int, names: PackedStringArray, seat: int, bots: Array, colors: Array)
 signal command_received(cmd: Dictionary)
 signal seat_left(seat: int)
 signal failed(text: String)
@@ -14,6 +14,8 @@ const DEFAULT_URL: String = "ws://localhost:8787"
 
 var code: String = ""
 var players := PackedStringArray()
+## Il colore scelto da ognuno in sala d'attesa (indice in TableView.PALETTE).
+var colors: Array = []
 var you: int = -1
 var host: bool = false
 var playing: bool = false
@@ -52,6 +54,10 @@ func join_room(room_code: String, player_name: String) -> void:
 	_send({"t": "join", "code": room_code, "name": player_name})
 
 
+func set_color(index: int) -> void:
+	_send({"t": "color", "color": index})
+
+
 func start_game() -> void:
 	_send({"t": "start"})
 
@@ -68,6 +74,7 @@ func leave() -> void:
 	_was_open = false
 	code = ""
 	players = PackedStringArray()
+	colors = []
 	you = -1
 	host = false
 	playing = false
@@ -112,6 +119,7 @@ func _receive(message: Dictionary) -> void:
 		"room":
 			code = str(message.get("code", ""))
 			players = PackedStringArray(message.get("players", []))
+			colors = message.get("colors", [])
 			you = int(message.get("you", -1))
 			host = bool(message.get("host", false))
 			playing = bool(message.get("playing", false))
@@ -120,7 +128,8 @@ func _receive(message: Dictionary) -> void:
 			playing = true
 			host = bool(message.get("host", false))
 			var bots: Array = message.get("bots", [])
-			started.emit(int(message.get("seed", 1)), PackedStringArray(message.get("names", [])), int(message.get("seat", 0)), bots)
+			var tones: Array = message.get("colors", [])
+			started.emit(int(message.get("seed", 1)), PackedStringArray(message.get("names", [])), int(message.get("seat", 0)), bots, tones)
 		"cmd":
 			var cmd: Variant = message.get("cmd")
 			if cmd is Dictionary:

@@ -9,6 +9,8 @@ uniform float side = 30.0;
 uniform int grid[25];
 // La casella bloccata dal Razziatore (indice in griglia, -1 = nessuna).
 uniform int raider = -1;
+// Il colore dell'alone attorno al pianeta: lo dà il bioma del sistema scelto.
+uniform vec3 glow = vec3(0.25, 0.55, 1.0);
 
 const float SQRT3 = 1.7320508;
 
@@ -67,7 +69,7 @@ void fragment() {
 	vec3 col = vec3(0.02, 0.03, 0.07);
 	float star = hash(floor(px / 3.0));
 	col += vec3(0.8, 0.85, 1.0) * step(0.9965, star) * (0.5 + 0.5 * sin(TIME * 2.0 + star * 90.0));
-	col += vec3(0.25, 0.55, 1.0) * 0.5 * exp(-max(rd - 5.0, 0.0) * 2.6);
+	col += glow * 0.5 * exp(-max(rd - 5.0, 0.0) * 2.6);
 
 	if (rd < 5.0) {
 		// Il mare: più chiaro vicino alla terra, onde che vanno verso la costa.
@@ -79,7 +81,7 @@ void fragment() {
 		sea *= 0.82 + 0.3 * swell;
 		// Il bordo del pianeta si scurisce e prende il colore dell'aria.
 		float rim = smoothstep(4.2, 5.0, rd);
-		col = mix(sea, vec3(0.2, 0.5, 0.95), rim * 0.55) * (1.0 - 0.35 * rim);
+		col = mix(sea, glow * 0.9, rim * 0.55) * (1.0 - 0.35 * rim);
 
 		// La casella sotto il punto.
 		float fq = u.x * SQRT3 / 3.0 - u.y / 3.0;

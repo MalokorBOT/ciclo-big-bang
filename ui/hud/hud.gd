@@ -346,10 +346,10 @@ func _build_table() -> void:
 	_net.command_received.connect(_table.receive)
 	_net.seat_left.connect(_table.seat_left)
 	_net.failed.connect(_table.go_offline)
-	_net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
+	_net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array) -> void:
 		if Cosmos.is_universal():
 			Sim.set_mode(SimClock.Mode.LOCAL)
-		_table.start_online(game_seed, names, seat, bots)
+		_table.start_online(game_seed, names, seat, bots, tones)
 		_table.visible = true
 		close_intro())
 

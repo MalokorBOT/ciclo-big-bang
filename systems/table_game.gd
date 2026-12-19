@@ -5,7 +5,7 @@ extends RefCounted
 ## Ogni azione passa da command(): stesso seme + stesso registro = stessa partita (è lo schema per giocare in rete).
 ## Solo matematica: niente nodi, niente grafica.
 
-enum Phase { ORDER, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
+enum Phase { ORDER, SYSTEM, SPOT, TRAIL, ROLL, DISCARD, RAIDER, MAIN, OVER }
 enum Dev { GUARD, FINDING, TRAILS, PLENTY, MONOPOLY }
 
 const DEV_NAMES: Array[String] = ["Guardiano", "Scoperta", "Due sentieri", "Abbondanza", "Monopolio"]
@@ -67,6 +67,9 @@ var guard_holder: int = -1
 var order := PackedInt32Array()
 ## Il tiro iniziale di ognuno (0 = non ha ancora tirato) e chi è ancora in gara per cominciare.
 var start_roll := PackedInt32Array()
+## I tre sistemi solari proposti e quello scelto da chi ha vinto il tiro (-1 = non ancora).
+var offers: Array[Dictionary] = []
+var system: int = -1
 var contenders := PackedInt32Array()
 var setup_index: int = 0
 var last_spot: int = -1
@@ -86,6 +89,7 @@ func _init(game_seed: int = 1, player_names: PackedStringArray = PackedStringArr
 	names = player_names
 	players = names.size()
 	board = TableBoard.make(game_seed)
+	offers = TableSystem.offers(game_seed)
 	_rng.seed = game_seed * 7919 + 13
 	raider_hex = board.waste
 	bank.resize(TableBoard.RES_COUNT)
@@ -132,7 +136,7 @@ func command(cmd: Dictionary) -> String:
 	var why: String = _apply(cmd)
 	if why == "":
 		record.append(cmd.duplicate(true))
-		if phase != Phase.ORDER and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= GOAL:
+		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= GOAL:
 			winner = current
 			phase = Phase.OVER
 			_say("%s arriva a %d punti e vince." % [names[winner], points(winner)])
@@ -151,7 +155,7 @@ func actor() -> int:
 
 
 func digest() -> String:
-	return str([phase, current, start_roll, order, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
+	return str([phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
 		raider_hex, route_holder, guard_holder, dice]).md5_text()
 
 
@@ -306,6 +310,8 @@ func _apply(cmd: Dictionary) -> String:
 	match verb:
 		"start_roll":
 			return _start_roll(p)
+		"system":
+			return _choose_system(p, at)
 		"spot":
 			return _setup_spot(p, at)
 		"trail":
@@ -363,9 +369,24 @@ func _start_roll(p: int) -> String:
 	for i: int in players:
 		order.append(order[players - 1 - i])
 	current = order[0]
-	phase = Phase.SPOT
+	phase = Phase.SYSTEM
 	dice = Vector2i.ZERO
-	_say("Comincia %s." % names[current])
+	_say("%s ha vinto il tiro: sceglie il sistema solare." % names[current])
+	return ""
+
+
+## Chi ha vinto il tiro sceglie dove si gioca: il sistema decide caselle e approdi, e la plancia nasce adesso.
+func _choose_system(p: int, index: int) -> String:
+	if phase != Phase.SYSTEM:
+		return "Il sistema è già scelto."
+	if index < 0 or index >= offers.size():
+		return "Sistema non valido."
+	system = index
+	var chosen: Dictionary = offers[index]
+	board = TableBoard.make(seed_used, chosen["mix"], chosen["harbors"], chosen["drop"])
+	raider_hex = board.waste
+	phase = Phase.SPOT
+	_say("%s sceglie %s. Comincia la fondazione." % [names[p], chosen["name"]])
 	return ""
 
 

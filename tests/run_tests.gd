@@ -1281,7 +1281,26 @@ func test_table_rules() -> bool:
 	var top_roll: int = 0
 	for q: int in g.contenders:
 		top_roll = maxi(top_roll, g.start_roll[q])
-	check(rolls >= 4 and g.phase == TableGame.Phase.SPOT and g.start_roll[g.current] == top_roll, "tavolo: comincia chi ha tirato più alto")
+	check(rolls >= 4 and g.phase == TableGame.Phase.SYSTEM and g.start_roll[g.current] == top_roll, "tavolo: chi ha tirato più alto sceglie il sistema")
+	check(g.offers.size() == 3 and g.command({"p": (g.current + 1) % 4, "verb": "system", "at": 0}) != "" and g.command({"p": g.current, "verb": "spot", "at": 0}) != "", "tavolo: il sistema lo sceglie solo chi ha vinto il tiro, prima di fondare")
+	for offer: Dictionary in g.offers:
+		var made: TableBoard = TableBoard.make(7, offer["mix"], offer["harbors"], offer["drop"])
+		var seen: Array[int] = [0, 0, 0, 0, 0, 0]
+		var numbered: int = 0
+		for h: int in made.hexes.size():
+			seen[made.terrain[h]] += 1
+			numbered += 1 if made.token[h] > 0 else 0
+			check((made.token[h] == 0) == (made.terrain[h] == TableBoard.Terrain.WASTE), "sistema: numeri solo sulle caselle che producono")
+		var reach: int = 0
+		for r: int in 5:
+			reach += 1 if seen[r] > 0 or (offer["harbors"] as Array).has(r) else 0
+		check(made.hexes.size() == 19 and numbered == 19 - seen[5] and reach >= 4 and made.harbor_kind.size() == 9, "sistema %s: 19 caselle, 9 approdi, almeno 4 risorse raggiungibili" % offer["name"])
+	var pick: int = 1
+	check(g.command({"p": g.current, "verb": "system", "at": pick}) == "" and g.phase == TableGame.Phase.SPOT and g.system == pick, "tavolo: scelto il sistema si passa alla fondazione")
+	var mix_now: Array[int] = [0, 0, 0, 0, 0, 0]
+	for h: int in g.board.hexes.size():
+		mix_now[g.board.terrain[h]] += 1
+	check(Array(mix_now) == Array(g.offers[pick]["mix"]), "tavolo: la plancia ha le caselle del sistema scelto")
 	check(g.order.size() == 8 and g.order[7] == g.order[0] and g.order[4] == g.order[3], "tavolo: seconda fondazione in ordine inverso")
 	var p: int = g.current
 	check(g.command({"p": (p + 1) % 4, "verb": "spot", "at": 0}) != "", "tavolo: fuori turno non si gioca")
