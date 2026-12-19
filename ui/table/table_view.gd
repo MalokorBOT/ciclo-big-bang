@@ -155,11 +155,6 @@ var _trade_note: String = ""
 var _text_top: float = 0.0
 ## Il pianeta sotto la plancia (shader), e gli effetti in corso: costruzioni appena nate, Razziatore che arriva.
 var _ground: ColorRect
-## Il bioma di ogni casella in cubetti 3D (BoardVoxels), disegnato sotto pedine e rotte.
-var _voxels: BoardVoxels
-var _voxel_rect: TextureRect
-const SQUASH: float = 0.7880108
-const LIFT: float = 0.6156615
 var _pops: Array[Dictionary] = []
 var _seen_levels := PackedInt32Array()
 var _seen_edges := PackedInt32Array()
@@ -234,17 +229,6 @@ func _ready() -> void:
 	material_ground.shader = load("res://shaders/table_board.gdshader") as Shader
 	_ground.material = material_ground
 	add_child(_ground)
-	_voxels = BoardVoxels.new()
-	add_child(_voxels)
-	_voxel_rect = TextureRect.new()
-	_voxel_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_voxel_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_voxel_rect.show_behind_parent = true
-	_voxel_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_voxel_rect.stretch_mode = TextureRect.STRETCH_SCALE
-	_voxel_rect.texture = _voxels.get_texture()
-	_voxel_rect.visible = false
-	add_child(_voxel_rect)
 	for key: StringName in SOUNDS:
 		var player := AudioStreamPlayer.new()
 		player.stream = SOUNDS[key]
@@ -485,39 +469,6 @@ func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "
 
 
 ## Finché il sistema non è scelto il pianeta è vuoto; poi compaiono le sue caselle e lo spazio prende il colore del bioma.
-## I cubetti seguono la plancia: terreni mostrati, entrata delle caselle, salto di quelle uscite col dado.
-func _sync_voxels() -> void:
-	var shown: bool = game.phase > TableGame.Phase.SYSTEM and game.board != null and visible
-	_voxel_rect.visible = shown
-	if not shown:
-		return
-	var b: TableBoard = game.board
-	var xp: bool = game.expansion == TableExplorers.ID
-	var terrains := PackedInt32Array()
-	var grow := PackedFloat32Array()
-	var built: float = _time - _build_time
-	var building: bool = built < BUILD_SECS
-	for h: int in b.hexes.size():
-		terrains.append(b.shown_terrain(h) if xp else b.terrain[h])
-		var ring: int = HexGrid.distance(b.hexes[h], Vector2i.ZERO)
-		grow.append(clampf((built - 0.5 - ring * 0.32 - (h % 3) * 0.05) / 0.4, 0.0, 1.0) if building else 1.0)
-	_voxels.build(b, terrains)
-	var hot := PackedInt32Array()
-	if _time - _roll_time < 1.6:
-		var rolled: int = game.dice.x + game.dice.y
-		for h: int in b.hexes.size():
-			if b.token[h] == rolled and h != game.raider_hex:
-				hot.append(h)
-	var pick := PackedInt32Array()
-	if need() == &"raider" and not xp:
-		for h: int in b.hexes.size():
-			if game.raider_allowed(h):
-				pick.append(h)
-	_voxels.animate(_time, grow, hot, game.raider_hex, pick)
-	var pixels: float = clampf(get_viewport_transform().get_scale().x * get_global_transform().get_scale().x, 1.0, 2.0)
-	_voxels.align(size, pixels, _origin, _side)
-
-
 func _sync_board() -> void:
 	var early: bool = game.phase <= TableGame.Phase.SYSTEM
 	if game.board == _shown_board and early == _shown_early:
@@ -532,8 +483,7 @@ func _sync_board() -> void:
 	var cells := PackedInt32Array()
 	cells.resize(25)
 	cells.fill(-1)
-	# Il terreno delle caselle lo disegnano i cubetti: lo shader sotto fa solo lo spazio.
-	if false:
+	if not early and game.expansion == 0 and not game.board.big:
 		for h: int in game.board.hexes.size():
 			cells[_cell(h)] = game.board.terrain[h]
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
@@ -1330,7 +1280,6 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_layout()
-	_sync_voxels()
 	# Una scelta da fare sulla plancia (Metropoli, Sentinella scacciata) chiude il pannello che la coprirebbe.
 	if _panel != &"" and human >= 0:
 		var asked: StringName = need()
@@ -1351,7 +1300,7 @@ func _process(delta: float) -> void:
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
-	ground.set_shader_parameter(&"raider", -1)
+	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 and game.expansion == 0 and not game.board.big else -1)
 	if online and net_pending > 0 and _time - _pending_since > 10.0:
 		# Un comando perso per strada non deve fermare la partita.
 		net_pending = 0
@@ -1470,11 +1419,10 @@ func _layout() -> void:
 func _board_box(b: TableBoard) -> Rect2:
 	if b == null or b.vertex_pos.is_empty():
 		return Rect2(-5, -5, 10, 10)
-	var box := Rect2(Vector2(b.vertex_pos[0].x, b.vertex_pos[0].y * SQUASH - BoardVoxels.TOP * LIFT), Vector2.ZERO)
+	var box := Rect2(b.vertex_pos[0], Vector2.ZERO)
 	for v: Vector2 in b.vertex_pos:
-		box = box.expand(Vector2(v.x, v.y * SQUASH - BoardVoxels.TOP * LIFT))
-	# In alto un po' di spazio in più: le vette e gli alberi salgono sopra il piano.
-	return box.grow_individual(0.95, 1.25, 0.95, 0.95)
+		box = box.expand(v)
+	return box.grow(0.95)
 
 
 ## Ingrandisce la plancia tenendo fermo il punto toccato.
@@ -1490,19 +1438,44 @@ func _zoom_at(at: Vector2, wanted: float) -> void:
 	queue_redraw()
 
 
-## Dal piano della plancia (lato dell'esagono = 1) allo schermo: la camera dei cubetti è inclinata, quindi il piano
-## si schiaccia in verticale e sta alla quota delle caselle.
+## Dal piano della plancia (lato dell'esagono = 1) allo schermo.
 func _point(unit: Vector2) -> Vector2:
-	return _origin + Vector2(unit.x, unit.y * SQUASH - BoardVoxels.TOP * LIFT) * _side
+	return _origin + unit * _side
 
 
 ## Il contrario di _point: dal punto dello schermo al piano della plancia.
 func _unpoint(at: Vector2) -> Vector2:
-	var p: Vector2 = (at - _origin) / _side
-	return Vector2(p.x, (p.y + BoardVoxels.TOP * LIFT) / SQUASH)
+	return (at - _origin) / _side
 
 
-## Il contorno di una casella sullo schermo (schiacciato come la plancia).
+## Punti di aggancio per gli asset (pedine, rotte). Tutte le misure sono in lati di esagono, così restano uguali
+## quando la plancia si sposta o si ingrandisce.
+## Avamposto, città, metropoli: larghezza dell'immagine sulla plancia.
+const PIECE_WIDTH: Dictionary[StringName, float] = {&"outpost": 0.8, &"city": 1.08, &"metro": 1.3}
+## Il punto dell'immagine della pedina che sta esattamente sull'angolo (0..1: metà in larghezza, 2/3 in altezza,
+## cioè dove poggia la base dell'edificio disegnato in prospettiva).
+const PIECE_PIVOT: Vector2 = Vector2(0.5, 0.66)
+## La rotta: spessore, e quanto si ferma prima di ogni angolo (le due estremità finiscono sotto le pedine).
+const ROUTE_THICK: float = 0.3
+const ROUTE_GAP: float = 0.17
+
+
+## L'angolo `v` sullo schermo: dove poggia la base di avamposti, città e metropoli.
+func vertex_anchor(v: int) -> Vector2:
+	return _point(game.board.vertex_pos[v])
+
+
+## Il lato `e` sullo schermo: origine nel punto di mezzo, asse x lungo il lato (da edge_a a edge_b, lungo quanto il
+## lato), asse y perpendicolare della stessa lunghezza. Una rotta si disegna con draw_set_transform su questo.
+func edge_anchor(e: int) -> Transform2D:
+	var b: TableBoard = game.board
+	var a: Vector2 = _point(b.vertex_pos[b.edge_a[e]])
+	var c: Vector2 = _point(b.vertex_pos[b.edge_b[e]])
+	var along: Vector2 = c - a
+	return Transform2D(along, along.orthogonal(), (a + c) * 0.5)
+
+
+## Il contorno di una casella sullo schermo.
 func _hex_ring(h: int, scale: float, grow_out: float = 1.0) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var c: Vector2 = game.board.hex_center(h) * grow_out
@@ -2025,10 +1998,17 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			continue
 		var raided: bool = h == g.raider_hex
 		var hot: bool = fresh_roll and b.token[h] == rolled and not raided
-		# Il bioma lo disegnano i cubetti (BoardVoxels); qui solo il bordo della casella.
+		var uvs := PackedVector2Array()
+		for corner: Vector2 in corners:
+			uvs.append(Vector2(0.5, 0.5) + (corner - center) / (_side * 2.0 * k))
+		var shade: float = 0.42 if raided else 1.0
+		draw_colored_polygon(corners, Color(shade, shade, shade * 1.05, grow), uvs, _tile_art(t))
+		if hot:
+			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.14 + 0.22 * pulse))
 		corners.append(corners[0])
 		var pick: bool = what == &"raider" and g.raider_allowed(h) and not xp
-		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.05, 0.06, 0.08, 0.55 * grow), 2.6 if pick else 1.6, true)
+		draw_polyline(corners, Color(0.06, 0.07, 0.09, grow), 4.5, true)
+		draw_polyline(corners, Color(GREEN, 0.6 + 0.4 * pulse) if pick else Color(0.62, 0.66, 0.72, 0.55 * grow), 1.4, true)
 		if xp and not building:
 			_draw_sector(h, t, center)
 		if t != TableBoard.Terrain.WASTE and (not xp or (b.token[h] > 0 and t < TableBoard.Terrain.VOID)):
@@ -2088,12 +2068,13 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			continue
 		# Appena costruita si accende da un capo all'altro in un quarto di secondo.
 		var grown: float = clampf((_time - float(_born_edge.get(e, -9.0))) / 0.28, 0.0, 1.0)
-		var from: Vector2 = a.lerp(c, 0.17)
-		var full: float = from.distance_to(c.lerp(a, 0.17))
+		var slot: Transform2D = edge_anchor(e)
+		var full: float = slot.x.length() * (1.0 - 2.0 * ROUTE_GAP)
 		var tone: Color = colors[g.edge_owner[e]]
 		var paint: Color = Color.from_hsv(tone.h, minf(1.0, tone.s * 1.5 + 0.1), tone.v)
-		var thick: float = _side * 0.3
-		draw_set_transform(from, (c - a).angle())
+		var thick: float = _side * ROUTE_THICK
+		var from: Vector2 = slot.origin - slot.x.normalized() * full * 0.5
+		draw_set_transform(from, slot.x.angle())
 		draw_rect(Rect2(-1.5, -thick * 0.5 - 1.5, full * grown + 3.0, thick + 3.0), Color(0, 0, 0, 0.75))
 		draw_texture_rect_region(ART_ROUTE, Rect2(0, -thick * 0.5, full * grown, thick), Rect2(0, 0, ART_ROUTE.get_width() * grown, ART_ROUTE.get_height()), paint)
 		if grown < 1.0:
@@ -2114,7 +2095,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var o: int = g.vertex_owner[v]
 		if o < 0:
 			continue
-		var p: Vector2 = _point(b.vertex_pos[v])
+		var p: Vector2 = vertex_anchor(v)
 		var k2: float = _side * 0.2
 		# Appena costruito scende dall'alto con un piccolo rimbalzo.
 		var landed: float = clampf((_time - float(_born_vertex.get(v, -9.0))) / 0.4, 0.0, 1.0)
@@ -2130,11 +2111,11 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		if metro:
 			draw_circle(p, _side * 0.62, Color(GOLD, 0.16 + 0.08 * pulse))
 		var art2: Texture2D = ART_METRO if metro else ((ART_SPACEPORT if xp else ART_CITY) if city else ART_OUTPOST)
-		var piece_w: float = _side * (1.3 if metro else (1.08 if city else 0.8))
+		var piece_w: float = _side * (PIECE_WIDTH[&"metro"] if metro else (PIECE_WIDTH[&"city"] if city else PIECE_WIDTH[&"outpost"]))
 		var piece := Vector2(piece_w, piece_w * art2.get_height() / art2.get_width())
 		var tone2: Color = Color.from_hsv(colors[o].h, minf(1.0, colors[o].s * 1.5 + 0.1), colors[o].v)
 		draw_set_transform(Vector2(0, drop))
-		var at2 := Rect2(p - Vector2(piece.x * 0.5, piece.y * 0.66), piece)
+		var at2 := Rect2(p - piece * PIECE_PIVOT, piece)
 		for off: Vector2 in [Vector2(-1.5, 0), Vector2(1.5, 0), Vector2(0, -1.5), Vector2(0, 1.5)]:
 			draw_texture_rect(art2, Rect2(at2.position + off, at2.size), false, Color(0, 0, 0, 0.85))
 		draw_texture_rect(art2, at2, false, tone2.lerp(Color.WHITE, 0.1))

@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="BIG Katan BENG!"
-config/version="0.48.0"
+config/version="0.49.0"
 run/main_scene="res://world/solar_system.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 boot_splash/bg_color=Color(0, 0, 0, 1)

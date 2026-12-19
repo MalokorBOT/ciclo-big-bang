@@ -37,6 +37,21 @@ func _initialize() -> void:
 			if why != "" and g.phase == TableGame.Phase.MAIN:
 				g.command({"p": p, "verb": "end"})
 		check(g.phase == TableGame.Phase.OVER, "la partita con seme %d finisce" % game_seed)
+	# Punti di aggancio: ogni rotta parte e finisce sotto le pedine dei suoi due angoli, senza buchi.
+	for expansion: int in [0, 1, 3]:
+		view.start(21, PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), 0, {"expansion": expansion})
+		view._layout()
+		var b: TableBoard = view.game.board
+		var ok := true
+		for e: int in b.edge_a.size():
+			var slot: Transform2D = view.edge_anchor(e)
+			var a2: Vector2 = view.vertex_anchor(b.edge_a[e])
+			var c2: Vector2 = view.vertex_anchor(b.edge_b[e])
+			var reach: float = slot.x.length() * TableView.ROUTE_GAP
+			var under: float = view._side * TableView.PIECE_WIDTH[&"outpost"] * 0.5
+			if slot.origin.distance_to((a2 + c2) * 0.5) > 0.01 or absf(slot.x.length() - a2.distance_to(c2)) > 0.01 or reach > under or reach <= 0.0:
+				ok = false
+		check(ok, "aggancio di rotte e pedine esatto (espansione %d)" % expansion)
 	for key: String in ["select", "sail", "port", "xship", "credit", "settler", "land", "crew", "deselect"]:
 		check(done.has(key), "provato almeno una volta: %s" % key)
 	print("Results: %d passed, %d failed" % [passed, failed])

@@ -82,6 +82,8 @@ var _connecting: bool = false
 var _leave_armed: bool = false
 var _tiles: MenuPlate
 var _seats_plate: MenuPlate
+var _room_chat: Label
+var _chat_lines: PackedStringArray = []
 ## Vero quando c'è una partita in rete in corso: «Avvia» chiede conferma prima di lasciarla.
 var online_running: bool = false
 ## I punti per vincere tra cui si sceglie.
@@ -421,6 +423,32 @@ func _build_room(holder: Control) -> void:
 	_button(page, "Invita un amico", _invite)
 	_invite_note = _text(page, "Manda il link: chi lo apre entra con un tocco. I posti vuoti li giocano i bot.", 12, UiTheme.DIM)
 	_room_list = _text(page, "", 17)
+	# La chat della sala d'attesa (la stessa della partita).
+	_room_chat = _text(page, "Chat: scrivi agli amici mentre aspettate.", 13, UiTheme.DIM)
+	_room_chat.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if OS.has_feature("web"):
+		# Nel browser del telefono la tastiera di Godot non si apre: si chiede con quella del browser.
+		_button(page, "Scrivi in chat", func() -> void:
+			var answer: Variant = JavaScriptBridge.eval("prompt('Messaggio', '')")
+			if answer is String and str(answer).strip_edges() != "":
+				net.send_chat(str(answer).strip_edges().left(120)), false, &"book")
+	else:
+		var say := LineEdit.new()
+		say.placeholder_text = "Scrivi e premi Invio"
+		say.max_length = 120
+		say.custom_minimum_size = Vector2(0, 40)
+		say.text_submitted.connect(func(text: String) -> void:
+			if text.strip_edges() != "":
+				net.send_chat(text.strip_edges())
+			say.text = "")
+		page.add_child(say)
+	if net != null:
+		net.chat_received.connect(func(who: String, _tone: int, text: String) -> void:
+			_chat_lines.append("%s: %s" % [who, text])
+			while _chat_lines.size() > 6:
+				_chat_lines.remove_at(0)
+			_room_chat.text = "\n".join(_chat_lines)
+			_room_chat.add_theme_color_override("font_color", UiTheme.INK))
 	_text(page, "Il tuo colore", 13, UiTheme.DIM)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -481,6 +509,8 @@ func _build_room(holder: Control) -> void:
 	_room_wait = _text(page, "Aspetta che chi guida la stanza inizi.", 13, UiTheme.DIM)
 	_button(page, "Esci dalla stanza", func() -> void:
 		_close_invite()
+		_chat_lines.clear()
+		_room_chat.text = "Chat: scrivi agli amici mentre aspettate."
 		net.leave()
 		_net_note.text = ""
 		_show(&"friends"))
