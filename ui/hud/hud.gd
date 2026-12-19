@@ -91,6 +91,7 @@ var _hazard_panel: PanelContainer
 var _details_open: bool = false
 ## Il gioco da tavolo sul pianeta: è lo schermo della partita di una persona.
 var _table: TableView
+var _net: TableNet
 ## Il blocco in basso (pulsanti dei pianeti, pannello del pianeta, scheda della mappa).
 var _bottom: MarginContainer
 var _details_button: Button
@@ -338,6 +339,19 @@ func _build_table() -> void:
 	_table.visible = false
 	add_child(_table)
 	_table.menu_requested.connect(open_intro)
+	# Il collegamento con le stanze online: il menu lo usa per la sala d'attesa, il tavolo per i comandi.
+	_net = TableNet.new()
+	add_child(_net)
+	_table.net = _net
+	_net.command_received.connect(_table.receive)
+	_net.seat_left.connect(_table.seat_left)
+	_net.failed.connect(_table.go_offline)
+	_net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
+		if Cosmos.is_universal():
+			Sim.set_mode(SimClock.Mode.LOCAL)
+		_table.start_online(game_seed, names, seat, bots)
+		_table.visible = true
+		close_intro())
 
 
 func _build_summary() -> void:
@@ -860,6 +874,7 @@ func show_summary(summary: Dictionary, before: Dictionary, after: Dictionary) ->
 func _build_intro() -> void:
 	# Il menu principale copre tutto lo schermo e ferma i tocchi. Chiede, Hud esegue.
 	_intro = MainMenu.new()
+	_intro.net = _net
 	add_child(_intro)
 	_intro.play_requested.connect(_start_match)
 	_intro.resume_requested.connect(close_intro)
@@ -878,6 +893,7 @@ func _start_match() -> void:
 	if Cosmos.is_universal():
 		Sim.set_mode(SimClock.Mode.LOCAL)
 	# La partita è il gioco da tavolo sul pianeta; l'universo dietro resta fermo.
+	_net.leave()
 	_table.start(randi())
 	_table.visible = true
 	close_intro()

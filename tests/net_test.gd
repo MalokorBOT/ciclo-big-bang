@@ -1,0 +1,64 @@
+extends SceneTree
+## Prova della rete: due giocatori (in questo stesso processo) entrano in una stanza del server vero,
+## giocano una partita intera con due bot e alla fine devono avere la stessa identica partita.
+## Prima va avviato il server: node server/server.js
+## Avvio: godot --headless --path . --script res://tests/net_test.gd -- server=ws://localhost:8787
+
+var _views: Array[TableView] = []
+var _nets: Array[TableNet] = []
+var _frames: int = 0
+var _joined: bool = false
+var _begun: bool = false
+var _errors: int = 0
+
+
+func _initialize() -> void:
+	for i: int in 2:
+		var net := TableNet.new()
+		var view := TableView.new()
+		view.net = net
+		view.bot_delay = 0.0
+		root.add_child(net)
+		root.add_child(view)
+		view.visible = true
+		net.command_received.connect(view.receive)
+		net.seat_left.connect(view.seat_left)
+		net.failed.connect(func(text: String) -> void:
+			_errors += 1
+			print("ERRORE rete %d: %s" % [i, text]))
+		net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
+			print("Giocatore %d: posto %d, nomi %s, bot %s" % [i, seat, names, bots])
+			view.start_online(game_seed, names, seat, bots))
+		_nets.append(net)
+		_views.append(view)
+	_nets[0].create_room("Anna")
+	process_frame.connect(_step)
+
+
+func _step() -> void:
+	_frames += 1
+	if not _joined and _nets[0].code != "":
+		_joined = true
+		print("Stanza ", _nets[0].code)
+		_nets[1].join_room(_nets[0].code.to_lower(), "Bruno")
+	if _joined and not _begun and _nets[0].players.size() == 2 and _nets[1].you == 1:
+		_begun = true
+		_nets[0].start_game()
+	var done: int = 0
+	for view: TableView in _views:
+		if view.game == null or not view.online:
+			continue
+		if view.game.phase == TableGame.Phase.OVER:
+			done += 1
+		elif view.game.actor() == view.human and view.net_pending == 0:
+			view.send(TableBot.next_command(view.game, view.human))
+	if done == 2:
+		var a: TableGame = _views[0].game
+		var b: TableGame = _views[1].game
+		var same: bool = a.digest() == b.digest() and a.record.size() == b.record.size()
+		print("Vince %s in %d turni, %d comandi. Stessa partita sui due dispositivi: %s" % [a.names[a.winner], a.turn, a.record.size(), same])
+		print("Results: %d passed, %d failed" % [1 if same and _errors == 0 else 0, 0 if same and _errors == 0 else 1])
+		quit(0 if same and _errors == 0 else 1)
+	elif _frames > 40000 or _errors > 0:
+		print("Results: 0 passed, 1 failed (bloccata al fotogramma %d)" % _frames)
+		quit(1)

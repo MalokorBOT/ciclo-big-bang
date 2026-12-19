@@ -23,8 +23,10 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
 - Shader scritti per il renderer Compatibility (WebGL2). Niente thread nella build Web.
 - Ogni task si chiude dopo la prova sulla build Web da iPhone.
 - Asset definitivi (Blender, Tripo, Ludo) solo dopo la chiusura di M1.
-- Multiplayer: le regole sono già quelle di una partita a più giocatori (giardinieri, comandi, registro), ma la rete
-  (server, stanze, scambio dei comandi) non esiste e non si costruisce finché non viene deciso esplicitamente.
+- Multiplayer (deciso il 19 dic 2026: si costruisce): i dispositivi si scambiano i comandi, mai lo stato. Il server
+  (`server/server.js`, Node + ws) fa solo da tramite: stanze con codice di 4 lettere, seme, ordine dei comandi; non
+  conosce le regole. Va ospitato fuori da GitHub Pages (serve `wss://`); l'indirizzo si dà con `?server=wss://...`
+  nel browser, `server=...` da riga di comando o `rete/server` in `user://opzioni.cfg`.
 
 ## Mappa del codice (M1 + M2)
 
@@ -128,7 +130,7 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   preso il posto della schermata iniziale (`Hud._intro`; `open_intro`/`close_intro` restano). Chiede con i segnali
   `play_requested`, `resume_requested`, `watch_requested`, `reset_requested`; Hud esegue. Sfondo
   `ui/main_menu/menu_background.gd` (`MenuBackground`): galassia di cubetti, ogni tocco è un Big Bang (solo grafica).
-  Volume salvato in `user://opzioni.cfg`. "Con gli amici" è spento finché non si decide la rete.
+  Volume salvato in `user://opzioni.cfg`. "Con gli amici, online" apre la sala d'attesa.
   "Nuova partita" apre il gioco da tavolo (`Hud._start_match`), "Universo condiviso" mostra la galassia da guardare.
   `tests/menu_shot.tscn -- cartella` fa le catture.
 - Gioco da tavolo sul pianeta (deciso il 19 dic 2026: è IL gioco; la partita a Epoche, le carte e la vecchia plancia
@@ -142,6 +144,11 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   disegnato in `_draw`, pulsanti come rettangoli in `_hits`). Sotto la plancia `shaders/table_board.gdshader` (un ColorRect dietro, `show_behind_parent`): spazio, atmosfera, mare con onde e i 19 terreni dal rumore; riceve la griglia 5x5 dei terreni (`grid`) e la casella del Razziatore. Hud lo apre da "Nuova partita" (`_start_match`) e ferma
   l'universo dietro (velocità 0 finché il tavolo è aperto). `systems/hex_grid.gd` (`HexGrid`) è solo la geometria
   delle caselle (distanza, vicini, centro, vertici). `tests/table_report.gd -- 40 1` (partite tra bot), `tests/table_shot.tscn -- cartella seme`.
+  Online: `ui/table/table_net.gd` (`TableNet`, WebSocket) crea o raggiunge una stanza; `TableView.start_online` gioca
+  in rete (ogni comando va al server e si applica quando torna; i posti vuoti sono bot mossi da chi guida la stanza;
+  se cade il collegamento si continua contro i bot). Sala d'attesa nel menu (pagine `friends` e `room`).
+  `tests/net_test.gd -- server=ws://localhost:8787` (con `node server/server.js` avviato) gioca una partita tra due
+  giocatori collegati e confronta le due copie.
   Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,
   espansioni una alla volta secondo il tipo di pianeta.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.

@@ -31,6 +31,15 @@ var game: TableGame
 ## Il posto della persona (-1 = giocano solo i bot, per le prove).
 var human: int = 0
 var bot_delay: float = 0.5
+## Partita in rete: i comandi passano dal server e si applicano quando tornano, uguali per tutti.
+## `bot_seats` dice quali posti gioca un bot; li muove solo chi guida la stanza (`net.host`).
+var net: TableNet
+var online: bool = false
+var bot_seats: Array = []
+## Comandi miei spediti e non ancora tornati dal server.
+var net_pending: int = 0
+var _offer_left: Array[int] = []
+var _offer_hand := PackedInt32Array()
 
 var _font: Font
 var _bold: Font
@@ -84,8 +93,89 @@ func _ready() -> void:
 	add_child(_ground)
 
 
-func start(game_seed: int) -> void:
-	game = TableGame.new(game_seed)
+## Partita in rete: stesso seme e stessi nomi per tutti, ognuno al suo posto.
+func start_online(game_seed: int, names: PackedStringArray, seat: int, bots: Array) -> void:
+	start(game_seed, names, seat)
+	online = true
+	bot_seats = bots.duplicate()
+
+
+## Il collegamento è caduto: la partita continua qui, con i bot al posto degli altri.
+func go_offline(why: String) -> void:
+	if not online:
+		return
+	online = false
+	net_pending = 0
+	_offer_left.clear()
+	_note = why + " Continui contro i bot."
+
+
+func seat_left(seat: int) -> void:
+	if online and seat >= 0 and seat < bot_seats.size():
+		bot_seats[seat] = true
+		net_pending = 0
+
+
+## Un comando arrivato dal server: si applica qui come su ogni altro dispositivo.
+func receive(cmd: Dictionary) -> void:
+	if not online or game == null:
+		return
+	var clean: Dictionary = _ints(cmd)
+	var p: int = int(clean.get("p", -1))
+	var mine: bool = p == human or (_is_bot(p) and net.host)
+	if mine:
+		net_pending = maxi(net_pending - 1, 0)
+	var why: String = game.command(clean)
+	if why != "":
+		if p == human:
+			_note = why
+		elif _is_bot(p) and net.host and game.phase == TableGame.Phase.MAIN and game.offer.is_empty():
+			_net_send({"p": p, "verb": "end"})
+	elif p == human:
+		_note = ""
+		_mode = &""
+	_after_command()
+	# La mia proposta gira il tavolo: dopo un no passa al prossimo.
+	if not _offer_left.is_empty() and game.offer.is_empty() and str(clean.get("verb", "")) == "answer":
+		if game.hand[human] != _offer_hand:
+			_offer_left.clear()
+			_panel = &""
+		else:
+			_offer_next()
+
+
+func _is_bot(p: int) -> bool:
+	return p >= 0 and p < bot_seats.size() and bool(bot_seats[p])
+
+
+func _net_send(cmd: Dictionary) -> void:
+	net_pending += 1
+	net.send_cmd(cmd)
+
+
+## Il JSON riporta i numeri interi come decimali: qui tornano interi.
+func _ints(value: Variant) -> Variant:
+	if value is float and float(value) == floorf(float(value)):
+		return int(value)
+	if value is Array:
+		var list: Array = []
+		for item: Variant in (value as Array):
+			list.append(_ints(item))
+		return list
+	if value is Dictionary:
+		var out: Dictionary = {}
+		for key: Variant in (value as Dictionary):
+			out[key] = _ints((value as Dictionary)[key])
+		return out
+	return value
+
+
+func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0) -> void:
+	game = TableGame.new(game_seed, names)
+	human = seat
+	online = false
+	net_pending = 0
+	_offer_left.clear()
 	_mode = &""
 	_note = ""
 	_panel = &""
@@ -117,7 +207,7 @@ func _cell(hex: int) -> int:
 func need() -> StringName:
 	if game == null or game.phase == TableGame.Phase.OVER:
 		return &"over"
-	if game.actor() != human:
+	if game.actor() != human or (online and net_pending > 0):
 		return &"wait"
 	if not game.offer.is_empty():
 		return &"answer"
@@ -142,6 +232,9 @@ func need() -> StringName:
 # ---------------- Azioni (usate anche dalle prove) ----------------
 
 func send(cmd: Dictionary) -> String:
+	if online:
+		_net_send(cmd)
+		return ""
 	var why: String = game.command(cmd)
 	_note = why
 	if why == "":
@@ -234,7 +327,17 @@ func _process(delta: float) -> void:
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
 	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 else -1)
-	if game.phase != TableGame.Phase.OVER and game.actor() != human:
+	if online:
+		# In rete i bot li muove solo chi guida la stanza, un comando alla volta.
+		var who: int = game.actor()
+		if game.phase != TableGame.Phase.OVER and _is_bot(who) and net.host and net_pending == 0:
+			_wait += delta
+			if _wait >= bot_delay:
+				_wait = 0.0
+				_net_send(TableBot.next_command(game, who))
+		else:
+			_wait = 0.0
+	elif game.phase != TableGame.Phase.OVER and game.actor() != human:
 		_wait += delta
 		if _wait >= bot_delay:
 			_wait = 0.0
@@ -778,7 +881,7 @@ func _trade_bank() -> void:
 		return
 	for r: int in TableBoard.RES_COUNT:
 		for i: int in int(_take[r]):
-			var why: String = game.command({"p": human, "verb": "bank", "give": plan.x, "get": r})
+			var why: String = send({"p": human, "verb": "bank", "give": plan.x, "get": r}) if online else game.command({"p": human, "verb": "bank", "give": plan.x, "get": r})
 			if why != "":
 				_trade_note = why
 				return
@@ -787,6 +890,14 @@ func _trade_bank() -> void:
 
 ## La proposta va a un rivale alla volta, in giro: il primo che accetta chiude lo scambio.
 func _trade_rivals() -> void:
+	if online:
+		_offer_left.clear()
+		for step: int in range(1, game.players):
+			_offer_left.append((human + step) % game.players)
+		_offer_hand = game.hand[human].duplicate()
+		_trade_note = "Proposta inviata: aspetto le risposte."
+		_offer_next()
+		return
 	var before: PackedInt32Array = game.hand[human].duplicate()
 	for step: int in range(1, game.players):
 		var q: int = (human + step) % game.players
@@ -800,6 +911,14 @@ func _trade_rivals() -> void:
 			_note = ""
 			return
 	_trade_note = "Nessun rivale accetta. Prova a offrire di più o a chiedere altro."
+
+
+func _offer_next() -> void:
+	if _offer_left.is_empty():
+		_trade_note = "Nessuno accetta. Prova a offrire di più o a chiedere altro."
+		return
+	var q: int = _offer_left.pop_front()
+	_net_send({"p": human, "verb": "offer", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
 
 
 ## La proposta ricevuta da un rivale: che cosa ti dà, che cosa vuole, e i due pulsanti.
@@ -862,4 +981,5 @@ func _draw_over() -> void:
 		_say(Vector2(rect.position.x, y), "%d punti" % g.points(p), 17, INK, false, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 28.0)
 	var bw: float = (rect.size.x - 42.0) / 2.0
 	_button(Rect2(rect.position.x + 14.0, rect.end.y - 68.0, bw, 52.0), "Menu", true, func() -> void: menu_requested.emit())
-	_button(Rect2(rect.position.x + 28.0 + bw, rect.end.y - 68.0, bw, 52.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)
+	if not online:
+		_button(Rect2(rect.position.x + 28.0 + bw, rect.end.y - 68.0, bw, 52.0), "Rivincita", true, func() -> void: start(g.seed_used + 1), true)

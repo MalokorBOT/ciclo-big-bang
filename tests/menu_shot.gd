@@ -31,7 +31,11 @@ func _process(_delta: float) -> void:
 		162: _save("5_come_si_gioca")
 		163: _menu.call("_show", &"options")
 		168: _save("6_opzioni")
-		170: get_tree().quit()
+		169: _menu.call("_show", &"friends")
+		174: _save("7_con_gli_amici")
+		175: _menu.net.create_room("Prova")
+		215: _save("8_stanza")
+		220: get_tree().quit()
 
 
 func _save(shot: String) -> void:

@@ -20,6 +20,15 @@ const HOW_TO: Array[String] = [
 var background: MenuBackground
 ## Vero se c'è una partita al tavolo da riprendere (lo dice Hud).
 var table_running: bool = false
+## Il collegamento con le stanze online (lo dà Hud).
+var net: TableNet
+var _name_edit: LineEdit
+var _code_edit: LineEdit
+var _net_note: Label
+var _room_code: Label
+var _room_list: Label
+var _room_start: Button
+var _room_wait: Label
 
 var _pages: Dictionary[StringName, Control] = {}
 var _hint: Label
@@ -62,6 +71,8 @@ func _ready() -> void:
 	col.add_child(holder)
 	_build_home(holder)
 	_build_new_game(holder)
+	_build_friends(holder)
+	_build_room(holder)
 	_build_how(holder)
 	_build_options(holder)
 
@@ -108,12 +119,81 @@ func _build_new_game(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"new")
 	_button(page, "Da solo, contro tre rivali", func() -> void: play_requested.emit(), true)
 	_text(page, "Dadi, risorse, avamposti e città: vince chi arriva a 10 punti.", 13, UiTheme.DIM)
-	var friends: Button = _button(page, "Con gli amici (in arrivo)", func() -> void: pass)
-	friends.disabled = true
-	_text(page, "Le regole sono già pronte, manca la rete.", 13, UiTheme.DIM)
+	_button(page, "Con gli amici, online", func() -> void: _show(&"friends"))
+	_text(page, "Crea una stanza e passa il codice, o entra in quella di un amico.", 13, UiTheme.DIM)
 	_button(page, "Universo condiviso", func() -> void: watch_requested.emit())
 	_text(page, "Lo stesso universo per tutti, in tempo reale. Qui si guarda soltanto.", 13, UiTheme.DIM)
 	_button(page, "Indietro", show_home)
+
+
+func _build_friends(holder: Control) -> void:
+	var page: VBoxContainer = _page(holder, &"friends")
+	_text(page, "Il tuo nome", 15)
+	_name_edit = _field(page, "Giocatore", 12)
+	_button(page, "Crea una stanza", func() -> void:
+		_net_note.text = "Mi collego…"
+		_save_options()
+		net.create_room(_name_edit.text), true)
+	_text(page, "Oppure entra con il codice di un amico", 13, UiTheme.DIM)
+	_code_edit = _field(page, "CODICE", 4)
+	_button(page, "Entra nella stanza", func() -> void:
+		_net_note.text = "Mi collego…"
+		_save_options()
+		net.join_room(_code_edit.text.to_upper(), _name_edit.text))
+	_net_note = _text(page, "", 13, UiTheme.GOLD)
+	_button(page, "Indietro", show_home)
+	if net != null:
+		net.room_changed.connect(_on_room_changed)
+		net.failed.connect(func(text: String) -> void:
+			_net_note.text = text
+			if _pages[&"room"].visible:
+				_show(&"friends"))
+
+
+func _build_room(holder: Control) -> void:
+	var page: VBoxContainer = _page(holder, &"room")
+	_text(page, "Codice della stanza", 13, UiTheme.DIM)
+	_room_code = _text(page, "----", 44, UiTheme.GOLD)
+	_room_code.theme_type_variation = UiTheme.TITLE
+	_text(page, "Dillo agli amici: lo scrivono in «Entra nella stanza».", 13, UiTheme.DIM)
+	_room_list = _text(page, "", 17)
+	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true)
+	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
+	_text(page, "I posti vuoti li giocano i bot.", 13, UiTheme.DIM)
+	_button(page, "Esci dalla stanza", func() -> void:
+		net.leave()
+		_net_note.text = ""
+		_show(&"friends"))
+
+
+func _on_room_changed() -> void:
+	_room_code.text = net.code
+	var lines := PackedStringArray()
+	for k: int in net.players.size():
+		lines.append("%d. %s%s" % [k + 1, net.players[k], "  (tu)" if k == net.you else ""])
+	_room_list.text = "\n".join(lines)
+	_room_start.visible = net.host
+	_room_wait.visible = not net.host
+	if not net.playing and visible:
+		_show(&"room")
+
+
+## Una casella di testo. Nel browser del telefono la tastiera di Godot non è affidabile: si chiede con quella del browser.
+func _field(parent: Node, hint: String, limit: int) -> LineEdit:
+	var edit := LineEdit.new()
+	edit.placeholder_text = hint
+	edit.max_length = limit
+	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	edit.custom_minimum_size = Vector2(0, 48)
+	edit.add_theme_font_size_override("font_size", 20)
+	if OS.has_feature("web"):
+		edit.focus_entered.connect(func() -> void:
+			var answer: Variant = JavaScriptBridge.eval("prompt(%s, %s)" % [JSON.stringify(hint), JSON.stringify(edit.text)])
+			if answer is String:
+				edit.text = str(answer).substr(0, limit)
+			edit.release_focus.call_deferred())
+	parent.add_child(edit)
+	return edit
 
 
 func _build_how(holder: Control) -> void:
@@ -174,13 +254,16 @@ func _load_options() -> void:
 	var file := ConfigFile.new()
 	if file.load(OPTIONS_PATH) == OK:
 		_volume = clampf(float(file.get_value("audio", "volume", 1.0)), 0.0, 1.0)
+		_name_edit.text = str(file.get_value("rete", "nome", ""))
 	(_pages[&"options"].get_node("Volume") as HSlider).set_value_no_signal(_volume)
 	_apply_volume()
 
 
 func _save_options() -> void:
 	var file := ConfigFile.new()
+	file.load(OPTIONS_PATH)
 	file.set_value("audio", "volume", _volume)
+	file.set_value("rete", "nome", _name_edit.text)
 	file.save(OPTIONS_PATH)
 
 
