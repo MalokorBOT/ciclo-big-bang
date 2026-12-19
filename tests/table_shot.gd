@@ -28,6 +28,8 @@ func _ready() -> void:
 	if args.size() > 1:
 		_table.start(int(args[1]))
 	_table.bot_delay = 0.03
+	if args.size() > 2:
+		TableView.tile_style = int(args[2])
 
 
 func _process(_delta: float) -> void:

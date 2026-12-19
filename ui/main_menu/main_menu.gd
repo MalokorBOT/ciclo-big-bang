@@ -29,6 +29,7 @@ var _room_code: Label
 var _room_list: Label
 var _room_start: Button
 var _room_wait: Label
+var _tiles: Button
 var _invite_note: Label
 var _swatches: Array[Button] = []
 
@@ -306,6 +307,15 @@ func _build_options(holder: Control) -> void:
 		_save_options())
 	page.add_child(slider)
 	slider.name = "Volume"
+	_text(page, "Caselle della mappa", 15)
+	_tiles = _button(page, "", func() -> void:
+		TableView.tile_style = 1 - TableView.tile_style
+		var file := ConfigFile.new()
+		file.load("user://opzioni.cfg")
+		file.set_value("grafica", "caselle", TableView.tile_style)
+		file.save("user://opzioni.cfg")
+		_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni")
+	_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni"
 	_reset = _button(page, "", func() -> void:
 		# Due tocchi: il primo chiede conferma, il secondo cancella.
 		if not _reset_armed:

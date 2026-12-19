@@ -35,6 +35,8 @@ var game: TableGame
 ## Il posto della persona (-1 = giocano solo i bot, per le prove).
 var human: int = 0
 var bot_delay: float = 0.5
+## Lo stile delle caselle: 0 = terreni (quello di sempre), 1 = pianeti. Si sceglie nelle opzioni.
+static var tile_style: int = 0
 ## Il colore di ogni posto.
 var colors: Array[Color] = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
 ## Partita in rete: i comandi passano dal server e si applicano quando tornano, uguali per tutti.
@@ -87,6 +89,9 @@ const BANG_SECS: float = 2.6
 
 
 func _ready() -> void:
+	var saved := ConfigFile.new()
+	if saved.load("user://opzioni.cfg") == OK:
+		tile_style = int(saved.get_value("grafica", "caselle", 0))
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_font = get_theme_default_font()
@@ -365,6 +370,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		return
 	var ground: ShaderMaterial = _ground.material as ShaderMaterial
+	ground.set_shader_parameter(&"style", tile_style)
 	ground.set_shader_parameter(&"rect_size", size)
 	ground.set_shader_parameter(&"origin", _origin)
 	ground.set_shader_parameter(&"side", _side)
@@ -503,7 +509,7 @@ func _button(rect: Rect2, title: String, enabled: bool, action: Callable, primar
 	var gold: bool = primary and enabled
 	var edge: Color = GOLD if gold else (CYAN if lit else Color(0.45, 0.68, 0.95, 0.42 if enabled else 0.16))
 	var fill: Color = Color(0.22, 0.16, 0.04, 0.9) if gold else (Color(0.07, 0.24, 0.34, 0.9) if lit else Color(0.07, 0.11, 0.19, 0.86 if enabled else 0.6))
-	_glass(rect, fill, edge, gold or lit)
+	_glass(rect, fill, edge, gold or lit, int(minf(13.0, rect.size.y * 0.5)))
 	var ink: Color = GOLD if gold else (INK if live else Color("5a6480"))
 	var has_cost: bool = not cost.is_empty()
 	var label: String = title.to_upper()
@@ -948,6 +954,8 @@ func _draw_buttons(what: StringName) -> void:
 	var g: TableGame = game
 	var top: float = _text_top + 56.0
 	var w: float = size.x - 16.0
+	# Il dock: una lastra unica sotto tutti i comandi.
+	_glass(Rect2(2.0, top - 5.0, size.x - 4.0, 124.0), Color(0.03, 0.05, 0.1, 0.78), Color(0.45, 0.68, 0.95, 0.22), false, 18)
 	if what == &"answer":
 		_draw_offer(top, w)
 		return
@@ -965,7 +973,7 @@ func _draw_buttons(what: StringName) -> void:
 		# Mentre giocano gli altri: le ultime mosse.
 		var lines: int = mini(5, g.events.size() - 1)
 		for i: int in lines:
-			_say(Vector2(14.0, top + 16.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17))
+			_say(Vector2(18.0, top + 18.0 + i * 20.0), g.events[g.events.size() - 2 - i], 12, Color(DIM, 1.0 - i * 0.17))
 		return
 	var busy: bool = what == &"discard" or what == &"raider" or what == &"victim" or what == &"pick"
 	var free: bool = what != &"trail" or g.free_trails == 0
@@ -1117,15 +1125,16 @@ func _draw_offer(top: float, w: float) -> void:
 	var from: int = int(game.offer["from"])
 	var sides: Array = [["Ti dà", game.offer["give"]], ["Vuole", game.offer["get"]]]
 	for i: int in 2:
-		var x: float = 14.0 + i * w * 0.5
+		var x: float = 16.0 + i * (w * 0.5 + 3.0)
+		_glass(Rect2(8.0 + i * (w * 0.5 + 3.0), top, w * 0.5 - 3.0, 34.0), GLASS, Color(colors[from] if i == 0 else CYAN, 0.6), false, 10)
 		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, colors[from] if i == 0 else DIM, true)
 		var list: Array = sides[i][1]
-		var dx: float = 62.0
+		var dx: float = 52.0
 		for r: int in TableBoard.RES_COUNT:
 			if int(list[r]) > 0:
 				draw_res(Vector2(x + dx, top + 15.0), r, 7.0, RES_COLORS[r])
-				_say(Vector2(x + dx + 12.0, top + 21.0), "%d %s" % [int(list[r]), TableBoard.RES_NAMES[r]], 13, INK)
-				dx += 88.0
+				_say(Vector2(x + dx + 11.0, top + 21.0), str(int(list[r])), 13, INK, true)
+				dx += 30.0
 	var bw: float = (w - 6.0) / 2.0
 	_button(Rect2(8.0, top + 40.0, bw, 72.0), "Rifiuta", true, func() -> void: send({"p": human, "verb": "answer", "yes": false}))
 	_button(Rect2(14.0 + bw, top + 40.0, bw, 72.0), "Accetta", true, func() -> void: send({"p": human, "verb": "answer", "yes": true}), true)

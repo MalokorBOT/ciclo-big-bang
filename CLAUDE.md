@@ -161,7 +161,9 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   Colori: sei in `TableView.PALETTE`, scelti in sala d'attesa (il server blocca i doppioni).
   Documento di riferimento del proprietario: "Catan Spaziale Mobile" (biomi, eventi sul 7, pedine, HUD in vetro,
   scale cosmiche per le espansioni). Il nome a schermo è "BIG KATAN BANG" (gioco tra amici, non in vendita).
-  Le caselle della mappa restano come sono (deciso dal proprietario): non ridisegnarle senza chiederlo.
+  Le caselle della mappa restano come sono (deciso dal proprietario): non ridisegnarle senza chiederlo. In più c'è lo
+  stile «Pianeti» (un pianeta per casella, uniform `style` dello shader, `TableView.tile_style`, salvato in
+  `grafica/caselle`), che si sceglie in Opzioni; il predefinito resta «Terreni».
   Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,
   espansioni una alla volta secondo il tipo di pianeta.
 - Razziatore in pausa: `RaiderAISystem.enabled = false` (i test lo accendono). Non riaccenderlo senza decisione.
