@@ -139,7 +139,7 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   Abbondanza/Monopolio, scambi con riserva, approdi e rivali, sentiero più lungo, guardia più grande, 10 punti; ogni
   azione passa da `command()` e va in `record`: stesso seme + stesso registro = stessa partita, `replay`),
   `systems/table_bot.gd` (`TableBot.next_command`, `accepts`, `play_out`), `ui/table/table_view.gd` (`TableView`: tutto
-  disegnato in `_draw`, pulsanti come rettangoli in `_hits`). Hud lo apre da "Nuova partita" (`_start_match`) e ferma
+  disegnato in `_draw`, pulsanti come rettangoli in `_hits`). Sotto la plancia `shaders/table_board.gdshader` (un ColorRect dietro, `show_behind_parent`): spazio, atmosfera, mare con onde e i 19 terreni dal rumore; riceve la griglia 5x5 dei terreni (`grid`) e la casella del Razziatore. Hud lo apre da "Nuova partita" (`_start_match`) e ferma
   l'universo dietro (velocità 0 finché il tavolo è aperto). `systems/hex_grid.gd` (`HexGrid`) è solo la geometria
   delle caselle (distanza, vicini, centro, vertici). `tests/table_report.gd -- 40 1` (partite tra bot), `tests/table_shot.tscn -- cartella seme`.
   Da fare, in ordine: plancia e aspetto dal pianeta vero, Big Bang e scelta di sistema e pianeta, stanze online,

@@ -55,6 +55,12 @@ var _give: Array = [0, 0, 0, 0, 0]
 var _take: Array = [0, 0, 0, 0, 0]
 var _trade_note: String = ""
 var _text_top: float = 0.0
+## Il pianeta sotto la plancia (shader), e gli effetti in corso: costruzioni appena nate, Razziatore che arriva.
+var _ground: ColorRect
+var _pops: Array[Dictionary] = []
+var _seen_levels := PackedInt32Array()
+var _seen_edges := PackedInt32Array()
+var _seen_raider: int = -1
 
 
 func _ready() -> void:
@@ -68,6 +74,14 @@ func _ready() -> void:
 		_bold = _font
 	if look.has_font(&"font", UiTheme.TITLE):
 		_bold = look.get_font(&"font", UiTheme.TITLE)
+	_ground = ColorRect.new()
+	_ground.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ground.show_behind_parent = true
+	var material_ground := ShaderMaterial.new()
+	material_ground.shader = load("res://shaders/table_board.gdshader") as Shader
+	_ground.material = material_ground
+	add_child(_ground)
 
 
 func start(game_seed: int) -> void:
@@ -82,6 +96,21 @@ func start(game_seed: int) -> void:
 	_picks.clear()
 	_discard.fill(0)
 	_wait = 0.0
+	_pops.clear()
+	_seen_levels = game.vertex_level.duplicate()
+	_seen_edges = game.edge_owner.duplicate()
+	_seen_raider = game.raider_hex
+	var cells := PackedInt32Array()
+	cells.resize(25)
+	cells.fill(-1)
+	for h: int in game.board.hexes.size():
+		cells[_cell(h)] = game.board.terrain[h]
+	(_ground.material as ShaderMaterial).set_shader_parameter(&"grid", cells)
+
+
+func _cell(hex: int) -> int:
+	var at: Vector2i = game.board.hexes[hex]
+	return (at.x + 2) + (at.y + 2) * 5
 
 
 ## Che cosa deve fare adesso la persona.
@@ -200,6 +229,11 @@ func _process(delta: float) -> void:
 		return
 	_time += delta
 	_layout()
+	var ground: ShaderMaterial = _ground.material as ShaderMaterial
+	ground.set_shader_parameter(&"rect_size", size)
+	ground.set_shader_parameter(&"origin", _origin)
+	ground.set_shader_parameter(&"side", _side)
+	ground.set_shader_parameter(&"raider", _cell(game.raider_hex) if game.raider_hex >= 0 else -1)
 	if game.phase != TableGame.Phase.OVER and game.actor() != human:
 		_wait += delta
 		if _wait >= bot_delay:
@@ -214,10 +248,26 @@ func _process(delta: float) -> void:
 	for k: int in range(_fly.size() - 1, -1, -1):
 		if _time - float(_fly[k]["t0"]) > 0.9:
 			_fly.remove_at(k)
+	for k: int in range(_pops.size() - 1, -1, -1):
+		if _time - float(_pops[k]["t0"]) > 0.7:
+			_pops.remove_at(k)
 	queue_redraw()
 
 
 func _after_command() -> void:
+	# Che cosa è appena comparso sulla plancia: lì parte un effetto.
+	var b: TableBoard = game.board
+	for v: int in b.vertex_pos.size():
+		if game.vertex_level[v] != _seen_levels[v]:
+			_pops.append({"at": b.vertex_pos[v], "t0": _time, "color": COLORS[game.vertex_owner[v]], "big": game.vertex_level[v] == 2})
+	for e: int in b.edge_a.size():
+		if game.edge_owner[e] != _seen_edges[e]:
+			_pops.append({"at": b.edge_mid(e), "t0": _time, "color": COLORS[game.edge_owner[e]], "big": false})
+	if game.raider_hex != _seen_raider:
+		_pops.append({"at": b.hex_center(game.raider_hex), "t0": _time, "color": RED, "big": true})
+	_seen_levels = game.vertex_level.duplicate()
+	_seen_edges = game.edge_owner.duplicate()
+	_seen_raider = game.raider_hex
 	if game.roll_serial == _seen_roll:
 		return
 	_seen_roll = game.roll_serial
@@ -343,7 +393,6 @@ func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
 
 func _draw() -> void:
 	_hits.clear()
-	draw_rect(Rect2(Vector2.ZERO, size), BACK)
 	if game == null:
 		return
 	var pulse: float = 0.5 + 0.5 * sin(_time * 5.0)
@@ -411,8 +460,7 @@ func _draw_board(what: StringName, pulse: float) -> void:
 	var b: TableBoard = g.board
 	var rolled: int = g.dice.x + g.dice.y
 	var fresh_roll: bool = _time - _roll_time < 1.6
-	# Il mare attorno e gli approdi.
-	draw_circle(_origin, _side * 5.0, Color("0b1730"))
+	# Gli approdi (mare e terreni li disegna lo shader sotto).
 	for i: int in b.harbor_edge.size():
 		var e: int = b.harbor_edge[i]
 		var mid: Vector2 = b.edge_mid(e)
@@ -432,14 +480,17 @@ func _draw_board(what: StringName, pulse: float) -> void:
 		var corners: PackedVector2Array = HexGrid.corners(center, _side * 0.97)
 		var t: int = b.terrain[h]
 		var hot: bool = fresh_roll and b.token[h] == rolled and h != g.raider_hex
-		draw_colored_polygon(corners, TERRAIN_COLORS[t].lightened(0.25 * pulse) if hot else TERRAIN_COLORS[t])
+		if hot:
+			draw_colored_polygon(corners, Color(1.0, 1.0, 0.85, 0.12 + 0.2 * pulse))
 		corners.append(corners[0])
 		draw_polyline(corners, Color(GREEN, 0.5 + 0.4 * pulse) if what == &"raider" and h != g.raider_hex else Color(0, 0, 0, 0.45), 2.0, true)
 		if t != TableBoard.Terrain.WASTE:
 			draw_res(center + Vector2(0, -_side * 0.48), t, _side * 0.13, Color(RES_COLORS[t], 0.85))
 			var n: int = b.token[h]
 			var strong: bool = n == 6 or n == 8
-			draw_circle(center + Vector2(0, _side * 0.12), _side * 0.34, Color(0.04, 0.05, 0.1, 0.85))
+			draw_circle(center + Vector2(0, _side * 0.14), _side * 0.36, Color(0, 0, 0, 0.35))
+			draw_circle(center + Vector2(0, _side * 0.12), _side * 0.34, Color(0.05, 0.06, 0.12, 0.92))
+			draw_arc(center + Vector2(0, _side * 0.12), _side * 0.34, 0.0, TAU, 24, Color(GOLD, 0.9 if hot else 0.35), 1.5, true)
 			_say(center + Vector2(-_side, _side * 0.22), str(n), 17 if strong else 15, RED if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
 			var dots: int = TableBoard.pips(n)
 			for d: int in dots:
@@ -489,14 +540,49 @@ func _draw_board(what: StringName, pulse: float) -> void:
 			spots = g.city_spots(human)
 	for v: int in spots:
 		draw_arc(_point(b.vertex_pos[v]), 6.0 + 2.5 * pulse, 0.0, TAU, 16, Color(GREEN, 0.5 + 0.5 * pulse), 2.5, true)
-	# I dadi dell'ultimo tiro.
+	# Costruzioni appena nate e Razziatore in arrivo: un anello che si allarga e qualche scintilla.
+	for pop: Dictionary in _pops:
+		var t: float = clampf((_time - float(pop["t0"])) / 0.7, 0.0, 1.0)
+		var where: Vector2 = _point(pop["at"])
+		var tone: Color = pop["color"]
+		var reach: float = _side * (1.1 if bool(pop["big"]) else 0.7)
+		draw_arc(where, reach * (0.2 + 0.8 * t), 0.0, TAU, 28, Color(tone, 1.0 - t), 3.0 * (1.0 - t) + 1.0, true)
+		for k: int in 8:
+			var dir := Vector2.from_angle(TAU * k / 8.0 + float(pop["t0"]))
+			draw_circle(where + dir * reach * (0.3 + 0.9 * t), 2.2 * (1.0 - t), Color(1, 1, 1, 1.0 - t))
+	# I dadi dell'ultimo tiro: rotolano mezzo secondo, poi si fermano.
 	if g.dice != Vector2i.ZERO:
+		var rolling: bool = _time - _roll_time < 0.5
 		var base := Vector2(14.0, 176.0)
 		for i: int in 2:
-			var face := Rect2(base + Vector2(i * 30.0, 0.0), Vector2(26.0, 26.0))
-			_box(face, Color("e9edf7"), Color(0, 0, 0, 0), 5)
-			_say(face.position + Vector2(0, 19), str(g.dice.x if i == 0 else g.dice.y), 16, Color("10131f"), true, HORIZONTAL_ALIGNMENT_CENTER, 26.0)
-		_say(base + Vector2(64.0, 20.0), "= %d" % rolled, 18, RED if rolled == 7 else GOLD, true)
+			var shake := Vector2(sin(_time * 47.0 + i * 3.0), cos(_time * 39.0 + i * 5.0)) * (4.0 if rolling else 0.0)
+			var face := Rect2(base + Vector2(i * 40.0, 0.0) + shake, Vector2(34.0, 34.0))
+			_box(Rect2(face.position + Vector2(0, 3), face.size), Color(0, 0, 0, 0.45), Color(0, 0, 0, 0), 7)
+			_box(face, Color("f4f1e6"), Color(0, 0, 0, 0), 7)
+			var value: int = (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y)
+			_draw_pips(face, value)
+		if not rolling:
+			_say(base + Vector2(84.0, 25.0), "= %d" % rolled, 22, RED if rolled == 7 else GOLD, true)
+
+
+## I puntini di una faccia del dado.
+func _draw_pips(face: Rect2, value: int) -> void:
+	var c: Vector2 = face.get_center()
+	var d: float = face.size.x * 0.27
+	var spots: Array[Vector2] = []
+	if value % 2 == 1:
+		spots.append(Vector2.ZERO)
+	if value >= 2:
+		spots.append(Vector2(-d, -d))
+		spots.append(Vector2(d, d))
+	if value >= 4:
+		spots.append(Vector2(d, -d))
+		spots.append(Vector2(-d, d))
+	if value == 6:
+		spots.append(Vector2(-d, 0))
+		spots.append(Vector2(d, 0))
+	for spot: Vector2 in spots:
+		draw_circle(c + spot, 3.0, Color("1a1d2b"))
 
 
 func _draw_flights() -> void:
@@ -507,7 +593,11 @@ func _draw_flights() -> void:
 		var from: Vector2 = f["from"]
 		var to: Vector2 = f["to"]
 		var res: int = f["res"]
-		draw_res(from.lerp(to, t * t * (3.0 - 2.0 * t)) + Vector2(0, -22.0 * sin(t * PI)), res, 7.0, RES_COLORS[res])
+		# Una scia: tre copie più indietro e più trasparenti.
+		for k: int in range(3, -1, -1):
+			var tk: float = clampf(t - k * 0.06, 0.0, 1.0)
+			var at: Vector2 = from.lerp(to, tk * tk * (3.0 - 2.0 * tk)) + Vector2(0, -26.0 * sin(tk * PI))
+			draw_res(at, res, 7.0 - k * 1.2, Color(RES_COLORS[res], 1.0 - k * 0.28))
 
 
 func _message(what: StringName) -> String:
