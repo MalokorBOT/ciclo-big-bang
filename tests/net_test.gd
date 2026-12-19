@@ -27,9 +27,9 @@ func _initialize() -> void:
 		net.failed.connect(func(text: String) -> void:
 			_errors += 1
 			print("ERRORE rete %d: %s" % [i, text]))
-		net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array) -> void:
+		net.started.connect(func(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array, rules: Dictionary) -> void:
 			print("Giocatore %d: posto %d, nomi %s, bot %s, colori %s" % [i, seat, names, bots, tones])
-			view.start_online(game_seed, names, seat, bots, tones))
+			view.start_online(game_seed, names, seat, bots, tones, rules))
 		_nets.append(net)
 		_views.append(view)
 	_nets[0].create_room("Anna")

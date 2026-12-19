@@ -33,7 +33,7 @@ static func next_command(g: TableGame, p: int) -> Dictionary:
 
 ## Vero se il rivale `q` accetta lo scambio proposto da `proposer`: riceve `give` e cede `take`.
 static func accepts(g: TableGame, q: int, proposer: int, give: Array, take: Array) -> bool:
-	if g.public_points(proposer) >= TableGame.GOAL - 2:
+	if g.public_points(proposer) >= g.goal - 2:
 		return false
 	var cost: Array[int] = _target_cost(g, q)
 	var useful: int = 0

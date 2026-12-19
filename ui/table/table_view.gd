@@ -22,7 +22,7 @@ const LAMP: Color = Color("ff9d2e")
 const AMBER: Color = Color("eb9a1e")
 const GLASS: Color = Color(0.06, 0.1, 0.18, 0.82)
 const HELP: Array[String] = [
-	"Vince chi arriva per primo a 10 punti.",
+	"Vince chi arriva per primo alla meta (10 punti, se non si è scelto altro).",
 	"Avamposto 1 punto, città 2 punti.",
 	"Rotta più lunga (almeno 5 lati): 2 punti.",
 	"Guardia più grande (almeno 3 Guardiani): 2 punti.",
@@ -38,6 +38,9 @@ var human: int = 0
 var bot_delay: float = 0.5
 ## Lo stile delle caselle: 1 = pianeti dipinti (predefinito), 0 = terreni sul pianeta. Si sceglie nelle opzioni.
 static var tile_style: int = 1
+## Le regole della prossima partita da soli, scelte nel menu: punti per vincere ed eventi cosmici sul 7.
+static var match_points: int = 10
+static var match_events: bool = false
 const TILES: Array[Texture2D] = [preload("res://assets/table/tile0.webp"), preload("res://assets/table/tile1.webp"), preload("res://assets/table/tile2.webp"),
 	preload("res://assets/table/tile3.webp"), preload("res://assets/table/tile4.webp"), preload("res://assets/table/tile5.webp")]
 const RES_ART: Array[Texture2D] = [preload("res://assets/table/res0.png"), preload("res://assets/table/res1.png"), preload("res://assets/table/res2.png"),
@@ -202,8 +205,8 @@ func _sound(key: StringName) -> void:
 
 
 ## Partita in rete: stesso seme e stessi nomi per tutti, ognuno al suo posto.
-func start_online(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array = []) -> void:
-	start(game_seed, names, seat)
+func start_online(game_seed: int, names: PackedStringArray, seat: int, bots: Array, tones: Array = [], rules: Dictionary = {}) -> void:
+	start(game_seed, names, seat, {"points": int(rules.get("points", 10)), "events": bool(rules.get("events", false))})
 	for p: int in mini(tones.size(), colors.size()):
 		colors[p] = PALETTE[clampi(int(tones[p]), 0, PALETTE.size() - 1)]
 	online = true
@@ -280,8 +283,12 @@ func _ints(value: Variant) -> Variant:
 	return value
 
 
-func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0) -> void:
+func start(game_seed: int, names: PackedStringArray = PackedStringArray(["Tu", "Vael", "Orin", "Sita"]), seat: int = 0, rules: Dictionary = {}) -> void:
 	game = TableGame.new(game_seed, names)
+	# Le regole scelte prima di cominciare: uguali su ogni dispositivo, e nel registro della partita.
+	game.command({"p": 0, "verb": "goal", "points": clampi(int(rules.get("points", match_points)), 5, 20)})
+	if bool(rules.get("events", match_events)):
+		game.command({"p": 0, "verb": "events", "on": true})
 	human = seat
 	colors = [PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3]]
 	_born_edge.clear()
@@ -785,7 +792,7 @@ func _draw() -> void:
 func _draw_top(what: StringName, pulse: float) -> void:
 	var g: TableGame = game
 	var setup: bool = g.phase == TableGame.Phase.SPOT or g.phase == TableGame.Phase.TRAIL
-	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else "SISTEMA SOLARE" if g.phase == TableGame.Phase.SYSTEM else ("FONDAZIONE" if setup else "TURNO %02d" % g.turn)
+	var title: String = "CHI COMINCIA?" if g.phase == TableGame.Phase.ORDER else "SISTEMA SOLARE" if g.phase == TableGame.Phase.SYSTEM else ("FONDAZIONE" if setup else "T%02d · META %d" % [g.turn, g.goal])
 	var who: int = g.actor()
 	var mine: bool = who == human
 	# La targa di stato: scala (ORIGIN finché il sistema non è scelto, poi SYS), turno, a chi tocca.
@@ -1203,7 +1210,7 @@ func _draw_buttons(what: StringName) -> void:
 		var fresh_game: bool = true
 		for n: int in g.start_roll:
 			fresh_game = fresh_game and n == 0
-		var chooser: bool = fresh_game and (not online or (net != null and net.host))
+		var chooser: bool = fresh_game and not online
 		_button(Rect2(8.0, top, w, 112.0 if not chooser else 66.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
 		if chooser:
 			_button(Rect2(8.0, top + 72.0, w, 40.0), "Eventi cosmici sul 7: %s" % ("SÌ" if g.events_on else "NO"), true, func() -> void: send({"p": human, "verb": "events", "on": not g.events_on}), false, [], g.events_on)

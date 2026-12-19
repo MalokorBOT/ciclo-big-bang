@@ -90,6 +90,8 @@ var events: Array[String] = []
 
 ## Regola a scelta «eventi cosmici sul 7»: si accende con il verbo "events" prima del primo tiro iniziale.
 var events_on: bool = false
+## I punti che servono per vincere: 10 di regola, si cambiano con il verbo "goal" prima del primo tiro iniziale.
+var goal: int = GOAL
 ## L'approdo chiuso da un evento (indice in board.harbor_edge, -1 = nessuno): riapre al prossimo 7 tirato.
 var closed_harbor: int = -1
 ## La casella dove il Razziatore non può tornare al prossimo 7 tirato (-1 = nessuna).
@@ -162,7 +164,7 @@ func command(cmd: Dictionary) -> String:
 	var why: String = _apply(cmd)
 	if why == "":
 		record.append(cmd.duplicate(true))
-		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= GOAL:
+		if phase != Phase.ORDER and phase != Phase.SYSTEM and phase != Phase.SPOT and phase != Phase.TRAIL and phase != Phase.OVER and points(current) >= goal:
 			winner = current
 			phase = Phase.OVER
 			_say("%s arriva a %d punti e vince." % [names[winner], points(winner)])
@@ -182,7 +184,7 @@ func actor() -> int:
 
 func digest() -> String:
 	return str([phase, current, start_roll, order, system, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
-		raider_hex, route_holder, guard_holder, dice, events_on, closed_harbor, banned_hex, contract, roll_counts]).md5_text()
+		raider_hex, route_holder, guard_holder, dice, events_on, goal, closed_harbor, banned_hex, contract, roll_counts]).md5_text()
 
 
 # ---------------- Domande ----------------
@@ -391,6 +393,8 @@ func _apply(cmd: Dictionary) -> String:
 		return _answer(p, bool(cmd.get("yes", false)))
 	if verb == "events":
 		return _set_events(bool(cmd.get("on", false)))
+	if verb == "goal":
+		return _set_goal(int(cmd.get("points", GOAL)))
 	if not offer.is_empty():
 		return "C'è una proposta di scambio in attesa di risposta."
 	if p != current:
@@ -425,6 +429,17 @@ func _apply(cmd: Dictionary) -> String:
 		"end":
 			return _end(p)
 	return "Comando sconosciuto."
+
+
+## I punti per vincere si decidono prima che qualcuno tiri: da 5 a 20.
+func _set_goal(points_wanted: int) -> String:
+	if phase != Phase.ORDER or _opening_rolled:
+		return "I punti per vincere si decidono prima del primo tiro."
+	if points_wanted < 5 or points_wanted > 20:
+		return "I punti per vincere vanno da 5 a 20."
+	goal = points_wanted
+	_say("Si vince a %d punti." % goal)
+	return ""
 
 
 ## La regola degli eventi cosmici si decide prima che qualcuno tiri: la può dare qualunque posto.

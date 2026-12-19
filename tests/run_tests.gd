@@ -46,6 +46,7 @@ const TESTS: Array[String] = [
 	"test_table_rules",
 	"test_table_bots",
 	"test_table_events",
+	"test_table_goal",
 ]
 
 const GALAXY_PATH: String = "res://data/galaxy/galassia_m2.tres"
@@ -1440,6 +1441,34 @@ func _seven(g: TableGame, hex: int, victim: int = -1) -> String:
 func _empty_hands(g: TableGame) -> void:
 	for q: int in g.players:
 		g.hand[q] = PackedInt32Array([0, 0, 0, 0, 0])
+
+
+func test_table_goal() -> bool:
+	var g := TableGame.new(7)
+	check(g.goal == 10, "meta: 10 punti di regola")
+	check(g.command({"p": 1, "verb": "goal", "points": 4}) != "" and g.command({"p": 1, "verb": "goal", "points": 21}) != "" and g.goal == 10, "meta: fuori da 5..20 rifiutata")
+	check(g.command({"p": 3, "verb": "goal", "points": 7}) == "" and g.goal == 7 and g.record.size() == 1, "meta: si cambia prima del primo tiro e va nel registro")
+	g.command({"p": g.current, "verb": "start_roll"})
+	check(g.command({"p": 0, "verb": "goal", "points": 12}) != "" and g.goal == 7, "meta: rifiutata dopo il primo tiro")
+	# Partite intere: a 7 finiscono prima che a 13, il vincitore ha almeno la meta, il registro ricostruisce la stessa partita.
+	var ok: int = 0
+	var short_turns: int = 0
+	var long_turns: int = 0
+	for s: int in range(1, 7):
+		for points: int in [7, 13]:
+			var m := TableGame.new(s)
+			m.command({"p": 0, "verb": "goal", "points": points})
+			TableBot.play_out(m)
+			var again: TableGame = TableGame.replay(s, m.record)
+			if m.phase == TableGame.Phase.OVER and m.points(m.winner) >= points and again.digest() == m.digest() and again.goal == points:
+				ok += 1
+			if points == 7:
+				short_turns += m.turn
+			else:
+				long_turns += m.turn
+	check(ok == 12, "meta: 12 partite finite alla meta scelta e ricostruite dal registro (%d)" % ok)
+	check(short_turns < long_turns, "meta: a 7 punti si finisce prima che a 13 (%d contro %d turni)" % [short_turns, long_turns])
+	return true
 
 
 func test_table_events() -> bool:

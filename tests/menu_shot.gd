@@ -22,10 +22,10 @@ func _process(_delta: float) -> void:
 	_frame += 1
 	match _frame:
 		40: _save("1_menu")
-		41: _menu.background.bang(Vector2(195, 330), 3)
+		41: _menu.background.bang(Vector2(160, 80), 3)
 		55: _save("2_big_bang")
 		150: _save("3_galassia_nuova")
-		151: _menu.call("_show", &"new")
+		151: _menu.call("_show", &"config")
 		156: _save("4_nuova_partita")
 		157: _menu.call("_show", &"how")
 		162: _save("5_come_si_gioca")

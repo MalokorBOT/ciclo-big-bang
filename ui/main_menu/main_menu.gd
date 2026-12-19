@@ -14,7 +14,7 @@ const HOW_TO: Array[String] = [
 	"Ognuno tira i dadi: chi fa di più sceglie il sistema solare, che decide quali risorse abbondano. Poi fondi due avamposti, ognuno con una rotta.",
 	"A ogni turno tiri i dadi: le caselle con quel numero danno risorse a chi ha fondato sui loro angoli.",
 	"Con le risorse stendi rotte, fondi avamposti, li fai diventare città e compri carte. Puoi scambiare con i rivali e con la riserva.",
-	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo a 10 punti.",
+	"Con il 7 arriva il Razziatore: blocca una casella e ruba. Vince chi arriva per primo alla meta: 10 punti, o quelli scelti in «Configurazione partita».",
 ]
 
 ## Il riquadro d'invito nel browser: il link e due pulsanti veri (condividi, copia).
@@ -46,68 +46,101 @@ var _code_edit: LineEdit
 var _net_note: Label
 var _room_code: Label
 var _room_list: Label
-var _room_start: Button
+var _room_start: MenuPlate
 var _room_wait: Label
-var _tiles: Button
 var _invite_note: Label
 var _swatches: Array[Button] = []
 
 var _pages: Dictionary[StringName, Control] = {}
 var _hint: Label
-var _resume: Button
-var _reset: Button
+var _resume: MenuPlate
+var _reset: MenuPlate
 var _reset_armed: bool = false
 var _volume: float = 1.0
 var _music: AudioStreamPlayer
 var _preview: Array[TextureRect] = []
+var _screen: MenuScreen
+var _gap: Control
+var _play: MenuPlate
+var _config: MenuPlate
+var _goal_plates: Array[MenuPlate] = []
+var _event_plates: Array[MenuPlate] = []
+var _sound: MenuPlate
+var _status: Label
+var _captain: Label
+var _room_rules: Label
+## I punti per vincere tra cui si sceglie.
+const GOALS: Array[int] = [8, 10, 12, 13, 15]
+const METAL: Texture2D = preload("res://assets/table/metal.webp")
 
 
 func _ready() -> void:
 	theme = UiTheme.make()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	background = MenuBackground.new()
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(background)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 
 	var pad := MarginContainer.new()
 	pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for side: String in ["left", "right"]:
-		pad.add_theme_constant_override("margin_" + side, 28)
-	pad.add_theme_constant_override("margin_top", 34)
-	pad.add_theme_constant_override("margin_bottom", 26)
+		pad.add_theme_constant_override("margin_" + side, 16)
+	pad.add_theme_constant_override("margin_top", 12)
+	pad.add_theme_constant_override("margin_bottom", 10)
 	add_child(pad)
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_theme_constant_override("separation", 6)
+	col.add_theme_constant_override("separation", 8)
 	pad.add_child(col)
 
 	var title := TextureRect.new()
 	title.texture = preload("res://assets/table/logo.png")
 	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	title.custom_minimum_size = Vector2(300, 132)
+	title.custom_minimum_size = Vector2(300, 118)
 	title.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(title)
-	_text(col, "Dadi, pianeti e amici. Vince chi arriva a 10 punti.", 15, UiTheme.INK)
-	_spacer(col)
+	_text(col, "SIMULATORE COSMICO DA TAVOLO", 11, UiTheme.DIM)
 
-	var holder := CenterContainer.new()
+	_screen = MenuScreen.new()
+	background = _screen.background
+	_screen.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_screen)
+
+	var holder := VBoxContainer.new()
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(holder)
 	_build_home(holder)
-	_build_new_game(holder)
+	_build_config(holder)
 	_build_friends(holder)
 	_check_invite.call_deferred()
 	_build_room(holder)
 	_build_how(holder)
 	_build_options(holder)
+	_gap = Control.new()
+	_gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_gap)
 
-	_hint = _text(col, "Tocca lo spazio: nasce un universo.", 13, UiTheme.DIM)
+	# La striscia in basso: versione, audio, chi sei.
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	col.add_child(foot)
+	_status = _foot_label(foot, "SISTEMA TELEMETRICO\nATTIVO // v%s" % str(ProjectSettings.get_setting("application/config/version", "")))
+	_sound = MenuPlate.new()
+	_sound.glyph = &"sound"
+	_sound.custom_minimum_size = Vector2(96, 40)
+	_sound.pressed.connect(func() -> void:
+		_volume = 0.0 if _volume > 0.0 else 1.0
+		(_pages[&"options"].get_node("Volume") as HSlider).set_value_no_signal(_volume)
+		_apply_volume()
+		_save_options())
+	foot.add_child(_sound)
+	_captain = _foot_label(foot, "")
+
 	background.universe_born.connect(func(count: int) -> void:
-		_hint.text = "Universi creati: %d. Ultimo: %s." % [count, background.shape_name])
+		background.caption = "UNIVERSI CREATI: %d // FORMA: %s" % [count, background.shape_name.to_upper()])
 	visibility_changed.connect(show_home)
 	_music = AudioStreamPlayer.new()
 	_music.stream = preload("res://assets/audio/tb_menu.mp3")
@@ -117,6 +150,37 @@ func _ready() -> void:
 	_sync_music.call_deferred()
 	_load_options()
 	show_home()
+
+
+## La parete di metallo dietro tutto: lastra, prese d'aria, strisce di pericolo, rivetti.
+func _draw() -> void:
+	draw_texture_rect(METAL, Rect2(Vector2.ZERO, size), true, Color(0.5, 0.55, 0.58))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.04, 0.05, 0.22))
+	for side: float in [0.0, 1.0]:
+		var x: float = side * (size.x - 9.0)
+		for k: int in 7:
+			draw_rect(Rect2(x + 1.0, 96.0 + k * 9.0, 7.0, 4.0), Color(0, 0, 0, 0.7))
+		var y: float = size.y * 0.72
+		draw_rect(Rect2(x, y, 9.0, 70.0), Color("14100a"))
+		for k: int in 6:
+			draw_colored_polygon(PackedVector2Array([Vector2(x, y + 8.0 + k * 12.0), Vector2(x + 9.0, y + k * 12.0), Vector2(x + 9.0, y + 6.0 + k * 12.0), Vector2(x, y + 14.0 + k * 12.0)]), Color("f2c21a"))
+	for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var c: Vector2 = Vector2(8, 8) + (size - Vector2(16, 16)) * corner
+		draw_circle(c, 3.4, Color(0, 0, 0, 0.8))
+		draw_circle(c + Vector2(-0.6, -0.6), 2.0, Color(0.55, 0.6, 0.64))
+
+
+func _foot_label(parent: Node, text: String) -> Label:
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", UiTheme.box(Color(0.03, 0.04, 0.05, 0.9), 8, Color(1, 1, 1, 0.12), 8.0, 4.0))
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(box)
+	var label: Label = _text(box, text, 10, UiTheme.INK)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.clip_text = true
+	return label
 
 
 func _sync_music() -> void:
@@ -134,17 +198,46 @@ func show_home() -> void:
 func _show(page: StringName) -> void:
 	for key: StringName in _pages:
 		_pages[key].visible = key == page
-	# "Continua" c'è solo se una persona ha già una partita in corso.
+	# Lo schermo con il sistema solare sta solo sulla prima pagina: le altre hanno bisogno dello spazio.
+	_screen.visible = page == &"home"
+	_gap.visible = page != &"home"
+	if background.universes == 0:
+		background.caption = "INIZIALIZZAZIONE BIG BANG // SEED: %s" % ("BKB_%04d" % (Time.get_ticks_msec() % 10000))
+	# "Riprendi" c'è solo se una persona ha già una partita in corso.
 	_resume.visible = table_running
 	_reset_armed = false
 	_reset.text = "Azzera memoria ed eredità"
+	_refresh_rules()
+
+
+## Le scritte che dipendono dalle regole scelte, dal volume e dal nome.
+func _refresh_rules() -> void:
+	var rules: String = "Meta %d punti · eventi sul 7: %s" % [TableView.match_points, "sì" if TableView.match_events else "no"]
+	_play.note = "Da solo contro tre rivali · meta %d punti" % TableView.match_points
+	_config.note = rules + " · gioco base"
+	var room_points: int = int(net.options.get("points", 10)) if net != null else 10
+	var room_events: bool = bool(net.options.get("events", false)) if net != null else false
+	var in_room: bool = _pages[&"room"].visible
+	for plate: MenuPlate in _goal_plates:
+		plate.text = "Meta: %d punti" % (room_points if plate.get_meta(&"room", false) else TableView.match_points)
+	for plate: MenuPlate in _event_plates:
+		var on: bool = room_events if plate.get_meta(&"room", false) else TableView.match_events
+		plate.text = "Eventi cosmici sul 7: %s" % ("sì" if on else "no")
+		plate.lamp = on
+	_sound.text = "ON" if _volume > 0.0 else "OFF"
+	var who: String = _name_edit.text.strip_edges() if _name_edit.text.strip_edges() != "" else "TU"
+	var tone: String = "—"
+	if in_room and net.you >= 0 and net.you < net.colors.size():
+		tone = TableView.PALETTE_NAMES[clampi(int(net.colors[net.you]), 0, TableView.PALETTE_NAMES.size() - 1)]
+	_captain.text = "COMANDANTE: %s\n// COLORE: %s" % [who.to_upper(), tone.to_upper()]
 
 
 func _page(holder: Control, key: StringName) -> VBoxContainer:
 	var page := VBoxContainer.new()
 	page.custom_minimum_size = Vector2(300, 0)
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	page.add_theme_constant_override("separation", 10)
+	page.add_theme_constant_override("separation", 8)
 	holder.add_child(page)
 	_pages[key] = page
 	return page
@@ -152,21 +245,42 @@ func _page(holder: Control, key: StringName) -> VBoxContainer:
 
 func _build_home(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"home")
-	_resume = _button(page, "Continua", func() -> void: resume_requested.emit(), true)
-	_button(page, "Nuova partita", func() -> void: _show(&"new"), true)
-	_button(page, "Come si gioca", func() -> void: _show(&"how"))
-	_button(page, "Opzioni", func() -> void: _show(&"options"))
+	_resume = _button(page, "Riprendi la partita", func() -> void: resume_requested.emit(), false, &"play")
+	_resume.lamp = true
+	_play = _button(page, "Avvia Big Bang (nuova partita)", func() -> void: play_requested.emit(), true, &"bang")
+	_play.lamp = true
+	var lobby: MenuPlate = _button(page, "Lobby multiplayer (amici)", func() -> void: _show(&"friends"), false, &"people")
+	lobby.tag = "[ONLINE]"
+	_config = _button(page, "Configurazione partita", func() -> void: _show(&"config"), false, &"gear")
+	_config.lamp = true
+	var archive: MenuPlate = _button(page, "Universo condiviso", func() -> void: watch_requested.emit(), false, &"folder")
+	archive.note = "La galassia simulata, uguale per tutti: da guardare"
+	_button(page, "Manuale di bordo & opzioni", func() -> void: _show(&"options"), false, &"book")
 
 
-func _build_new_game(holder: Control) -> void:
-	var page: VBoxContainer = _page(holder, &"new")
-	_button(page, "Da solo, contro tre rivali", func() -> void: play_requested.emit(), true)
-	_text(page, "Dadi, risorse, avamposti e città: vince chi arriva a 10 punti.", 13, UiTheme.DIM)
-	_button(page, "Con gli amici, online", func() -> void: _show(&"friends"))
-	_text(page, "Crea una stanza e passa il codice, o entra in quella di un amico.", 13, UiTheme.DIM)
-	_button(page, "Universo condiviso", func() -> void: watch_requested.emit())
-	_text(page, "Lo stesso universo per tutti, in tempo reale. Qui si guarda soltanto.", 13, UiTheme.DIM)
-	_button(page, "Indietro", show_home)
+## Le regole della partita da soli: punti per vincere, eventi sul 7, espansioni.
+func _build_config(holder: Control) -> void:
+	var page: VBoxContainer = _page(holder, &"config")
+	_text(page, "CONFIGURAZIONE PARTITA", 15, UiTheme.GOLD)
+	_text(page, "Vale per le partite da soli. Online decide chi crea la stanza.", 12, UiTheme.DIM)
+	var goal: MenuPlate = _button(page, "", func() -> void:
+		TableView.match_points = GOALS[(GOALS.find(TableView.match_points) + 1) % GOALS.size()]
+		_save_options()
+		_refresh_rules(), false, &"gear")
+	goal.note = "Tocca per cambiare: 8, 10, 12, 13 o 15"
+	_goal_plates.append(goal)
+	var events: MenuPlate = _button(page, "", func() -> void:
+		TableView.match_events = not TableView.match_events
+		_save_options()
+		_refresh_rules(), false, &"bang")
+	events.note = "Ogni sistema ha il suo evento quando esce il 7"
+	_event_plates.append(events)
+	_text(page, "ESPANSIONI", 13, UiTheme.DIM)
+	for expansion: String in ["Navigatori", "Città e Cavalieri", "Pirati ed Esploratori"]:
+		var plate: MenuPlate = _button(page, expansion, func() -> void: pass, false, &"folder")
+		plate.disabled = true
+		plate.tag = "[IN COSTRUZIONE]"
+	_button(page, "Indietro", show_home, false, &"back")
 
 
 func _build_friends(holder: Control) -> void:
@@ -184,7 +298,7 @@ func _build_friends(holder: Control) -> void:
 		_save_options()
 		net.join_room(_code_edit.text.to_upper(), _name_edit.text))
 	_net_note = _text(page, "", 13, UiTheme.GOLD)
-	_button(page, "Indietro", show_home)
+	_button(page, "Indietro", show_home, false, &"back")
 	if net != null:
 		net.room_changed.connect(_on_room_changed)
 		net.failed.connect(func(text: String) -> void:
@@ -196,10 +310,10 @@ func _build_friends(holder: Control) -> void:
 func _build_room(holder: Control) -> void:
 	var page: VBoxContainer = _page(holder, &"room")
 	_text(page, "Codice della stanza", 13, UiTheme.DIM)
-	_room_code = _text(page, "----", 44, UiTheme.GOLD)
+	_room_code = _text(page, "----", 36, UiTheme.GOLD)
 	_room_code.theme_type_variation = UiTheme.TITLE
 	_button(page, "Invita un amico", _invite)
-	_invite_note = _text(page, "Manda il link: chi lo apre entra con un tocco.", 13, UiTheme.DIM)
+	_invite_note = _text(page, "Manda il link: chi lo apre entra con un tocco. I posti vuoti li giocano i bot.", 12, UiTheme.DIM)
 	_room_list = _text(page, "", 17)
 	_text(page, "Il tuo colore", 13, UiTheme.DIM)
 	var row := HBoxContainer.new()
@@ -227,9 +341,20 @@ func _build_room(holder: Control) -> void:
 		piece.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		pieces.add_child(piece)
 		_preview.append(piece)
-	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true)
+	var goal: MenuPlate = _button(page, "", func() -> void:
+		var now: int = int(net.options.get("points", 10))
+		net.set_options(GOALS[(GOALS.find(now) + 1) % GOALS.size()], bool(net.options.get("events", false))))
+	goal.set_meta(&"room", true)
+	goal.custom_minimum_size.y = 42
+	_goal_plates.append(goal)
+	var events: MenuPlate = _button(page, "", func() -> void:
+		net.set_options(int(net.options.get("points", 10)), not bool(net.options.get("events", false))))
+	events.set_meta(&"room", true)
+	events.custom_minimum_size.y = 42
+	_event_plates.append(events)
+	_room_rules = _text(page, "Le regole le sceglie chi ha creato la stanza. Espansioni: in costruzione.", 12, UiTheme.DIM)
+	_room_start = _button(page, "Inizia la partita", func() -> void: net.start_game(), true, &"bang")
 	_room_wait = _text(page, "Aspetta che chi ha creato la stanza inizi.", 13, UiTheme.DIM)
-	_text(page, "I posti vuoti li giocano i bot.", 13, UiTheme.DIM)
 	_button(page, "Esci dalla stanza", func() -> void:
 		_close_invite()
 		net.leave()
@@ -317,6 +442,10 @@ func _on_room_changed() -> void:
 		_swatches[k].disabled = taken
 		_swatches[k].text = "✕" if taken else ""
 	_room_wait.visible = not net.host
+	for plate: MenuPlate in _goal_plates + _event_plates:
+		if plate.get_meta(&"room", false):
+			plate.disabled = not net.host
+	_refresh_rules.call_deferred()
 	if not net.playing and visible:
 		_show(&"room")
 
@@ -357,7 +486,7 @@ func _build_how(holder: Control) -> void:
 		var line: Label = _text(row, HOW_TO[k], 15)
 		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(page, "Indietro", show_home)
+	_button(page, "Indietro", show_home, false, &"back")
 
 
 func _build_options(holder: Control) -> void:
@@ -371,18 +500,11 @@ func _build_options(holder: Control) -> void:
 	slider.value_changed.connect(func(value: float) -> void:
 		_volume = value
 		_apply_volume()
+		_refresh_rules()
 		_save_options())
 	page.add_child(slider)
 	slider.name = "Volume"
-	_text(page, "Caselle della mappa", 15)
-	_tiles = _button(page, "", func() -> void:
-		TableView.tile_style = 1 - TableView.tile_style
-		var file := ConfigFile.new()
-		file.load("user://opzioni.cfg")
-		file.set_value("grafica", "caselle2", TableView.tile_style)
-		file.save("user://opzioni.cfg")
-		_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni")
-	_tiles.text = "Stile: Pianeti" if TableView.tile_style == 1 else "Stile: Terreni"
+	_button(page, "Manuale di bordo: come si gioca", func() -> void: _show(&"how"), false, &"book")
 	_reset = _button(page, "", func() -> void:
 		# Due tocchi: il primo chiede conferma, il secondo cancella.
 		if not _reset_armed:
@@ -393,7 +515,7 @@ func _build_options(holder: Control) -> void:
 		_reset_armed = false
 		_reset.text = "Fatto: si riparte dal primo ciclo")
 	_text(page, "Cancella tratti, cicatrici e cicli vinti.", 13, UiTheme.DIM)
-	_button(page, "Indietro", show_home)
+	_button(page, "Indietro", show_home, false, &"back")
 
 
 func _apply_volume() -> void:
@@ -407,6 +529,8 @@ func _load_options() -> void:
 	if file.load(OPTIONS_PATH) == OK:
 		_volume = clampf(float(file.get_value("audio", "volume", 1.0)), 0.0, 1.0)
 		_name_edit.text = str(file.get_value("rete", "nome", ""))
+		TableView.match_points = clampi(int(file.get_value("partita", "punti", 10)), 5, 20)
+		TableView.match_events = bool(file.get_value("partita", "eventi", false))
 	(_pages[&"options"].get_node("Volume") as HSlider).set_value_no_signal(_volume)
 	_apply_volume()
 
@@ -416,6 +540,8 @@ func _save_options() -> void:
 	file.load(OPTIONS_PATH)
 	file.set_value("audio", "volume", _volume)
 	file.set_value("rete", "nome", _name_edit.text)
+	file.set_value("partita", "punti", TableView.match_points)
+	file.set_value("partita", "eventi", TableView.match_events)
 	file.save(OPTIONS_PATH)
 
 
@@ -431,13 +557,12 @@ func _text(parent: Node, text: String, font_size: int, color: Color = UiTheme.IN
 	return label
 
 
-func _button(parent: Node, text: String, action: Callable, primary: bool = false) -> Button:
-	var button := Button.new()
+func _button(parent: Node, text: String, action: Callable, primary: bool = false, glyph: StringName = &"") -> MenuPlate:
+	var button := MenuPlate.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(0, 54 if primary else 46)
-	button.add_theme_font_size_override("font_size", 19 if primary else 16)
-	if primary:
-		button.theme_type_variation = UiTheme.SELECTED_BUTTON
+	button.glyph = glyph
+	button.primary = primary
+	button.custom_minimum_size = Vector2(0, 62 if primary else 54)
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button

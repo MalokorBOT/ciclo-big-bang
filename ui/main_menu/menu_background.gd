@@ -31,6 +31,15 @@ var _flash: float = 0.0
 var _rng := RandomNumberGenerator.new()
 var _placed: bool = false
 var _glow: Color = Color(0.5, 0.45, 0.8)
+## Vero dentro lo schermo del menu: niente dipinto, un sistema solare animato e la scritta in basso.
+var framed: bool = false
+var caption: String = ""
+var _clock: float = 0.0
+## I pianeti del sistema a schermo: orbita (0..1), velocità, fase, raggio in pixel, colore.
+const WORLDS: Array[Array] = [
+	[0.2, 1.9, 0.4, 2.5, Color("c9c2b8")], [0.34, 1.3, 2.1, 3.5, Color("f0b35a")], [0.5, 0.9, 4.0, 4.0, Color("5fd0e0")],
+	[0.66, 0.62, 1.2, 5.5, Color("e58a3c")], [0.84, 0.4, 5.3, 6.5, Color("c8d6dc")], [1.0, 0.27, 3.1, 4.5, Color("7fb0ff")],
+]
 
 
 func _ready() -> void:
@@ -173,6 +182,7 @@ func _process(delta: float) -> void:
 			_pos[i] = _target(i, scale_px)
 			_vel[i] = Vector2.ZERO
 	_spin += step * 0.07
+	_clock += step
 	_center = _center.lerp(size * Vector2(0.5, 0.42), step * 0.5)
 	_flash = maxf(_flash - step * 1.4, 0.0)
 	# Le forme si ricompongono più in fretta della galassia, così si riconoscono subito.
@@ -186,6 +196,9 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if framed:
+		_draw_screen()
+		return
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.012, 0.014, 0.04))
 	# Il dipinto del Big Bang riempie lo schermo, un po' scurito perché scritte e cubetti si leggano.
 	var fit: float = maxf(size.x / KEYART.get_width(), size.y / KEYART.get_height())
@@ -199,3 +212,55 @@ func _draw() -> void:
 		draw_rect(Rect2(_pos[i] - Vector2(s, s) * 0.5, Vector2(s, s)), _color[i])
 	if _flash > 0.0:
 		draw_circle(_center, (1.0 - _flash) * size.length() * 0.7 + 12.0, Color(1.0, 0.95, 0.82, _flash * 0.55))
+
+
+## Lo schermo del menu: spazio scuro, sistema solare che gira (o la forma nata dall'ultimo tocco), righe e scritta.
+func _draw_screen() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.055, 0.075))
+	var c: Vector2 = size * Vector2(0.5, 0.46)
+	draw_circle(c, size.x * 0.5, Color(0.05, 0.12, 0.15, 0.5))
+	var calm: float = 1.0 - _flash
+	if _shape == 0:
+		# Le orbite: ellissi inclinate, più larghe dello schermo quel tanto che basta a riempirlo.
+		var unit: float = minf(size.y, size.x * 0.6)
+		var tilt: float = -0.16 if size.x > size.y * 1.3 else -0.42
+		var reach := Vector2(size.x * 0.47, minf(size.y * 0.4, size.x * 0.24))
+		for world: Array in WORLDS:
+			var orbit := PackedVector2Array()
+			for k: int in 49:
+				orbit.append(c + (Vector2.from_angle(TAU * k / 48.0) * reach * float(world[0])).rotated(tilt))
+			draw_polyline(orbit, Color(0.35, 0.85, 0.9, 0.5 * calm), 1.2, true)
+		# Il sole con i raggi che ruotano piano.
+		for k: int in 8:
+			var dir := Vector2.from_angle(TAU * k / 8.0 + _clock * 0.12)
+			var long: float = unit * (0.5 if k % 2 == 0 else 0.26) * (0.92 + 0.08 * sin(_clock * 2.0 + k))
+			draw_colored_polygon(PackedVector2Array([c + dir * long, c + dir.rotated(PI * 0.5) * 2.2, c - dir.rotated(PI * 0.5) * 2.2]), Color(1.0, 0.72, 0.3, 0.55 * calm))
+		for k: int in 6:
+			draw_circle(c, unit * (0.2 - 0.028 * k), Color(1.0, 0.75, 0.35, 0.07 + 0.05 * k))
+		draw_circle(c, unit * 0.055, Color(1.0, 0.97, 0.85))
+		for world: Array in WORLDS:
+			var angle: float = _clock * float(world[1]) * 0.35 + float(world[2])
+			var at: Vector2 = c + (Vector2.from_angle(angle) * reach * float(world[0])).rotated(tilt)
+			var r: float = float(world[3])
+			var tone: Color = world[4]
+			draw_circle(at, r + 2.0, Color(tone, 0.2 * calm))
+			draw_circle(at, r, Color(tone, calm))
+			draw_circle(at + (at - c).normalized() * r * 0.35, r * 0.75, Color(0, 0, 0, 0.28 * calm))
+			if r > 6.0:
+				draw_arc(at, r * 1.7, -0.5, PI + 0.5, 14, Color(tone, 0.8 * calm), 1.5, true)
+	for i: int in COUNT:
+		var star: bool = i % 8 == 0
+		if not star and _shape == 0 and _flash <= 0.0:
+			continue
+		var s: float = _side[i] * (0.6 if star else 0.75)
+		draw_rect(Rect2(_pos[i] - Vector2(s, s) * 0.5, Vector2(s, s)), Color(_color[i], _color[i].a * (1.0 if star or _shape > 0 else _flash)))
+	if _flash > 0.0:
+		draw_circle(_center, (1.0 - _flash) * size.length() * 0.7 + 12.0, Color(1.0, 0.95, 0.82, _flash * 0.55))
+	# Le righe del tubo catodico e la scritta di stato.
+	var y: float = 0.0
+	while y < size.y:
+		draw_rect(Rect2(0, y, size.x, 1.0), Color(0, 0, 0, 0.16))
+		y += 3.0
+	draw_rect(Rect2(0, 0, size.x, size.y * 0.16), Color(1, 1, 1, 0.025))
+	if caption != "":
+		draw_string(get_theme_default_font(), Vector2(0, size.y - 10.0), caption, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, Color(1.0, 0.76, 0.3))

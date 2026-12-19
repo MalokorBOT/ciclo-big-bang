@@ -42,7 +42,7 @@ function freeColor(room, taken) {
 function tellRoom(room) {
   const host = hostOf(room);
   room.members.forEach((member, index) => {
-    send(member.ws, { t: 'room', code: room.code, players: room.members.map((m) => m.name), colors: room.members.map((m) => m.color), you: index,
+    send(member.ws, { t: 'room', code: room.code, players: room.members.map((m) => m.name), colors: room.members.map((m) => m.color), you: index, options: room.options,
       host: member === host, playing: room.playing });
   });
 }
@@ -62,7 +62,7 @@ function startGame(room) {
   const seed = 1 + Math.floor(Math.random() * 2000000000);
   const bots = room.seats.map((member) => !member);
   room.members.forEach((member) => {
-    send(member.ws, { t: 'start', seed, names, colors, seat: member.seat, bots, host: member === hostOf(room) });
+    send(member.ws, { t: 'start', seed, names, colors, seat: member.seat, bots, host: member === hostOf(room), options: room.options });
   });
 }
 
@@ -90,7 +90,7 @@ function onMessage(member, message) {
     case 'create': {
       if (room) leave(member);
       member.name = cleanName(message.name);
-      const created = { code: newCode(), members: [member], seats: [], playing: false };
+      const created = { code: newCode(), members: [member], seats: [], playing: false, options: { points: 10, events: false, expansion: 0 } };
       rooms.set(created.code, created);
       member.room = created;
       member.seat = -1;
@@ -118,6 +118,16 @@ function onMessage(member, message) {
       if (!room || room.playing || !Number.isInteger(wanted) || wanted < 0 || wanted >= COLORS) return;
       if (room.members.some((m) => m !== member && m.color === wanted)) return;
       member.color = wanted;
+      tellRoom(room);
+      break;
+    }
+    case 'options': {
+      // Le regole della partita le sceglie chi ha creato la stanza, prima di cominciare.
+      if (!room || room.playing || hostOf(room) !== member) return;
+      const points = Number(message.points);
+      const expansion = Number(message.expansion);
+      room.options = { points: Number.isInteger(points) && points >= 5 && points <= 20 ? points : 10, events: message.events === true,
+        expansion: Number.isInteger(expansion) && expansion >= 0 && expansion <= 3 ? expansion : 0 };
       tellRoom(room);
       break;
     }

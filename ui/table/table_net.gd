@@ -4,7 +4,7 @@ extends Node
 ## Non conosce le regole: crea o raggiunge una stanza, e scambia i comandi della partita nell'ordine deciso dal server.
 
 signal room_changed
-signal started(game_seed: int, names: PackedStringArray, seat: int, bots: Array, colors: Array)
+signal started(game_seed: int, names: PackedStringArray, seat: int, bots: Array, colors: Array, options: Dictionary)
 signal command_received(cmd: Dictionary)
 signal seat_left(seat: int)
 signal failed(text: String)
@@ -20,6 +20,8 @@ var colors: Array = []
 var you: int = -1
 var host: bool = false
 var playing: bool = false
+## Le regole scelte da chi guida la stanza: points, events, expansion.
+var options: Dictionary = {}
 
 var _ws: WebSocketPeer
 var _outbox: Array[String] = []
@@ -57,6 +59,10 @@ func join_room(room_code: String, player_name: String) -> void:
 
 func set_color(index: int) -> void:
 	_send({"t": "color", "color": index})
+
+
+func set_options(points: int, events: bool, expansion: int = 0) -> void:
+	_send({"t": "options", "points": points, "events": events, "expansion": expansion})
 
 
 func start_game() -> void:
@@ -128,13 +134,14 @@ func _receive(message: Dictionary) -> void:
 			you = int(message.get("you", -1))
 			host = bool(message.get("host", false))
 			playing = bool(message.get("playing", false))
+			options = message.get("options", {})
 			room_changed.emit()
 		"start":
 			playing = true
 			host = bool(message.get("host", false))
 			var bots: Array = message.get("bots", [])
 			var tones: Array = message.get("colors", [])
-			started.emit(int(message.get("seed", 1)), PackedStringArray(message.get("names", [])), int(message.get("seat", 0)), bots, tones)
+			started.emit(int(message.get("seed", 1)), PackedStringArray(message.get("names", [])), int(message.get("seat", 0)), bots, tones, message.get("options", {}))
 		"cmd":
 			var cmd: Variant = message.get("cmd")
 			if cmd is Dictionary:
