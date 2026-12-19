@@ -54,6 +54,8 @@ func _process(_delta: float) -> void:
 			if _once("2_primo_sentiero"): return
 		&"roll":
 			if _once("3_tira"): return
+		&"answer":
+			if _once("5b_proposta"): return
 		&"raider":
 			if _once("6_razziatore"): return
 		&"discard":

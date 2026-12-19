@@ -1321,6 +1321,17 @@ func test_table_rules() -> bool:
 		var spot: int = g.city_spots(p)[0]
 		var before: int = g.public_points(p)
 		check(g.command({"p": p, "verb": "build_city", "at": spot}) == "" and g.public_points(p) == before + 1, "tavolo: la città vale un punto in più")
+	# Proposta di scambio: l'altro deve rispondere, e solo con un sì le risorse cambiano mano.
+	if g.phase == TableGame.Phase.MAIN:
+		var other: int = (p + 1) % 4
+		g.hand[p] = PackedInt32Array([2, 0, 0, 0, 0])
+		g.hand[other] = PackedInt32Array([0, 0, 0, 0, 1])
+		check(g.command({"p": p, "verb": "offer", "with": other, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1]}) == "" and g.actor() == other, "tavolo: la proposta aspetta la risposta dell'altro")
+		check(g.command({"p": p, "verb": "end"}) != "", "tavolo: con una proposta in attesa non si fa altro")
+		check(g.command({"p": other, "verb": "answer", "yes": false}) == "" and g.hand[p][0] == 2 and g.offer.is_empty(), "tavolo: un rifiuto non sposta niente")
+		g.command({"p": p, "verb": "offer", "with": other, "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1]})
+		check(g.command({"p": other, "verb": "answer", "yes": true}) == "" and g.hand[p][4] == 1 and g.hand[other][0] == 1, "tavolo: con un sì le risorse cambiano mano")
+		check(g.command({"p": p, "verb": "offer", "with": other, "give": [0, 0, 0, 0, 0], "get": [1, 0, 0, 0, 0]}) != "", "tavolo: non si chiede senza dare")
 	# Il sentiero più lungo: cinque lati di fila danno 2 punti.
 	var lone := TableGame.new(11)
 	while lone.phase <= TableGame.Phase.TRAIL:

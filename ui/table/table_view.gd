@@ -90,6 +90,8 @@ func need() -> StringName:
 		return &"over"
 	if game.actor() != human:
 		return &"wait"
+	if not game.offer.is_empty():
+		return &"answer"
 	match game.phase:
 		TableGame.Phase.ORDER:
 			return &"start_roll"
@@ -517,6 +519,8 @@ func _message(what: StringName) -> String:
 			return "Tocca un cerchio verde: lì nasce il tuo avamposto. Riceverai le risorse delle caselle che tocca; i numeri rossi escono più spesso."
 		&"first_trail":
 			return "Ora un sentiero: tocca un lato verde accanto all'avamposto."
+		&"answer":
+			return "%s ti propone uno scambio. Accetti?" % g.names[int(g.offer["from"])]
 		&"start_roll":
 			return "Ognuno tira i dadi: chi fa il numero più alto comincia. Tocca «Tira i dadi»."
 		&"roll":
@@ -566,6 +570,9 @@ func _draw_buttons(what: StringName) -> void:
 	var g: TableGame = game
 	var top: float = _text_top + 70.0
 	var w: float = size.x - 16.0
+	if what == &"answer":
+		_draw_offer(top, w)
+		return
 	if what == &"start_roll":
 		_button(Rect2(8.0, top, w, 112.0), "Tira i dadi", true, func() -> void: send({"p": human, "verb": "start_roll"}), true)
 		return
@@ -688,16 +695,40 @@ func _trade_bank() -> void:
 	_panel = &""
 
 
+## La proposta va a un rivale alla volta, in giro: il primo che accetta chiude lo scambio.
 func _trade_rivals() -> void:
+	var before: PackedInt32Array = game.hand[human].duplicate()
 	for step: int in range(1, game.players):
 		var q: int = (human + step) % game.players
-		if TableBot.accepts(game, q, human, _give, _take):
-			var why: String = game.command({"p": human, "verb": "trade", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
-			if why == "":
-				_panel = &""
-				_note = ""
-				return
+		var why: String = game.command({"p": human, "verb": "offer", "with": q, "give": _give.duplicate(), "get": _take.duplicate()})
+		if why != "":
+			_trade_note = why
+			return
+		game.command(TableBot.next_command(game, q))
+		if game.hand[human] != before:
+			_panel = &""
+			_note = ""
+			return
 	_trade_note = "Nessun rivale accetta. Prova a offrire di più o a chiedere altro."
+
+
+## La proposta ricevuta da un rivale: che cosa ti dà, che cosa vuole, e i due pulsanti.
+func _draw_offer(top: float, w: float) -> void:
+	var from: int = int(game.offer["from"])
+	var sides: Array = [["Ti dà", game.offer["give"]], ["Vuole", game.offer["get"]]]
+	for i: int in 2:
+		var x: float = 14.0 + i * w * 0.5
+		_say(Vector2(x, top + 20.0), str(sides[i][0]), 13, COLORS[from] if i == 0 else DIM, true)
+		var list: Array = sides[i][1]
+		var dx: float = 62.0
+		for r: int in TableBoard.RES_COUNT:
+			if int(list[r]) > 0:
+				draw_res(Vector2(x + dx, top + 15.0), r, 7.0, RES_COLORS[r])
+				_say(Vector2(x + dx + 12.0, top + 21.0), "%d %s" % [int(list[r]), TableBoard.RES_NAMES[r]], 13, INK)
+				dx += 88.0
+	var bw: float = (w - 6.0) / 2.0
+	_button(Rect2(8.0, top + 40.0, bw, 72.0), "Rifiuta", true, func() -> void: send({"p": human, "verb": "answer", "yes": false}))
+	_button(Rect2(14.0 + bw, top + 40.0, bw, 72.0), "Accetta", true, func() -> void: send({"p": human, "verb": "answer", "yes": true}), true)
 
 
 func _draw_cards() -> void:

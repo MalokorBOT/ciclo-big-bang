@@ -70,6 +70,9 @@ var start_roll := PackedInt32Array()
 var contenders := PackedInt32Array()
 var setup_index: int = 0
 var last_spot: int = -1
+## La proposta di scambio in attesa di risposta: from, to, give, get (vuoto = nessuna). E quante ne sono partite nel turno.
+var offer: Dictionary = {}
+var offers_this_turn: int = 0
 ## Il registro dei comandi accettati, e la cronaca in parole.
 var record: Array[Dictionary] = []
 var events: Array[String] = []
@@ -138,6 +141,8 @@ func command(cmd: Dictionary) -> String:
 
 ## Chi deve agire adesso (dopo un 7 può essere chi deve scartare).
 func actor() -> int:
+	if not offer.is_empty():
+		return int(offer["to"])
 	if phase == Phase.DISCARD:
 		for p: int in players:
 			if discard_need[p] > 0:
@@ -146,7 +151,7 @@ func actor() -> int:
 
 
 func digest() -> String:
-	return str([phase, current, start_roll, order, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
+	return str([phase, current, start_roll, order, offer, offers_this_turn, turn, hand, bank, vertex_owner, vertex_level, edge_owner, devs, fresh, guards, deck,
 		raider_hex, route_holder, guard_holder, dice]).md5_text()
 
 
@@ -292,6 +297,10 @@ func _apply(cmd: Dictionary) -> String:
 		return "Giocatore sconosciuto."
 	if verb == "discard":
 		return _discard(p, cmd.get("cards", []))
+	if verb == "answer":
+		return _answer(p, bool(cmd.get("yes", false)))
+	if not offer.is_empty():
+		return "C'è una proposta di scambio in attesa di risposta."
 	if p != current:
 		return "Non è il tuo turno."
 	match verb:
@@ -317,8 +326,8 @@ func _apply(cmd: Dictionary) -> String:
 			return _play_dev(p, int(cmd.get("kind", -1)), int(cmd.get("a", -1)), int(cmd.get("b", -1)))
 		"bank":
 			return _bank(p, int(cmd.get("give", -1)), int(cmd.get("get", -1)))
-		"trade":
-			return _trade(p, int(cmd.get("with", -1)), cmd.get("give", []), cmd.get("get", []))
+		"offer":
+			return _offer(p, int(cmd.get("with", -1)), cmd.get("give", []), cmd.get("get", []))
 		"end":
 			return _end(p)
 	return "Comando sconosciuto."
@@ -634,7 +643,42 @@ func _bank(p: int, give: int, take: int) -> String:
 	return ""
 
 
-## Scambio tra due giocatori: p dà `give` e riceve `take` da `other`. Che l'altro sia d'accordo lo decide chi chiama.
+## Chi è di turno propone uno scambio a un altro giocatore: dà `give`, chiede `take`. L'altro risponde con "answer".
+func _offer(p: int, other: int, give: Array, take: Array) -> String:
+	if phase != Phase.MAIN:
+		return "Prima tira i dadi."
+	if other < 0 or other >= players or other == p or give.size() != TableBoard.RES_COUNT or take.size() != TableBoard.RES_COUNT:
+		return "Scambio non valido."
+	var out_total: int = 0
+	var in_total: int = 0
+	for r: int in TableBoard.RES_COUNT:
+		if int(give[r]) < 0 or int(take[r]) < 0 or hand[p][r] < int(give[r]):
+			return "Non hai quelle risorse."
+		if int(give[r]) > 0 and int(take[r]) > 0:
+			return "Non si scambia una risorsa con la stessa risorsa."
+		out_total += int(give[r])
+		in_total += int(take[r])
+	if out_total == 0 or in_total == 0:
+		return "Uno scambio dà e riceve."
+	offer = {"from": p, "to": other, "give": give.duplicate(), "get": take.duplicate()}
+	offers_this_turn += 1
+	_say("%s propone uno scambio a %s." % [names[p], names[other]])
+	return ""
+
+
+func _answer(p: int, yes: bool) -> String:
+	if offer.is_empty() or int(offer["to"]) != p:
+		return "Nessuna proposta per te."
+	var from: int = int(offer["from"])
+	var give: Array = offer["give"]
+	var take: Array = offer["get"]
+	offer = {}
+	if yes and _trade(from, p, give, take) == "":
+		return ""
+	_say("%s rifiuta." % names[p])
+	return ""
+
+
 func _trade(p: int, other: int, give: Array, take: Array) -> String:
 	if phase != Phase.MAIN:
 		return "Prima tira i dadi."
@@ -664,6 +708,7 @@ func _end(p: int) -> String:
 		fresh[p][kind] = 0
 	dev_played = false
 	free_trails = 0
+	offers_this_turn = 0
 	current = (current + 1) % players
 	phase = Phase.ROLL
 	turn += 1

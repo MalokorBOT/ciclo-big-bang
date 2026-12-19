@@ -5,6 +5,10 @@ extends RefCounted
 
 
 static func next_command(g: TableGame, p: int) -> Dictionary:
+	if not g.offer.is_empty():
+		var give: Array = g.offer["give"]
+		var take: Array = g.offer["get"]
+		return {"p": p, "verb": "answer", "yes": accepts(g, p, int(g.offer["from"]), give, take)}
 	match g.phase:
 		TableGame.Phase.ORDER:
 			return {"p": p, "verb": "start_roll"}
@@ -201,6 +205,9 @@ static func _main(g: TableGame, p: int) -> Dictionary:
 			return _do(g, p, t[0])
 	if not targets.is_empty():
 		var first_cost: Array[int] = targets[0][1]
+		var ask: Dictionary = _offer_toward(g, p, first_cost)
+		if not ask.is_empty():
+			return ask
 		var swap: Dictionary = _bank_toward(g, p, first_cost)
 		if not swap.is_empty():
 			return swap
@@ -221,6 +228,30 @@ static func _do(g: TableGame, p: int, verb: String) -> Dictionary:
 		"build_trail":
 			return {"p": p, "verb": verb, "at": _best_edge(g, p, g.trail_edges(p))}
 	return {"p": p, "verb": verb}
+
+
+## Quando manca poco per costruire, il bot chiede la risorsa che gli manca a un rivale alla volta, una per una.
+static func _offer_toward(g: TableGame, p: int, cost: Array[int]) -> Dictionary:
+	if g.offers_this_turn >= g.players - 1:
+		return {}
+	var missing: int = 0
+	var want: int = -1
+	var give: int = -1
+	for r: int in TableBoard.RES_COUNT:
+		var lack: int = cost[r] - g.hand[p][r]
+		if lack > 0:
+			missing += lack
+			if want == -1:
+				want = r
+		elif lack < 0 and (give == -1 or g.hand[p][r] - cost[r] > g.hand[p][give] - cost[give]):
+			give = r
+	if want == -1 or give == -1 or missing > 2:
+		return {}
+	var giving: Array = [0, 0, 0, 0, 0]
+	var asking: Array = [0, 0, 0, 0, 0]
+	giving[give] = 1
+	asking[want] = 1
+	return {"p": p, "verb": "offer", "with": (p + 1 + g.offers_this_turn) % g.players, "give": giving, "get": asking}
 
 
 static func _bank_toward(g: TableGame, p: int, cost: Array[int]) -> Dictionary:
