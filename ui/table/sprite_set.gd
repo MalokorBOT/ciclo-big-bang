@@ -91,3 +91,16 @@ static func draw(canvas: CanvasItem, name: String, action: String, elapsed: floa
 		tint: Color = Color.WHITE) -> void:
 	var size: Vector2 = size_on_board(name, side)
 	canvas.draw_texture_rect_region(texture(name), Rect2(at - size * pivot(name), size), region(name, action, elapsed), tint)
+
+
+## Il riquadro del fotogramma numero `index` dell'Action (0 = il primo).
+static func frame_region(name: String, action: String, index: int) -> Rect2:
+	var fps: float = float(entry(name).get("actions", {}).get(action, {}).get("fps", 24))
+	return region(name, action, (float(index) + 0.5) / fps)
+
+
+## Per l'HUD: l'asset centrato su `center`, grande quanto `box` pixel sul lato più lungo.
+static func draw_fit(canvas: CanvasItem, name: String, rect_region: Rect2, center: Vector2, box: float,
+		tint: Color = Color.WHITE) -> void:
+	var fit: Vector2 = rect_region.size * (box / maxf(rect_region.size.x, rect_region.size.y))
+	canvas.draw_texture_rect_region(texture(name), Rect2(center - fit * 0.5, fit), rect_region, tint)

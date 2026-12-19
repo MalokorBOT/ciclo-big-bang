@@ -1774,6 +1774,9 @@ func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
 		var good_size := Vector2(good.get_width(), good.get_height()) * scale_by
 		draw_texture_rect(good, Rect2(c - good_size * 0.5, good_size), false, Color(1, 1, 1, color.a))
 		return
+	if SpriteSet.has("res%d" % r):
+		SpriteSet.draw_fit(self, "res%d" % r, SpriteSet.frame_region("res%d" % r, "idle", 0), c, k * 3.0, Color(1, 1, 1, color.a))
+		return
 	# Segnaposto: un tassello del colore della risorsa con la sua iniziale.
 	var half: float = k * 1.35
 	_box(Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0), Color(RES_COLORS[r], 0.9 * color.a), Color(0, 0, 0, 0.6 * color.a), 3)
@@ -1782,6 +1785,9 @@ func draw_res(c: Vector2, r: int, k: float, color: Color) -> void:
 
 ## Segnaposto del blocco (approdo chiuso, casella vietata, Razziatore): un disco rosso sbarrato.
 func _draw_block(c: Vector2, r: float, color: Color = Color.WHITE) -> void:
+	if SpriteSet.has("block"):
+		SpriteSet.draw_fit(self, "block", SpriteSet.frame_region("block", "idle", 0), c, r * 2.3, Color(1, 1, 1, color.a))
+		return
 	draw_circle(c, r, Color(0.75, 0.1, 0.12, 0.95 * color.a))
 	draw_arc(c, r, 0.0, TAU, 24, Color(0, 0, 0, 0.7 * color.a), 1.5, true)
 	draw_line(c + Vector2(-r * 0.55, 0), c + Vector2(r * 0.55, 0), Color(1, 1, 1, color.a), maxf(2.0, r * 0.28))
@@ -2030,8 +2036,11 @@ func _draw_board(what: StringName, pulse: float) -> void:
 				if strong and not raided:
 					draw_circle(mid2, disc * (1.25 + 0.12 * pulse), Color(1.0, 0.2, 0.15, 0.3 + 0.15 * pulse))
 				draw_circle(mid2 + Vector2(0, 2), disc, Color(0, 0, 0, 0.45))
-				# Segnaposto del gettone: disco scuro con l'anello.
-				draw_circle(mid2, disc, Color(0.08, 0.09, 0.12))
+				# Il gettone: il disco di Blender (o il segnaposto), con l'anello del suo colore.
+				if SpriteSet.has("token"):
+					SpriteSet.draw_fit(self, "token", SpriteSet.frame_region("token", "idle", 0), mid2, disc * 2.1)
+				else:
+					draw_circle(mid2, disc, Color(0.08, 0.09, 0.12))
 				draw_arc(mid2, disc - 1.0, 0.0, TAU, 32, Color("ff6a5c") if strong else (Color(1.0, 0.95, 0.7) if hot else Color(0.62, 0.66, 0.72)), 2.0, true)
 				_say(mid2 + Vector2(-_side, _side * 0.1), str(n), 16 if strong else 14, Color("ffd9d2") if strong else INK, true, HORIZONTAL_ALIGNMENT_CENTER, _side * 2.0)
 				var dots: int = TableBoard.pips(n)
@@ -2215,6 +2224,15 @@ func _draw_dice() -> void:
 		var face := Rect2(tray.position + Vector2(42 + i * 40.0, 6.0) + shake, Vector2(34.0, 34.0))
 		_box(Rect2(face.position + Vector2(0, 3), face.size), Color(0, 0, 0, 0.5), Color(0, 0, 0, 0), 6)
 		var blank: Color = Color("f2efe6") if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62)
+		if SpriteSet.has("die"):
+			# Il dado di Blender: rotola, poi mostra la faccia uscita (il rosso di Città e Cavalieri è tinto).
+			var tint: Color = Color.WHITE if g.dice != Vector2i.ZERO else Color(0.6, 0.6, 0.62)
+			if cav and i == 1:
+				tint *= Color(1.0, 0.55, 0.5)
+			var shown_face: int = g.dice.x if i == 0 else g.dice.y
+			var cut: Rect2 = SpriteSet.region("die", "roll", _time - _roll_time + i * 0.11) if rolling else SpriteSet.frame_region("die", "faces", maxi(shown_face, 1) - 1)
+			SpriteSet.draw_fit(self, "die", cut, face.get_center(), 40.0, tint)
+			continue
 		_box(face, blank * Color(1.0, 0.62, 0.58) if cav and i == 1 else blank, Color(0, 0, 0, 0.4), 6)
 		if g.dice != Vector2i.ZERO:
 			_draw_pips(face, (int(_time * 24.0) * (3 + i * 2) + i) % 6 + 1 if rolling else (g.dice.x if i == 0 else g.dice.y))

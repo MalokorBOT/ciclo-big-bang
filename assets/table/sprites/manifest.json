@@ -1,5 +1,31 @@
 {
  "assets": {
+  "block": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    239,
+    226
+   ],
+   "height": 1.0273,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "block.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.0864
+  },
   "city": {
    "actions": {
     "build": {
@@ -49,6 +75,38 @@
    "tint": false,
    "view": "side",
    "width": 0.9818
+  },
+  "die": {
+   "actions": {
+    "faces": {
+     "count": 6,
+     "fps": 24,
+     "loop": false,
+     "start": 0
+    },
+    "roll": {
+     "count": 10,
+     "fps": 24,
+     "loop": true,
+     "start": 6
+    }
+   },
+   "columns": 8,
+   "frame": [
+    392,
+    392
+   ],
+   "height": 1.7818,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "die.png",
+   "tint": true,
+   "view": "top",
+   "width": 1.7818
   },
   "metropolis": {
    "actions": {
@@ -137,6 +195,136 @@
    "view": "side",
    "width": 1.3818
   },
+  "res0": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    243,
+    138
+   ],
+   "height": 0.6273,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "res0.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.1045
+  },
+  "res1": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    241,
+    301
+   ],
+   "height": 1.3682,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "res1.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.0955
+  },
+  "res2": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    244,
+    169
+   ],
+   "height": 0.7682,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5107,
+    0.5913
+   ],
+   "sheet": "res2.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.1091
+  },
+  "res3": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    239,
+    151
+   ],
+   "height": 0.6864,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "res3.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.0864
+  },
+  "res4": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    240,
+    134
+   ],
+   "height": 0.6091,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.4517
+   ],
+   "sheet": "res4.png",
+   "tint": false,
+   "view": "side",
+   "width": 1.0909
+  },
   "route": {
    "actions": {
     "connect": {
@@ -211,6 +399,32 @@
    "tint": true,
    "view": "side",
    "width": 1.2227
+  },
+  "token": {
+   "actions": {
+    "idle": {
+     "count": 1,
+     "fps": 24,
+     "loop": true,
+     "start": 0
+    }
+   },
+   "columns": 1,
+   "frame": [
+    239,
+    239
+   ],
+   "height": 1.0864,
+   "hud": true,
+   "model_width": 1.0,
+   "pivot": [
+    0.5,
+    0.5
+   ],
+   "sheet": "token.png",
+   "tint": false,
+   "view": "top",
+   "width": 1.0864
   }
  },
  "px_per_side": 220,

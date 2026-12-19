@@ -34,7 +34,23 @@ SPECS = {
     "corsair": {"width": 0.9, "view": "side", "tint": False, "actions": {"idle": (1, True)}},
     "raider": {"width": 1.15, "view": "side", "tint": False,
                "actions": {"enter": (12, False), "idle_warp": (16, True), "exit": (10, False)}},
+    # HUD: centrati sull'origine e disegnati dentro un riquadro (non sugli agganci).
+    "die": {"width": 1.0, "view": "top", "tint": True, "hud": True,
+            "actions": {"faces": (6, False), "roll": (10, True)}},
+    "token": {"width": 1.0, "view": "top", "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "block": {"width": 1.0, "view": "side", "elevation": 60.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "res0": {"width": 1.0, "view": "side", "elevation": 50.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "res1": {"width": 1.0, "view": "side", "elevation": 50.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "res2": {"width": 1.0, "view": "side", "elevation": 50.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "res3": {"width": 1.0, "view": "side", "elevation": 50.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
+    "res4": {"width": 1.0, "view": "side", "elevation": 50.0, "tint": False, "hud": True, "actions": {"idle": (1, True)}},
 }
+
+# Facce del dado: normale -> valore (le opposte fanno 7) e rotazione che porta quella faccia in alto.
+DIE_FACES = {1: ((0, 0, 1), (0, 0, 0)), 6: ((0, 0, -1), (math.pi, 0, 0)), 2: ((1, 0, 0), (0, -math.pi / 2, 0)),
+             5: ((-1, 0, 0), (0, math.pi / 2, 0)), 3: ((0, 1, 0), (math.pi / 2, 0, 0)), 4: ((0, -1, 0), (-math.pi / 2, 0, 0))}
+PIPS = {1: [(0, 0)], 2: [(-1, -1), (1, 1)], 3: [(-1, -1), (0, 0), (1, 1)], 4: [(-1, -1), (1, -1), (-1, 1), (1, 1)],
+        5: [(-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)], 6: [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)]}
 
 # ---------------- Pulizia ----------------
 
@@ -142,6 +158,15 @@ def make_materials():
     m["iron"] = toon_material("Toon_SpacePunk_Iron", (0.28, 0.26, 0.3, 1))
     m["void"] = flat_material("BlackHole_Core", (0.0, 0.0, 0.0, 1), 1.0)
     m["disk_hot"] = flat_material("BlackHole_Disk", (1.0, 0.45, 0.1, 1), 1.0)
+    m["pip"] = flat_material("Die_Pip", (0.05, 0.05, 0.07, 1), 1.0)
+    m["token_face"] = toon_material("Toon_Token", (0.1, 0.11, 0.15, 1))
+    m["token_rim"] = toon_material("Toon_Token_Rim", (0.55, 0.58, 0.64, 1))
+    m["warn"] = toon_material("Toon_Warning", (0.78, 0.1, 0.12, 1))
+    m["warn_bar"] = flat_material("Warning_Bar", (1, 1, 1, 1), 1.0)
+    for i, c in enumerate(("5fd08a", "e9e2b8", "ffc94d", "e08a5c", "a9bde0")):
+        rgb = tuple((int(c[k:k + 2], 16) / 255.0) ** 2.2 for k in (0, 2, 4))
+        m["res%d" % i] = toon_material("Toon_Res%d" % i, rgb + (1,))
+        m["res%d_dark" % i] = toon_material("Toon_Res%d_Dark" % i, tuple(x * 0.45 for x in rgb) + (1,))
     m["disk_cold"] = flat_material("BlackHole_Disk_Outer", (0.5, 0.2, 0.95, 1), 1.0)
     return m
 
@@ -333,8 +358,80 @@ def build_raider(col, root):
     mesh_object("raider_shadow", cylinder(0.22, 0.005, 16), m["void"], col, root, outline=0.0)
 
 
+def build_die(col, root):
+    m = MATS
+    body = root_empty("die_body", col)
+    body.parent = root
+    size = 0.8
+    mesh_object("die_cube", box(size, size, size), m["hull"], col, body, (0, 0, -size / 2), outline=0.02)
+    for value, (normal, _rot) in DIE_FACES.items():
+        n = Vector(normal)
+        # Due assi sulla faccia.
+        u = Vector((0, 1, 0)) if abs(n.x) > 0.5 else Vector((1, 0, 0))
+        v = n.cross(u)
+        for a, b in PIPS[value]:
+            at = n * (size / 2) + u * (a * 0.22) + v * (b * 0.22)
+            pip = mesh_object("die_pip_%d_%d_%d" % (value, a + 1, b + 1), box(0.13, 0.13, 0.13), m["pip"], col, body,
+                              (at.x - n.x * 0.055, at.y - n.y * 0.055, at.z - n.z * 0.055 - 0.065), outline=0.0)
+
+
+def build_token(col, root):
+    m = MATS
+    mesh_object("token_rim", cylinder(0.5, 0.08, 24), m["token_rim"], col, root, (0, 0, -0.04))
+    mesh_object("token_face", cylinder(0.42, 0.1, 24), m["token_face"], col, root, (0, 0, -0.04), outline=0.0)
+
+
+def build_block(col, root):
+    m = MATS
+    mesh_object("block_plate", cylinder(0.5, 0.14, 24), m["warn"], col, root, (0, 0, -0.07))
+    mesh_object("block_bar", box(0.62, 0.16, 0.06), m["warn_bar"], col, root, (0, 0, 0.07), outline=0.008)
+
+
+def build_res(index):
+    def build(col, root):
+        m = MATS
+        lit, dark = m["res%d" % index], m["res%d_dark" % index]
+        if index == 0:
+            # Biomassa: una foglia con la nervatura.
+            leaf = mesh_object("leaf", lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=6, radius=0.5),
+                               lit, col, root, outline=0.02)
+            leaf.scale = (1.0, 0.5, 0.14)
+            leaf.rotation_euler = (0, 0, math.radians(30))
+            vein = mesh_object("vein", box(0.9, 0.04, 0.04), dark, col, root, (0, 0, 0.05), (0, 0, math.radians(30)), outline=0.0)
+        elif index == 1:
+            # Fibre: un rocchetto di filo.
+            mesh_object("spool_low", cylinder(0.4, 0.08, 16), dark, col, root, (0, 0, -0.3))
+            mesh_object("spool_thread", cylinder(0.3, 0.44, 16), lit, col, root, (0, 0, -0.22))
+            mesh_object("spool_high", cylinder(0.4, 0.08, 16), dark, col, root, (0, 0, 0.22))
+        elif index == 2:
+            # Nutrienti: tre chicchi.
+            for i, (x, y) in enumerate(((-0.22, -0.08), (0.22, -0.08), (0, 0.2))):
+                grain = mesh_object("grain_%d" % i, lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=0.22),
+                                    lit, col, root, (x, y, 0), outline=0.02)
+                grain.scale = (1.0, 0.7, 0.7)
+                grain.rotation_euler = (0, 0, math.radians(40 * i))
+        elif index == 3:
+            # Argilla: un mattone con due fori.
+            mesh_object("brick", box(1.0, 0.5, 0.36), lit, col, root, (0, 0, -0.18), outline=0.02)
+            for i, x in enumerate((-0.24, 0.24)):
+                mesh_object("brick_hole_%d" % i, cylinder(0.09, 0.02, 10), dark, col, root, (x, 0, 0.18), outline=0.0)
+        else:
+            # Metalli: un lingotto.
+            def ingot(bm):
+                bmesh.ops.create_cube(bm, size=1.0)
+                for vert in bm.verts:
+                    vert.co.x *= 1.0 if vert.co.z < 0 else 0.72
+                    vert.co.y *= 0.5 if vert.co.z < 0 else 0.34
+                    vert.co.z *= 0.34
+            mesh_object("ingot", ingot, lit, col, root, outline=0.02)
+            mesh_object("ingot_mark", box(0.3, 0.06, 0.02), dark, col, root, (0, 0, 0.17), outline=0.0)
+    return build
+
+
 BUILDERS = {"outpost": build_outpost, "city": build_city, "spaceport": build_spaceport, "metropolis": build_metropolis,
-            "route": build_route, "ship": build_ship, "corsair": build_corsair, "raider": build_raider}
+            "route": build_route, "ship": build_ship, "corsair": build_corsair, "raider": build_raider,
+            "die": build_die, "token": build_token, "block": build_block,
+            "res0": build_res(0), "res1": build_res(1), "res2": build_res(2), "res3": build_res(3), "res4": build_res(4)}
 
 # ---------------- Animazioni (solo grafica) ----------------
 
@@ -378,6 +475,14 @@ def animate(asset, root):
             key(root, end, scale=(1, 1, 1))
         elif name == "idle":
             key(root, 1, scale=(1, 1, 1))
+        elif name == "faces":
+            # Un fotogramma per faccia: il fotogramma n mostra il valore n in alto.
+            for value in range(1, 7):
+                key(root, value, rotation_euler=DIE_FACES[value][1])
+        elif name == "roll":
+            for f in range(1, end + 1):
+                t = (f - 1) / end
+                key(root, f, rotation_euler=(t * math.tau * 2.0, t * math.tau, t * math.pi))
         elif name == "enter":
             key(root, 1, scale=(0.02, 0.02, 0.02), rotation_euler=(0, 0, -math.pi))
             key(root, int(end * 0.7), scale=(1.15, 1.15, 1.15), rotation_euler=(0, 0, -0.2))
@@ -486,7 +591,7 @@ def main():
         root = root_empty(asset, col)
         root["asset"] = asset
         BUILDERS[asset](col, root)
-        if asset in ("ship", "corsair"):
+        if asset in ("ship", "corsair") or SPECS[asset].get("hud"):
             normalize(root, SPECS[asset]["width"])
         animate(asset, root)
         # Nella vista del file stanno in fila; il render li mette uno per volta al centro.
@@ -499,6 +604,7 @@ def main():
     for i, root in enumerate(roots.values()):
         root.location = (i * 2.0, 3.0, 0.0)
     scene["bkb_specs"] = json.dumps({a: {"width": s["width"], "view": s["view"], "tint": s["tint"],
+                                         "elevation": s.get("elevation", 35.0), "hud": bool(s.get("hud", False)),
                                          "actions": {n: list(v) for n, v in s["actions"].items()}} for a, s in SPECS.items()})
     scene["bkb_widths"] = json.dumps(report)
     print("BKB larghezze dei modelli:", json.dumps(report))

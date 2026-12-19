@@ -71,11 +71,11 @@ def rig(scene):
     return cam
 
 
-def point_camera(cam, view):
+def point_camera(cam, view, elevation=SIDE_ELEVATION):
     if view == "top":
         cam.rotation_euler = Euler((0, 0, 0))
     else:
-        cam.rotation_euler = Euler((math.radians(90 - SIDE_ELEVATION), 0, 0))
+        cam.rotation_euler = Euler((math.radians(90 - elevation), 0, 0))
     direction = cam.rotation_euler.to_matrix() @ Vector((0, 0, 1))
     cam.location = direction * 20.0
     bpy.context.view_layer.update()
@@ -207,7 +207,7 @@ def main():
         actions = []
         for name, (frames, loop) in spec["actions"].items():
             actions.append((bpy.data.actions["%s_%s" % (asset, name)], frames))
-        point_camera(cam, spec["view"])
+        point_camera(cam, spec["view"], spec.get("elevation", SIDE_ELEVATION))
         lo, hi = bounds(scene, cam, roots[asset], actions)
         res_x, res_y, centre = frame_camera(scene, cam, lo, hi, 0.0 if asset == "route" else MARGIN)
         res = (res_x, res_y)
@@ -221,7 +221,7 @@ def main():
         manifest["assets"][asset] = {
             "sheet": asset + ".png", "frame": list(res), "columns": columns,
             "width": round(res[0] / PX_PER_SIDE, 4), "height": round(res[1] / PX_PER_SIDE, 4),
-            "pivot": pivot_of(res, centre), "model_width": widths[asset], "tint": spec["tint"], "view": spec["view"],
+            "pivot": pivot_of(res, centre), "model_width": widths[asset], "tint": spec["tint"], "view": spec["view"], "hud": spec.get("hud", False),
             "actions": entry_actions,
         }
         print("BKB reso:", asset, res, "fotogrammi", len(paths))

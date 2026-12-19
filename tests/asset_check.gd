@@ -7,6 +7,8 @@ const WIDTHS: Dictionary = {"outpost": 0.8, "city": 1.08, "spaceport": 1.08, "me
 const ACTIONS: Dictionary = {
 	"outpost": ["build"], "city": ["build"], "spaceport": ["build"], "metropolis": ["build"],
 	"route": ["connect"], "ship": ["idle"], "corsair": ["idle"], "raider": ["enter", "idle_warp", "exit"],
+	"die": ["faces", "roll"], "token": ["idle"], "block": ["idle"],
+	"res0": ["idle"], "res1": ["idle"], "res2": ["idle"], "res3": ["idle"], "res4": ["idle"],
 }
 
 var passed: int = 0
@@ -86,6 +88,13 @@ func _check_asset(name: String, e: Dictionary) -> void:
 			if frame.get_pixel(x, base.y).a < 0.5:
 				holes += 1
 		check(holes == 0, "rotta senza buchi (%d pixel vuoti)" % holes)
+	elif name == "die":
+		# Le sei facce sono sei fotogrammi diversi.
+		var seen: Dictionary = {}
+		for k: int in 6:
+			var r: Rect2 = SpriteSet.frame_region("die", "faces", k)
+			seen[str(image.get_region(Rect2i(r)).get_data()).hash()] = true
+		check(seen.size() == 6, "dado: sei facce diverse")
 	elif name != "raider":
 		check(_solid_near(frame, base, 4), "%s: la base sta sul pivot" % name)
 

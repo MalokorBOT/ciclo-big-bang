@@ -243,6 +243,8 @@ l'orologio (`Sim`), senza pulsanti di velocità a schermo. Universo condiviso on
   `ui/table/sprite_set.gd` (`SpriteSet`) li disegna sugli agganci in base al tempo trascorso: solo grafica; se manca un
   foglio si torna alle immagini di prima. Il `.blend` non va nel repo (`assets/blender/`, `.gdignore`).
   `tests/asset_check.gd` controlla manifest, misure, Action, pivot e rotte senza buchi (anche in CI).
+  Dalla stessa scena escono anche i pezzi dell'HUD (`die` con Action `faces`/`roll`, `token`, `block`, `res0..4`),
+  disegnati in un riquadro con `SpriteSet.draw_fit` al posto dei segnaposto di `draw_res`, `_draw_block`, gettoni e dadi.
   Comandi: `blender --background --factory-startup --python scripts/blender/setup_scene.py -- --save
   assets/blender/pieces.blend`, poi `blender --background --factory-startup assets/blender/pieces.blend --python
   scripts/blender/render_sprites.py -- --out assets/table/sprites [--only city,route]`. Chat anche nella sala d'attesa (`MainMenu._room_chat`).
